@@ -408,6 +408,8 @@ pub struct App {
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
     quit: bool,
+    /// Settings page remembered while testing another panel (Alt+Tab, bar widget, etc.) so Settings stays open until explicitly closed.
+    pub pinned_settings: Option<(Page, isize)>,
 }
 
 pub fn file(name: &str) -> PathBuf {
@@ -568,6 +570,7 @@ impl App {
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
             quit: false,
+            pinned_settings: None,
         };
         a.tidy();
         if a.st.stash.forget_codes() {
@@ -2757,6 +2760,14 @@ impl App {
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
+        if let Some(Panel { what: What::Settings(p), monitor: m, .. }) = &self.shown.panel {
+            if !matches!(what, What::Settings(_)) {
+                self.pinned_settings = Some((*p, *m));
+            }
+        }
+        if matches!(what, What::Settings(_)) {
+            self.pinned_settings = None;
+        }
         let fresh = self.panel() != Some(&what);
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
@@ -2936,6 +2947,11 @@ impl App {
         }
         self.before = 0;
         self.leave_to_game();
+        if !matches!(p.what, What::Settings(_)) {
+            if let Some((page, mon)) = self.pinned_settings.take() {
+                self.open(What::Settings(page), Some(mon), None);
+            }
+        }
     }
     /// While the switcher is open a click anywhere is about it, on every screen. It has no focus to lose that would tell of
     /// a click beside it.

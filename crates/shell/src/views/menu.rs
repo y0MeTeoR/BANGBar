@@ -93,6 +93,11 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v.push(i(g::HIDE, tr("Hide from the bar"), Act::HideApp(id.clone())));
             if open {
                 v.push(None);
+                v.push(i(g::WINDOW, tr("Snap left"), Act::SnapApp(id.clone(), 0)));
+                v.push(i(g::WINDOW, tr("Snap right"), Act::SnapApp(id.clone(), 1)));
+                v.push(i(g::WINDOW, tr("Maximize"), Act::SnapApp(id.clone(), 2)));
+                v.push(i(g::WINDOW, tr("Center"), Act::SnapApp(id.clone(), 3)));
+                v.push(None);
                 // Explorer is also the desktop.
                 if !id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) {
                     v.push(bad(g::STOP, tr("End task"), Act::EndTask(id.clone())));

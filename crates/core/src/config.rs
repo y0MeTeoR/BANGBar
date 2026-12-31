@@ -60,6 +60,18 @@ choice!(
     SwitcherAt { Middle, Bar }
 );
 choice!(
+    /// Layout of Alt+Tab: live preview grid, compact vertical list, or icon strip.
+    SwitcherStyle { Grid, List, Strip }
+);
+choice!(
+    /// Which virtual desktops Alt+Tab includes.
+    SwitcherDesktops { Windows, Current, All }
+);
+choice!(
+    /// Tile size in Alt+Tab.
+    SwitcherSize { Small, Normal, Large }
+);
+choice!(
     /// When the bar leaves by itself.
     Hide { Never, Covered, Always }
 );
@@ -131,6 +143,10 @@ choice!(
 choice!(
     /// The date on the bar: `Thu 14`, the short one of Windows, or that one with the day of the week in front.
     DateShows { Day, Windows, Full, Off }
+);
+choice!(
+    /// Custom system cursor style (restored automatically on exit).
+    CursorStyle { Default, Minimal, Glass, Mac, Dot, Custom }
 );
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(
@@ -215,6 +231,7 @@ pub enum Island {
     Status,
     Pill,
     Apps,
+    System,
     Memory,
     Cpu,
     Gpu,
@@ -234,6 +251,7 @@ impl Island {
         Island::Status,
         Island::Pill,
         Island::Apps,
+        Island::System,
         Island::Memory,
         Island::Cpu,
         Island::Gpu,
@@ -249,7 +267,7 @@ impl Island {
     ];
     /// Those that measure the computer.
     pub fn meter(self) -> bool {
-        matches!(self, Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network)
+        matches!(self, Island::System | Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network)
     }
     /// The pill, the apps and the clock are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
@@ -333,6 +351,48 @@ pub struct Config {
     pub feeds: Feeds,
     pub ai: Ai,
     pub tools: Tools,
+    pub cursor: CursorCfg,
+    pub phone: PhoneCfg,
+}
+
+/// Tailscale iPhone bridge settings (no Wi-Fi or KDE Connect needed).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PhoneCfg {
+    pub enabled: bool,
+    /// Bind address (`0.0.0.0` listens on Tailscale + local interfaces).
+    pub bind: String,
+    /// TCP port for the Tailscale HTTP bridge.
+    pub port: u16,
+    /// Shared token (`X-Smooth-Token` / `Authorization: Bearer`) for iOS Shortcuts.
+    pub token: String,
+    /// Allow clipboard sync from iPhone.
+    pub clipboard: bool,
+    /// Allow incoming file drops into Downloads\Smooth-iPhone.
+    pub files: bool,
+}
+impl Default for PhoneCfg {
+    fn default() -> Self {
+        Self { enabled: false, bind: "0.0.0.0".into(), port: 38421, token: String::new(), clipboard: true, files: true }
+    }
+}
+
+/// Custom cursor settings (applied via Win32 and restored automatically on exit).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CursorCfg {
+    pub style: CursorStyle,
+    /// Size in pixels (24..=64).
+    pub size: u32,
+    /// Optional `#rrggbb` color override; empty follows Smooth's accent.
+    pub color: String,
+    /// Path to a `.cur` or `.ani` file when `style == CursorStyle::Custom`.
+    pub file: String,
+}
+impl Default for CursorCfg {
+    fn default() -> Self {
+        Self { style: CursorStyle::Default, size: 32, color: String::new(), file: String::new() }
+    }
 }
 
 /// Something of Windows another program can stand in for.
@@ -432,16 +492,47 @@ pub struct General {
 }
 
 /// Alt+Tab, unless it is left to Windows.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Switcher {
     pub place: SwitcherAt,
+    pub style: SwitcherStyle,
+    pub size: SwitcherSize,
+    pub desktops: SwitcherDesktops,
     /// Pointing at a window does not choose it.
     pub by_click: bool,
     /// Leave out the windows on other screens.
     pub this_screen: bool,
     /// Alt and the key above Tab goes through the windows of the app in front.
     pub same_app: bool,
+    /// Show live DWM window previews in Alt+Tab.
+    pub show_previews: bool,
+    /// Show 1..9 quick-jump numbers.
+    pub show_numbers: bool,
+    /// Include minimized windows in Alt+Tab.
+    pub show_minimized: bool,
+    /// Group windows belonging to the same app together.
+    pub group_by_app: bool,
+    /// Open Alt+Tab immediately without the 90 ms quick-switch delay.
+    pub instant: bool,
+}
+impl Default for Switcher {
+    fn default() -> Self {
+        Self {
+            place: SwitcherAt::Middle,
+            style: SwitcherStyle::Grid,
+            size: SwitcherSize::Normal,
+            desktops: SwitcherDesktops::Windows,
+            by_click: false,
+            this_screen: false,
+            same_app: false,
+            show_previews: true,
+            show_numbers: true,
+            show_minimized: true,
+            group_by_app: false,
+            instant: false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -524,6 +615,14 @@ pub struct Bar {
     /// Show a window whole while pointing at its preview.
     pub peek: bool,
     pub meters: Meters,
+    /// Show CPU inside the unified System island.
+    pub system_cpu: bool,
+    /// Show memory inside the unified System island.
+    pub system_memory: bool,
+    /// Show disks inside the unified System island.
+    pub system_disk: bool,
+    /// Show GPU inside the unified System island.
+    pub system_gpu: bool,
     pub disk: DiskShows,
     /// Which drive the disk island is about, by its letter. Empty is the first one, `all` all of them together.
     pub drive: String,
@@ -948,6 +1047,8 @@ pub struct Home {
     pub stash: bool,
     pub todo: bool,
     pub notifications: bool,
+    pub quick_notes: bool,
+    pub calculator: bool,
     pub calendar: bool,
     pub focus_minutes: i64,
     /// The break that starts by itself afterwards; 0 for none.
@@ -1131,7 +1232,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![System, Status, Pill, Apps],
             left: vec![],
             right: vec![],
             locked: false,
@@ -1163,7 +1264,11 @@ impl Default for Bar {
             badges: true,
             previews: Previews::Always,
             peek: false,
-            meters: Meters::Full,
+            meters: Meters::Compact,
+            system_cpu: true,
+            system_memory: true,
+            system_disk: true,
+            system_gpu: false,
             disk: DiskShows::Free,
             drive: String::new(),
             adapter: String::new(),
@@ -1228,6 +1333,8 @@ impl Default for Home {
             stash: true,
             todo: true,
             notifications: true,
+            quick_notes: true,
+            calculator: true,
             calendar: true,
             focus_minutes: 25,
             break_minutes: 0,
@@ -1383,6 +1490,8 @@ impl Config {
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
             tools: section(&t, "tools"),
+            cursor: section(&t, "cursor"),
+            phone: section(&t, "phone"),
         };
         // Up to 0.6 there was one row, and at its end the button for the desktop went to the corner by itself.
         if t.get("bar").is_some_and(|b| b.get("right").is_none()) && c.bar.order.last() == Some(&Island::ShowDesktop) {
@@ -1750,17 +1859,17 @@ mod tests {
         b.put(Github, Some(Zone::Middle));
         b.toggle_tray_pin("app:chat:1");
         b.arrange(Layout::Windows);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Github, Tray, Status, ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[System, Github, Tray, Status, ShowDesktop][..]));
         // Choosing it again leaves alone what was moved since.
         b.right.swap(0, 1);
         b.arrange(Layout::Windows);
-        assert_eq!((b.layout(), b.right[0]), (Some(Layout::Windows), Memory));
+        assert_eq!((b.layout(), b.right[0]), (Some(Layout::Windows), Github));
         b.arrange(Layout::Middle);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, Github, Tray, Status, Pill, Apps, Ai][..], &[ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Github, System, Tray, Status, Pill, Apps][..], &[ShowDesktop][..]));
         b.put(Status, Some(Zone::Right));
         assert_eq!(b.layout(), None);
         b.reset_layout();
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai][..], &[][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[System, Tray, Status, Pill, Apps][..], &[][..]));
     }
     #[test]
     fn a_bar_on_some_screens() {

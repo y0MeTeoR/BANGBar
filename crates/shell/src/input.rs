@@ -1896,8 +1896,18 @@ impl App {
         self.windows();
         self.switch_on = self.here();
         let st = &mut self.st;
-        let everywhere = wins::all_desktops().1;
-        let stacked: Vec<isize> = st.wins.iter().map(|w| w.hwnd).filter(|h| everywhere || !wins::elsewhere(*h)).collect();
+        let everywhere = match st.cfg.switcher.desktops {
+            smooth_core::config::SwitcherDesktops::Windows => wins::all_desktops().1,
+            smooth_core::config::SwitcherDesktops::Current => false,
+            smooth_core::config::SwitcherDesktops::All => true,
+        };
+        let stacked: Vec<isize> = st
+            .wins
+            .iter()
+            .filter(|w| st.cfg.switcher.show_minimized || !w.minimized)
+            .map(|w| w.hwnd)
+            .filter(|h| everywhere || !wins::elsewhere(*h))
+            .collect();
         let mut list = by_use(&stacked, &self.recent);
         if same {
             let app = self.recent.first().and_then(|h| st.owner.get(h));
@@ -1905,13 +1915,30 @@ impl App {
         } else if st.cfg.switcher.this_screen {
             list = nearby(list, |h| st.wins.iter().any(|w| w.hwnd == h && w.monitor == self.switch_on));
         }
+        if st.cfg.switcher.group_by_app && !same {
+            let mut grouped = Vec::with_capacity(list.len());
+            let mut seen = Vec::new();
+            for &h in &list {
+                let owner = st.owner.get(&h).cloned().unwrap_or_default();
+                if !seen.contains(&owner) {
+                    seen.push(owner.clone());
+                    for &h2 in &list {
+                        if st.owner.get(&h2).cloned().unwrap_or_default() == owner {
+                            grouped.push(h2);
+                        }
+                    }
+                }
+            }
+            list = grouped;
+        }
         let minimized = list.first().is_some_and(|h| wins::minimized(*h));
         st.selected = begin(&list, &self.recent, minimized, back);
         st.switch = list.clone();
         self.switch_all = list;
         st.drafts.remove(&Field::Filter);
-        // A quick press switches at once, without showing anything.
-        self.after(Tick::Switcher, 90);
+        let delay = if st.cfg.switcher.instant { 0 } else { 90 };
+        // A quick press switches at once, without showing anything (unless instant mode is on).
+        self.after(Tick::Switcher, delay);
     }
     fn choose(&mut self, by: isize) {
         let n = self.st.switch.len();

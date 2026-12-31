@@ -158,6 +158,8 @@ pub enum Tab {
     Stash,
     Todo,
     Notes,
+    Memo,
+    Calc,
     /// The words of the song.
     Lyrics,
 }
@@ -185,6 +187,12 @@ pub enum Field {
     Clips,
     /// The search in the settings.
     Find,
+    /// Inline quick-reply text for a notification (e.g. WhatsApp Desktop).
+    Reply,
+    /// Quick note text in the Home panel.
+    Memo,
+    /// Calculator expression in the Home panel.
+    Calc,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -320,7 +328,19 @@ pub enum Act {
     Edit(String),
     TodoDone(usize),
     TodoDelete(usize),
+    MemoCopy(usize),
+    MemoDelete(usize),
+    CalcCopy(usize),
+    CalcClear,
+    /// Snap the front window of an app (0 = Left, 1 = Right, 2 = Maximize, 3 = Center).
+    SnapApp(String, u8),
     NoteOpen(u32),
+    /// Start an inline quick-reply to a notification (e.g. WhatsApp Desktop).
+    StartReply(u32),
+    /// Copy iPhone / Tailscale bridge URL and token for iOS Shortcuts.
+    CopyPhoneSetup,
+    /// Generate a new random Tailscale bridge token.
+    RegenPhoneToken,
     /// Show a thread of T3 Code.
     Agent(String),
     NoteDismiss(u32),
@@ -727,6 +747,10 @@ pub struct State {
     pub events: Vec<Event>,
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
+    /// Quick notes in the Home panel.
+    pub memos: Vec<String>,
+    /// Calculator history `(expression, result)` in the Home panel.
+    pub calc_history: Vec<(String, String)>,
     pub stash: Stash,
     pub screen: ScreenTime,
     pub habits: Habits,
@@ -772,6 +796,10 @@ pub struct State {
     /// The network that is forgotten if somebody says yes.
     pub wifi_forget: Option<String>,
     pub switch: Vec<isize>,
+    /// Notification ID currently being replied to inline.
+    pub replying: Option<u32>,
+    /// Detected local Tailscale IPv4 address (100.x.y.z), if available.
+    pub tailscale_ip: Option<String>,
     /// The window under the pointer in the switcher.
     pub pointed: Option<isize>,
     pub monitor: isize,
@@ -928,6 +956,8 @@ impl State {
             events: vec![],
             own: vec![],
             todos: vec![],
+            memos: vec![],
+            calc_history: vec![],
             stash: Default::default(),
             screen: Default::default(),
             habits: Default::default(),
@@ -960,6 +990,8 @@ impl State {
             wifi_open: None,
             wifi_forget: None,
             switch: vec![],
+            replying: None,
+            tailscale_ip: None,
             pointed: None,
             monitor: 0,
             main: 0,
@@ -1554,6 +1586,7 @@ pub mod tests {
             click: None,
             source: None,
             asks: false,
+            reply: None,
             tray: None,
         };
         let balloon = note(0, "Mail", "there", 100);
@@ -1613,10 +1646,10 @@ pub mod tests {
         st.cfg.bar.on_screen("tv", |s| (s.hide, s.without) = (Some(Hide::Always), vec![Island::Status]));
         st.only = Some("tv".into());
         assert_eq!((st.hide_on(1), st.hide_on(2), st.only().map(|d| d.monitor)), (Hide::Never, Hide::Always, Some(2)));
-        assert_eq!((st.islands_on(1).count(), st.islands_on(2).count()), (7, 6));
+        assert_eq!((st.islands_on(1).count(), st.islands_on(2).count()), (4, 3));
         // Alone, a screen without a clock would be the only one there is.
         st.displays.remove(0);
-        assert_eq!((st.hide_on(2), st.islands_on(2).count(), st.only()), (Hide::Never, 7, None));
+        assert_eq!((st.hide_on(2), st.islands_on(2).count(), st.only()), (Hide::Never, 4, None));
     }
     #[test]
     fn the_calendar_turns_by_what_it_shows() {
@@ -1638,7 +1671,7 @@ pub mod tests {
     fn a_stale_notification_click_cannot_open_a_different_toast() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let note =
-            |id| os::notify::Note { id, app: String::new(), aumid: String::new(), title: String::new(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false };
+            |id| os::notify::Note { id, app: String::new(), aumid: String::new(), title: String::new(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false, reply: None };
         st.notes.push(note(1));
         st.toast = Some(Toast { note: note(2), until: Instant::now(), to: To::Sender });
         assert_eq!(st.note(1), Some(&note(1)));
@@ -1670,7 +1703,7 @@ pub mod tests {
     #[test]
     fn news_is_in_the_pill_or_on_a_card() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
-        let note = os::notify::Note { id: 1, app: "a".into(), aumid: String::new(), title: "b".into(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false };
+        let note = os::notify::Note { id: 1, app: "a".into(), aumid: String::new(), title: "b".into(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false, reply: None };
         st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Sender });
         assert!(st.pill(1) == Pill::Toast && st.card(1).is_none());
         st.cfg.alerts.card = Corner::TopRight;

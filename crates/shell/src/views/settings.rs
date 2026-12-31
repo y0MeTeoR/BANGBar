@@ -318,6 +318,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Desktops => tr("Virtual desktops"),
         Island::Pill => tr("Pill"),
         Island::Apps => tr("Apps"),
+        Island::System => tr("System"),
         Island::Memory => tr("Memory"),
         Island::Cpu => tr("Processor"),
         Island::Gpu => tr("Graphics card"),
@@ -362,6 +363,10 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "look.marquee",
             "look.saving",
             "look.album_colour",
+            "cursor.style",
+            "cursor.size",
+            "cursor.color",
+            "cursor.file",
         ],
         Page::Bar => &[
             "bar.edge",
@@ -384,6 +389,10 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.left",
             "bar.right",
             "bar.meters",
+            "bar.system_cpu",
+            "bar.system_memory",
+            "bar.system_disk",
+            "bar.system_gpu",
             "bar.disk",
             "bar.drive",
             "bar.adapter",
@@ -430,8 +439,16 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.previews",
             "bar.peek",
             "switcher.place",
+            "switcher.style",
+            "switcher.size",
+            "switcher.desktops",
             "switcher.by_click",
             "switcher.this_screen",
+            "switcher.show_previews",
+            "switcher.show_numbers",
+            "switcher.show_minimized",
+            "switcher.group_by_app",
+            "switcher.instant",
         ],
         Page::Home => &[
             "home.media",
@@ -439,6 +456,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.stash",
             "home.todo",
             "home.notifications",
+            "home.quick_notes",
+            "home.calculator",
             "home.calendar",
             "home.focus_minutes",
             "home.break_minutes",
@@ -478,6 +497,12 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.opencode",
             "alerts.shots",
             "alerts.downloads",
+            "phone.enabled",
+            "phone.bind",
+            "phone.port",
+            "phone.token",
+            "phone.clipboard",
+            "phone.files",
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
@@ -607,6 +632,36 @@ fn look(l: &mut List) {
     let font = Some(cfg.look.font.as_str()).filter(|f| !f.is_empty()).unwrap_or(tr("Like Windows"));
     let wide = l.ui.p.measure(font, 13.0, 600).max(100.0);
     l.select(tr("Typeface"), "", font, wide, Menu::Fonts);
+    l.section(tr("Cursor"));
+    l.pick(
+        tr("Cursor style"),
+        tr("Restores the Windows cursor automatically when Smooth closes"),
+        picks!(
+            cfg.cursor.style,
+            cursor.style;
+            tr("Windows") => CursorStyle::Default,
+            tr("Minimal") => CursorStyle::Minimal,
+            tr("Glass") => CursorStyle::Glass,
+            "macOS" => CursorStyle::Mac,
+            tr("Dot") => CursorStyle::Dot,
+            tr("Custom") => CursorStyle::Custom
+        ),
+    );
+    if cfg.cursor.style != CursorStyle::Default && cfg.cursor.style != CursorStyle::Custom {
+        l.pick(
+            tr("Cursor size"),
+            "",
+            picks!(cfg.cursor.size, cursor.size; "24 px" => 24, "32 px" => 32, "40 px" => 40, "48 px" => 48),
+        );
+    }
+    if cfg.cursor.style != CursorStyle::Default {
+        l.button(
+            tr("Reset cursor"),
+            tr("Immediately restore the default Windows cursor"),
+            tr("Reset"),
+            Act::Set(Rc::new(|c: &mut Config| c.cursor.style = CursorStyle::Default)),
+        );
+    }
     l.section(tr("Motion"));
     l.pick(tr("Animations"), "", picks!(cfg.look.animations, look.animations; tr("Like Windows") => Animations::Windows, tr("On") => Animations::On, tr("Off") => Animations::Off));
     if !st.moves() {
@@ -758,6 +813,15 @@ fn islands(l: &mut List) {
             _ => {
                 let sub = l.room(i);
                 l.pick(island_name(i), sub, &places)
+            }
+        }
+        if i == Island::System && now.is_some() {
+            l.toggle(tr("Processor in System"), "", cfg.bar.system_cpu, |c| c.bar.system_cpu = !c.bar.system_cpu);
+            l.toggle(tr("Memory in System"), "", cfg.bar.system_memory, |c| c.bar.system_memory = !c.bar.system_memory);
+            l.toggle(tr("Disks in System"), "", cfg.bar.system_disk, |c| c.bar.system_disk = !c.bar.system_disk);
+            l.toggle(tr("Graphics card in System"), "", cfg.bar.system_gpu, |c| c.bar.system_gpu = !c.bar.system_gpu);
+            if cfg.bar.system_disk {
+                l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
         }
         if i == Island::Disk && now.is_some() {
@@ -975,8 +1039,16 @@ fn switcher(l: &mut List) {
         return;
     }
     l.section("Alt+Tab");
+    l.pick(tr("Style"), "", picks!(cfg.switcher.style, switcher.style; tr("Grid") => SwitcherStyle::Grid, tr("List") => SwitcherStyle::List, tr("Strip") => SwitcherStyle::Strip));
+    l.pick(tr("Size"), "", picks!(cfg.switcher.size, switcher.size; tr("Small") => SwitcherSize::Small, tr("Normal") => SwitcherSize::Normal, tr("Large") => SwitcherSize::Large));
     l.pick(tr("Place on the screen"), "", picks!(cfg.switcher.place, switcher.place; tr("Middle") => SwitcherAt::Middle, tr("At the bar") => SwitcherAt::Bar));
+    l.pick(tr("Virtual desktops"), "", picks!(cfg.switcher.desktops, switcher.desktops; tr("Like Windows") => SwitcherDesktops::Windows, tr("This desktop") => SwitcherDesktops::Current, tr("All") => SwitcherDesktops::All));
     l.toggle(tr("Only windows of this screen"), tr("The one the pointer is on"), cfg.switcher.this_screen, |c| c.switcher.this_screen ^= true);
+    l.toggle(tr("Show live previews"), "", cfg.switcher.show_previews, |c| c.switcher.show_previews ^= true);
+    l.toggle(tr("Show quick numbers (1–9)"), "", cfg.switcher.show_numbers, |c| c.switcher.show_numbers ^= true);
+    l.toggle(tr("Include minimized windows"), "", cfg.switcher.show_minimized, |c| c.switcher.show_minimized ^= true);
+    l.toggle(tr("Group windows by app"), "", cfg.switcher.group_by_app, |c| c.switcher.group_by_app ^= true);
+    l.toggle(tr("Open immediately"), tr("No 90 ms delay on Alt+Tab"), cfg.switcher.instant, |c| c.switcher.instant ^= true);
     l.toggle(tr("Choose only by click"), tr("Pointing at a window does not select it"), cfg.switcher.by_click, |c| c.switcher.by_click ^= true);
 }
 
@@ -989,6 +1061,8 @@ fn home(l: &mut List) {
     l.toggle(tr("Stash"), tr("Remembers what you copied"), cfg.home.stash, |c| c.home.stash ^= true);
     l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
     l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
+    l.toggle(tr("Quick notes"), "", cfg.home.quick_notes, |c| c.home.quick_notes ^= true);
+    l.toggle(tr("Calculator"), tr("With calculation history"), cfg.home.calculator, |c| c.home.calculator ^= true);
     l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
     l.section(tr("Timer and focus"));
     l.toggle(tr("Ring when the time is up"), "", cfg.home.ring, |c| c.home.ring ^= true);
@@ -1110,6 +1184,31 @@ fn alerts(l: &mut List) {
     l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
     l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
     l.toggle(tr("Downloads"), tr("A file waits in the pill once it is complete, to be opened or dragged away"), cfg.alerts.downloads, |c| c.alerts.downloads ^= true);
+    l.section("iPhone & Tailscale");
+    l.toggle(
+        tr("Tailscale iPhone bridge"),
+        tr("Receive iPhone notifications, clipboard and files over Tailscale without Wi-Fi or KDE Connect"),
+        cfg.phone.enabled,
+        |c| {
+            c.phone.enabled ^= true;
+            if c.phone.enabled && c.phone.token.trim().is_empty() {
+                c.phone.token = smooth_platform::tailscale::generate_token();
+            }
+        },
+    );
+    if cfg.phone.enabled {
+        let host = st.tailscale_ip.as_deref().unwrap_or("<tailscale-ip>");
+        let url = format!("http://{}:{}/notify", host, cfg.phone.port);
+        l.button(tr("iOS Shortcuts endpoint"), &url, tr("Copy setup"), Act::CopyPhoneSetup);
+        l.button(
+            tr("Bridge token"),
+            if cfg.phone.token.is_empty() { tr("No token") } else { tr("Sent in X-Smooth-Token header") },
+            tr("New token"),
+            Act::RegenPhoneToken,
+        );
+        l.toggle(tr("Clipboard sync from iPhone"), "POST /clipboard", cfg.phone.clipboard, |c| c.phone.clipboard ^= true);
+        l.toggle(tr("Receive files from iPhone"), "POST /file → Downloads\\Smooth-iPhone", cfg.phone.files, |c| c.phone.files ^= true);
+    }
     l.section("T3 Code");
     l.pick(
         tr("Agents"),

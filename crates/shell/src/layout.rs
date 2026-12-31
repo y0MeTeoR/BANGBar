@@ -510,6 +510,7 @@ mod tests {
     fn what_is_clicked_stays_longer_than_what_is_read() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1000.0, 900.0);
+        st.cfg.bar.meters = smooth_core::config::Meters::Full;
         spread(&mut st);
         let v = islands(&st, &sh, &mut ctx, None);
         let on = |i| v.iter().any(|x| x.0 == i);
@@ -610,7 +611,7 @@ mod tests {
         let open = islands(&st, &sh, &mut ctx, Some((Island::Pill, (640.0, 615.0))));
         let rest = islands(&st, &sh, &mut ctx, None);
         let at = |places: &[(Island, Rect)], i| places.iter().find(|p| p.0 == i).unwrap().1;
-        for (what, i) in [(What::Weather, Island::Status), (What::Widget(Island::Cpu), Island::Cpu)] {
+        for (what, i) in [(What::Weather, Island::Status), (What::Widget(Island::System), Island::System)] {
             let (old, new) = (at(&open, i), at(&rest, i));
             assert_ne!(old, new, "an open panel moves its neighbours");
             assert_eq!(anchored(&what, old, &rest), new);

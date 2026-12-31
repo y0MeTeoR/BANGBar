@@ -2,7 +2,7 @@
 use crate::sqlite::Db;
 use crate::Post;
 use smooth_core::looks::{Asks, Looks};
-use smooth_core::toast::{asks, click_named, face, lines, session, source, tag_words, Click, Face};
+use smooth_core::toast::{asks, click_named, face, lines, reply, session, source, tag_words, Click, Face, Reply};
 use std::collections::HashSet;
 use std::ffi::CStr;
 use std::fs::File;
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 use windows::core::*;
 use windows::Win32::System::Com::{CoAllowSetForegroundWindow, CoCreateInstance, CLSCTX_LOCAL_SERVER};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
-use windows::Win32::UI::Notifications::INotificationActivationCallback;
+use windows::Win32::UI::Notifications::{INotificationActivationCallback, NOTIFICATION_USER_INPUT_DATA};
 use windows::UI::Notifications::Management::*;
 use windows::UI::Notifications::*;
 
@@ -33,6 +33,8 @@ pub struct Note {
     pub tray: Option<crate::tray::Icon>,
     /// It waits for an answer, which only the banner of Windows can take.
     pub asks: bool,
+    /// Inline quick-reply metadata (e.g. WhatsApp Desktop, Telegram, Discord).
+    pub reply: Option<Reply>,
 }
 impl Note {
     /// The program, and the website if there is one.
@@ -117,6 +119,7 @@ fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
             face: face(&xml),
             source: source(&xml, &values),
             asks: asks(&xml),
+            reply: reply(&xml),
             tray: None,
         });
     }
@@ -148,6 +151,7 @@ fn ask(n: &UserNotification) -> Result<Note> {
         source: None,
         // There is no telling, so Windows had better show it.
         asks: true,
+        reply: None,
         tray: None,
     })
 }
@@ -173,6 +177,24 @@ fn tell(class: &GUID, aumid: &str, words: &str) -> Result<()> {
         // It may come to the front.
         let _ = CoAllowSetForegroundWindow(&who, None);
         who.Activate(&HSTRING::from(aumid), &HSTRING::from(words), &[])
+    }
+}
+
+/// Send an inline quick-reply directly to the app's Toast activator (e.g. WhatsApp Desktop).
+pub fn send_reply(aumid: &str, r: &Reply, text: &str) -> bool {
+    let text = text.trim();
+    if text.is_empty() {
+        return false;
+    }
+    let Some(class) = crate::apps::listener(aumid) else { return false };
+    let key = HSTRING::from(&r.input_id);
+    let val = HSTRING::from(text);
+    let data = [NOTIFICATION_USER_INPUT_DATA { Key: PCWSTR(key.as_ptr()), Value: PCWSTR(val.as_ptr()) }];
+    unsafe {
+        let Ok(who): Result<INotificationActivationCallback> = CoCreateInstance(&class, None, CLSCTX_LOCAL_SERVER) else {
+            return false;
+        };
+        who.Activate(&HSTRING::from(aumid), &HSTRING::from(&r.args), &data).is_ok()
     }
 }
 
@@ -338,7 +360,7 @@ mod tests {
         ] {
             db.rows(sql, 0).unwrap();
         }
-        let known = Note { id: 9, app: "Some app".into(), aumid: "Some.App".into(), title: String::new(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false };
+        let known = Note { id: 9, app: "Some app".into(), aumid: "Some.App".into(), title: String::new(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false, reply: None };
         let all = notes(&db, 1000, 500 * SECOND, std::slice::from_ref(&known)).unwrap();
         assert_eq!(all.iter().map(|n| n.id).collect::<Vec<_>>(), [1, 3, 4, 8], "2 has run out, 5 is no toast, 6 and 7 are from before the restart");
         assert_eq!(all[0], Note { id: 1, title: "Hi".into(), body: "there".into(), at: 900, ..known });

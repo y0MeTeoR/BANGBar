@@ -21,7 +21,11 @@ const EVENTS: usize = 4;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
-    [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
+    [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes), (h.quick_notes, Tab::Memo), (h.calculator, Tab::Calc)]
+        .into_iter()
+        .filter(|t| t.0)
+        .map(|t| t.1)
+        .collect()
 }
 fn has_lyrics(st: &State) -> bool {
     st.cfg.pill.lyrics && st.music().is_some()
@@ -172,6 +176,8 @@ pub fn draw(ui: &mut Ui) {
                         Tab::Stash => (tr("Stash"), 0),
                         Tab::Todo => (tr("To do"), st.todos.iter().filter(|t| !t.done).count()),
                         Tab::Notes => (tr("Notifications"), st.unread()),
+                        Tab::Memo => (tr("Notes"), st.memos.len()),
+                        Tab::Calc => (tr("Calc"), 0),
                         Tab::Lyrics => (tr("Lyrics"), 0),
                     };
                     (if n > 0 { format!("{name}  {n}") } else { name.to_string() }, t == on, Act::Tab(t))
@@ -186,8 +192,31 @@ pub fn draw(ui: &mut Ui) {
             ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
             list.cut_bottom(6.0);
         }
+        if on == Tab::Memo {
+            ui.field(list.cut_bottom(36.0), Field::Memo, tr("Write a quick note…"), Some(g::ADD), 13.0);
+            list.cut_bottom(6.0);
+        }
+        if on == Tab::Calc {
+            if rows(st, Tab::Calc) > 0 {
+                ui.button(list.cut_bottom(28.0).center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::CalcClear);
+                list.cut_bottom(6.0);
+            }
+            ui.field(list.cut_bottom(36.0), Field::Calc, tr("24 * 12, sqrt(144), 15% of 200…"), Some(g::RIGHT), 13.0);
+            list.cut_bottom(6.0);
+        }
         let rows = rows(st, on);
         if on == Tab::Notes && rows > 0 {
+            if let Some(target) = st.replying.and_then(|id| st.notes.iter().find(|n| n.id == id)) {
+                let hint = target
+                    .reply
+                    .as_ref()
+                    .map(|r| r.placeholder.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| format!("{} {}…", tr("Reply to"), target.title));
+                ui.field(list.cut_bottom(36.0), Field::Reply, &hint, Some(g::RIGHT), 13.0);
+                list.cut_bottom(6.0);
+            }
             ui.button(list.cut_bottom(28.0).center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
             list.cut_bottom(6.0);
         }
@@ -201,6 +230,8 @@ pub fn draw(ui: &mut Ui) {
                     ui.button(b, None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-notifications".into()));
                 }
                 Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
+                Tab::Memo => ui.empty(list, g::TEXT, tr("No quick notes"), tr("Type below to save a note")),
+                Tab::Calc => ui.empty(list, g::SEARCH, tr("Calculator"), tr("Type an expression and press Enter")),
                 Tab::Lyrics => no_words(ui, list),
             }
         } else {
@@ -449,12 +480,14 @@ fn rows(st: &State, t: Tab) -> usize {
         Tab::Todo => st.todos.len(),
         Tab::Lyrics => st.lyrics.as_ref().map_or(0, |l| l.len()),
         Tab::Notes => st.note_rows().len(),
+        Tab::Memo => st.memos.len(),
+        Tab::Calc => st.calc_history.len(),
     }
 }
 fn row_height(t: Tab) -> f32 {
     match t {
         Tab::Stash => 46.0,
-        Tab::Todo => 36.0,
+        Tab::Todo | Tab::Memo | Tab::Calc => 36.0,
         Tab::Notes => 62.0,
         Tab::Lyrics => 34.0,
     }
@@ -539,6 +572,27 @@ pub fn body(ui: &mut Ui) {
                 ui.text(words, r.inset(12.0, 0.0), size, weight, color);
             }
         }
+        Tab::Memo => {
+            for (i, m) in st.memos.iter().enumerate() {
+                let mut r = a.cut_top(h);
+                let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
+                ui.spot(hit, &pair(tr("Copy"), m), 10.0, Act::MemoCopy(i));
+                r.cut_left(10.0);
+                ui.icon_button(r.cut_right(30.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::MemoDelete(i));
+                ui.text(m, r, 13.0, 400, c.text);
+            }
+        }
+        Tab::Calc => {
+            for (i, (expr, res)) in st.calc_history.iter().enumerate() {
+                let mut r = a.cut_top(h);
+                let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
+                ui.spot(hit, &pair(tr("Copy"), res), 10.0, Act::CalcCopy(i));
+                r.cut_left(10.0);
+                let rw = ui.p.measure(res, 13.5, 600).min(140.0) + 14.0;
+                ui.right(res, r.cut_right(rw), 13.5, 600, c.accent);
+                ui.text(expr, r, 12.5, 400, c.dim);
+            }
+        }
         Tab::Notes => {
             let rows = st.note_rows();
             if let Some(first) = rows.iter().position(|r| r.open) {
@@ -558,6 +612,10 @@ pub fn body(ui: &mut Ui) {
                     ui.icon_button(close, g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
                 } else {
                     ui.icon_button(close, g::CLOSE, tr("Dismiss all"), Act::NotesDismiss(std::iter::once(n.id).chain(row.behind.iter().copied()).collect()));
+                }
+                if n.reply.is_some() {
+                    let rb = r.cut_right(30.0).center(28.0, 28.0);
+                    ui.icon_button(rb, g::RIGHT, tr("Reply"), Act::StartReply(n.id));
                 }
                 ui.right(&ago(st, n.at), rect(r.right() - 60.0, r.y + 8.0, 56.0, 16.0), 11.5, 400, c.faint);
                 ui.headline(&n.title, n.source.as_deref(), rect(r.x, r.y + 6.0, r.w - 64.0, 20.0), 13.0);
@@ -720,7 +778,7 @@ mod tests {
 
     fn notes(n: u32) -> Vec<Note> {
         (1..=n)
-            .map(|id| Note { id, app: "Mail".into(), aumid: String::new(), title: "Hi".into(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false })
+            .map(|id| Note { id, app: "Mail".into(), aumid: String::new(), title: "Hi".into(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false, reply: None })
             .collect()
     }
 

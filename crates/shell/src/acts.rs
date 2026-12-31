@@ -446,6 +446,55 @@ impl App {
                     _ => {}
                 }
             }
+            Act::StartReply(id) => {
+                self.st.replying = Some(id);
+                self.st.drafts.insert(Field::Reply, TextBox::default());
+                self.set_field(Some(Field::Reply));
+                self.dirty |= topic::NOTES | topic::EDIT;
+            }
+            Act::MemoCopy(i) => {
+                if let Some(m) = self.st.memos.get(i).cloned() {
+                    clipboard::write(self.link_host(), &clipboard::Clip::Text(m));
+                    self.say(tr("Notes"), tr("Copied"));
+                }
+            }
+            Act::MemoDelete(i) => {
+                if i < self.st.memos.len() {
+                    self.st.memos.remove(i);
+                    self.dirty |= topic::LISTS;
+                }
+            }
+            Act::CalcCopy(i) => {
+                if let Some((_, res)) = self.st.calc_history.get(i).cloned() {
+                    clipboard::write(self.link_host(), &clipboard::Clip::Text(res.clone()));
+                    self.say(tr("Calculator"), &res);
+                }
+            }
+            Act::CalcClear => {
+                self.st.calc_history.clear();
+                self.dirty |= topic::LISTS;
+            }
+            Act::SnapApp(id, mode) => {
+                if let Some(&h) = self.windows_of(&id, at.monitor).first() {
+                    self.close(false);
+                    wins::snap(h, mode);
+                }
+            }
+            Act::CopyPhoneSetup => {
+                let host = self.st.tailscale_ip.as_deref().unwrap_or("<tailscale-ip>");
+                let port = self.st.cfg.phone.port;
+                let token = &self.st.cfg.phone.token;
+                let text = format!(
+                    "URL: http://{host}:{port}/notify\nHeader: X-Smooth-Token: {token}\nBody JSON: {{\"app\":\"iPhone\",\"title\":\"Test\",\"body\":\"Hello from Tailscale\"}}"
+                );
+                clipboard::write(self.link_host(), &clipboard::Clip::Text(text));
+                self.say(tr("iPhone & Tailscale"), tr("Setup copied to clipboard"));
+            }
+            Act::RegenPhoneToken => {
+                let tok = smooth_platform::tailscale::generate_token();
+                self.set(|c| c.phone.token = tok);
+                self.say(tr("iPhone & Tailscale"), tr("New token generated"));
+            }
             Act::NoteDismiss(id) => self.dismiss(id),
             Act::NotesDismiss(ids) => ids.into_iter().for_each(|id| self.dismiss(id)),
             Act::Unfold(from) => {
@@ -1003,6 +1052,45 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips | Field::Find => {}
+            Field::Reply => {
+                if let Some(id) = self.st.replying.take() {
+                    if let Some(note) = self.st.notes.iter().find(|n| n.id == id).cloned() {
+                        if let Some(reply) = note.reply.clone() {
+                            let msg = text.clone();
+                            let aumid = note.aumid.clone();
+                            util::thread("notify-reply", move || {
+                                let _ = notify::send_reply(&aumid, &reply, &msg);
+                            });
+                            self.dismiss(id);
+                            self.say(&note.title, tr("Reply sent"));
+                        }
+                    }
+                }
+                clear(self);
+                self.set_field(None);
+                self.dirty |= topic::NOTES;
+            }
+            Field::Memo => {
+                if !text.is_empty() {
+                    self.st.memos.insert(0, text);
+                    self.dirty |= topic::LISTS;
+                }
+                clear(self);
+            }
+            Field::Calc => {
+                if let Some(val) = smooth_core::calc::eval(&text, false, false) {
+                    let formatted = if (val - val.round()).abs() < 1e-9 && val.abs() < 1e15 {
+                        format!("{}", val.round() as i64)
+                    } else {
+                        let s = format!("{val:.6}");
+                        s.trim_end_matches('0').trim_end_matches('.').to_string()
+                    };
+                    self.st.calc_history.insert(0, (text, formatted));
+                    self.st.calc_history.truncate(50);
+                    self.dirty |= topic::LISTS;
+                }
+                clear(self);
+            }
             Field::FolderName => self.set_field(None),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();

@@ -198,6 +198,30 @@ pub fn offered(st: &State) -> Option<u64> {
 fn detail(st: &State, i: Island, monitor: isize) -> String {
     let s = &st.stats;
     match i {
+        Island::System => {
+            let mut parts = Vec::new();
+            if st.cfg.bar.system_cpu {
+                parts.push(format!("{} {}", tr("CPU"), percent(s.cpu)));
+            }
+            if st.cfg.bar.system_memory && s.mem_total > 0 {
+                parts.push(format!("{} {}", tr("RAM"), percent(part(s.mem_used, s.mem_total))));
+            }
+            if st.cfg.bar.system_disk {
+                if let Some(d) = disk(st) {
+                    let v = match st.cfg.bar.disk {
+                        DiskShows::Free => bytes(d.free),
+                        DiskShows::Activity => percent(d.busy),
+                    };
+                    parts.push(if d.letter == ALL { v } else { format!("{}: {v}", d.letter) });
+                }
+            }
+            if st.cfg.bar.system_gpu {
+                if let (Some(g), _) = gpu(st) {
+                    parts.push(format!("GPU {}", percent(g.load)));
+                }
+            }
+            parts.join(" · ")
+        }
         Island::Memory if s.mem_total > 0 => percent(part(s.mem_used, s.mem_total)) + comma() + &bytes(s.mem_used),
         Island::Cpu => percent(s.cpu),
         Island::Gpu => match gpu(st) {
@@ -250,6 +274,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(if st.cfg.pill.player { What::Player } else { What::Home })),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
+        Island::System => w("System"),
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
         Island::Gpu => w("Graphics card"),
@@ -757,6 +782,43 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     };
     f.gap(before);
     match i {
+        Island::System => {
+            let bar = &st.cfg.bar;
+            let mut first = true;
+            let mut sep = |f: &mut Flow| {
+                if !first {
+                    f.gap(if f.down { 4.0 } else { 10.0 });
+                }
+                first = false;
+            };
+            if bar.system_cpu {
+                sep(f);
+                short(f, form, g::CPU, st.stats.cpu, &percent(st.stats.cpu), &percent(1.0));
+            }
+            if bar.system_memory {
+                sep(f);
+                let v = part(st.stats.mem_used, st.stats.mem_total);
+                short(f, form, g::MEMORY, v, &percent(v), &percent(1.0));
+            }
+            if bar.system_disk {
+                sep(f);
+                let d = disk(st).unwrap_or_default();
+                let v = if d.total > 0 { 1.0 - part(d.free, d.total) } else { 0.0 };
+                match bar.disk {
+                    DiskShows::Free => short(f, form, g::DISK, v, &bytes(d.free), ""),
+                    DiskShows::Activity => short(f, form, g::DISK, d.busy, &percent(d.busy), &percent(1.0)),
+                }
+            }
+            if bar.system_gpu {
+                if let (Some(g), _) = gpu(st) {
+                    sep(f);
+                    short(f, form, g::SPEED, g.load, &percent(g.load), &percent(1.0));
+                }
+            }
+            if first {
+                f.icon(g::CPU, 15.0, c.dim);
+            }
+        }
         Island::Memory => filled(f, form, g::MEMORY, st.stats.mem_used, st.stats.mem_total),
         Island::Cpu => busy(f, form, g::CPU, Some(st.stats.cpu), &st.cpu),
         Island::Gpu => match gpu(st) {

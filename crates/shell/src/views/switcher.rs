@@ -1,17 +1,34 @@
 //! Alt+Tab: live pictures of every window, numbered, filtered by typing.
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::config::{SwitcherSize, SwitcherStyle};
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 
 const PAD: f32 = 16.0;
 const HEAD: f32 = 32.0;
+const LIST_ROW: f32 = 44.0;
+const STRIP_TILE: f32 = 96.0;
+
+fn tile_cap(size: SwitcherSize) -> f32 {
+    match size {
+        SwitcherSize::Small => 240.0,
+        SwitcherSize::Normal => 330.0,
+        SwitcherSize::Large => 430.0,
+    }
+}
 
 /// Columns and tile size for `n` windows on this screen.
+#[cfg(test)]
 fn grid(n: usize, ctx: Ctx) -> (usize, f32, f32) {
+    grid_sized(n, ctx, SwitcherSize::Normal)
+}
+
+fn grid_sized(n: usize, ctx: Ctx, sz: SwitcherSize) -> (usize, f32, f32) {
     let n = n.max(1);
+    let cap = tile_cap(sz);
     let room = (ctx.w * 0.86 - 2.0 * PAD, ctx.h * 0.74 - 2.0 * PAD);
-    let tile = |cols: usize| (room.0 / cols as f32).min(330.0).min((room.1 / n.div_ceil(cols) as f32 - HEAD) * 1.6);
+    let tile = |cols: usize| (room.0 / cols as f32).min(cap).min((room.1 / n.div_ceil(cols) as f32 - HEAD) * 1.6);
     // Allow a small reduction in tile width to avoid an unnecessarily tall grid.
     // E.g. nine windows on a 1920x1080 screen fit 5+4 almost as large as 3+3+3.
     let most = (1..=n.min(9)).map(tile).fold(0.0, f32::max);
@@ -40,8 +57,32 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if n == 0 {
         return (380.0, 130.0 + filter);
     }
-    let (cols, w, h) = grid(n, ctx);
-    ((cols as f32 * w + 2.0 * PAD).max(260.0), n.div_ceil(cols) as f32 * h + 2.0 * PAD + filter)
+    match st.cfg.switcher.style {
+        SwitcherStyle::List => {
+            let w: f32 = match st.cfg.switcher.size {
+                SwitcherSize::Small => 440.0,
+                SwitcherSize::Normal => 540.0,
+                SwitcherSize::Large => 660.0,
+            };
+            let max_h = (ctx.h * 0.74).max(200.0);
+            (w.min(ctx.w * 0.86), (n as f32 * LIST_ROW + 2.0 * PAD + filter).min(max_h))
+        }
+        SwitcherStyle::Strip => {
+            let tile = match st.cfg.switcher.size {
+                SwitcherSize::Small => 82.0,
+                SwitcherSize::Normal => STRIP_TILE,
+                SwitcherSize::Large => 116.0,
+            };
+            let cols = ((ctx.w * 0.86 - 2.0 * PAD) / tile).floor().max(1.0) as usize;
+            let cols = cols.min(n);
+            let rows = n.div_ceil(cols);
+            ((cols as f32 * tile + 2.0 * PAD).max(260.0), (rows as f32 * tile + 2.0 * PAD + filter).min(ctx.h * 0.74))
+        }
+        SwitcherStyle::Grid => {
+            let (cols, w, h) = grid_sized(n, ctx, st.cfg.switcher.size);
+            ((cols as f32 * w + 2.0 * PAD).max(260.0), n.div_ceil(cols) as f32 * h + 2.0 * PAD + filter)
+        }
+    }
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -56,38 +97,105 @@ pub fn draw(ui: &mut Ui) {
     if st.switch.is_empty() {
         return ui.empty(a, g::WINDOW, tr("No windows"), if st.draft(Field::Filter).is_empty() { "" } else { tr("Nothing matches") });
     }
-    let (cols, w, h) = grid(st.switch.len(), ui.ctx);
-    let left = a.cx() - cols as f32 * w / 2.0;
+    let show_num = st.cfg.switcher.show_numbers;
     let mut close = None;
-    for (i, hwnd) in st.switch.iter().enumerate() {
-        let Some(win) = st.wins.iter().find(|x| x.hwnd == *hwnd) else { continue };
-        let id = st.owner.get(hwnd).cloned().unwrap_or_default();
-        let (x, y) = cell(i, st.switch.len(), cols);
-        let r = rect(left + x * w, a.y + y * h, w, h).inset(4.0, 4.0);
-        let on = i == st.selected;
-        if on {
-            ui.out.ring = Some((r, 16.0));
+    match st.cfg.switcher.style {
+        SwitcherStyle::List => {
+            for (i, hwnd) in st.switch.iter().enumerate() {
+                let Some(win) = st.wins.iter().find(|x| x.hwnd == *hwnd) else { continue };
+                let id = st.owner.get(hwnd).cloned().unwrap_or_default();
+                let r = a.cut_top(LIST_ROW).inset(0.0, 2.0);
+                if r.y > ui.p.area().bottom() {
+                    break;
+                }
+                let on = i == st.selected;
+                if on {
+                    ui.out.ring = Some((r, 12.0));
+                }
+                let s = ui.spot(r, &win.title, 12.0, Act::Window(*hwnd));
+                s.role = Role::Radio(on);
+                s.glow = st.cfg.switcher.by_click.then_some(12.0);
+                let mut q = r.inset(10.0, 0.0);
+                ui.picture(&IconRef::App(id.clone()), q.cut_left(24.0).center(22.0, 22.0));
+                q.cut_left(10.0);
+                if st.pointed == Some(*hwnd) {
+                    close = Some((q.cut_right(26.0).center(24.0, 24.0), format!("{} {}", tr("Close"), win.title), *hwnd));
+                } else if show_num && i < 9 {
+                    ui.center(&(i + 1).to_string(), q.cut_right(20.0), 11.5, 600, c.faint);
+                }
+                let app = st.app_name(&id);
+                if !app.is_empty() && !win.title.eq_ignore_ascii_case(&app) {
+                    let aw = ui.p.measure(&app, 11.5, 400).min(130.0) + 10.0;
+                    ui.right(&app, q.cut_right(aw), 11.5, 400, c.faint);
+                }
+                ui.text(&win.title, q, 13.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
+            }
         }
-        let s = ui.spot(r, &win.title, 16.0, Act::Window(*hwnd));
-        s.role = Role::Radio(on);
-        // Where pointing does not choose, it still has to show what a click would hit.
-        s.glow = st.cfg.switcher.by_click.then_some(16.0);
-        let mut t = rect(r.x + 10.0, r.y + 5.0, r.w - 14.0, 22.0);
-        ui.picture(&IconRef::App(id.clone()), t.cut_left(18.0).center(17.0, 17.0));
-        t.cut_left(7.0);
-        if st.pointed == Some(*hwnd) {
-            close = Some((t.cut_right(24.0).center(24.0, 24.0), format!("{} {}", tr("Close"), win.title), *hwnd));
-        } else if i < 9 {
-            ui.center(&(i + 1).to_string(), t.cut_right(18.0), 11.0, 600, c.faint);
+        SwitcherStyle::Strip => {
+            let tile = match st.cfg.switcher.size {
+                SwitcherSize::Small => 82.0,
+                SwitcherSize::Normal => STRIP_TILE,
+                SwitcherSize::Large => 116.0,
+            };
+            let cols = ((a.w / tile).floor().max(1.0) as usize).min(st.switch.len());
+            let left = a.cx() - cols as f32 * tile / 2.0;
+            for (i, hwnd) in st.switch.iter().enumerate() {
+                let Some(win) = st.wins.iter().find(|x| x.hwnd == *hwnd) else { continue };
+                let id = st.owner.get(hwnd).cloned().unwrap_or_default();
+                let (x, y) = cell(i, st.switch.len(), cols);
+                let r = rect(left + x * tile, a.y + y * tile, tile, tile).inset(4.0, 4.0);
+                let on = i == st.selected;
+                if on {
+                    ui.out.ring = Some((r, 16.0));
+                }
+                let s = ui.spot(r, &win.title, 16.0, Act::Window(*hwnd));
+                s.role = Role::Radio(on);
+                s.glow = st.cfg.switcher.by_click.then_some(16.0);
+                ui.picture(&IconRef::App(id), rect(r.x, r.y + 8.0, r.w, r.h - 32.0).center(42.0, 42.0));
+                ui.center(&win.title, rect(r.x + 6.0, r.bottom() - 24.0, r.w - 12.0, 18.0), 11.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
+                if st.pointed == Some(*hwnd) {
+                    close = Some((rect(r.right() - 24.0, r.y + 4.0, 20.0, 20.0), format!("{} {}", tr("Close"), win.title), *hwnd));
+                } else if show_num && i < 9 {
+                    ui.center(&(i + 1).to_string(), rect(r.right() - 20.0, r.y + 4.0, 16.0, 16.0), 10.5, 600, c.faint);
+                }
+            }
         }
-        ui.text(&win.title, t, 12.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
-        let shot = rect(r.x + 7.0, r.y + 30.0, r.w - 14.0, r.h - 37.0);
-        ui.plate(shot, 11.0, c.card);
-        if win.minimized {
-            // The window manager keeps the last picture of it, which covers this. One that was never open has none.
-            ui.picture(&IconRef::App(id), shot.center(48.0, 48.0));
+        SwitcherStyle::Grid => {
+            let (cols, w, h) = grid_sized(st.switch.len(), ui.ctx, st.cfg.switcher.size);
+            let left = a.cx() - cols as f32 * w / 2.0;
+            for (i, hwnd) in st.switch.iter().enumerate() {
+                let Some(win) = st.wins.iter().find(|x| x.hwnd == *hwnd) else { continue };
+                let id = st.owner.get(hwnd).cloned().unwrap_or_default();
+                let (x, y) = cell(i, st.switch.len(), cols);
+                let r = rect(left + x * w, a.y + y * h, w, h).inset(4.0, 4.0);
+                let on = i == st.selected;
+                if on {
+                    ui.out.ring = Some((r, 16.0));
+                }
+                let s = ui.spot(r, &win.title, 16.0, Act::Window(*hwnd));
+                s.role = Role::Radio(on);
+                // Where pointing does not choose, it still has to show what a click would hit.
+                s.glow = st.cfg.switcher.by_click.then_some(16.0);
+                let mut t = rect(r.x + 10.0, r.y + 5.0, r.w - 14.0, 22.0);
+                ui.picture(&IconRef::App(id.clone()), t.cut_left(18.0).center(17.0, 17.0));
+                t.cut_left(7.0);
+                if st.pointed == Some(*hwnd) {
+                    close = Some((t.cut_right(24.0).center(24.0, 24.0), format!("{} {}", tr("Close"), win.title), *hwnd));
+                } else if show_num && i < 9 {
+                    ui.center(&(i + 1).to_string(), t.cut_right(18.0), 11.0, 600, c.faint);
+                }
+                ui.text(&win.title, t, 12.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
+                let shot = rect(r.x + 7.0, r.y + 30.0, r.w - 14.0, r.h - 37.0);
+                ui.plate(shot, 11.0, c.card);
+                if win.minimized || !st.cfg.switcher.show_previews {
+                    // The window manager keeps the last picture of it, which covers this. One that was never open has none.
+                    ui.picture(&IconRef::App(id), shot.center(48.0, 48.0));
+                }
+                if st.cfg.switcher.show_previews {
+                    ui.out.thumbs.push((*hwnd, shot));
+                }
+            }
         }
-        ui.out.thumbs.push((*hwnd, shot));
     }
     // Behind all the others, which keep their numbers while the pointer goes from one to the next.
     if let Some((r, label, hwnd)) = close {

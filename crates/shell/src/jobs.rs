@@ -65,6 +65,8 @@ pub enum Msg {
     Keyboard(os::keyboard::Now),
     Desks(os::desks::Desks),
     Notes(os::notify::Event),
+    Phone(os::tailscale::Event),
+    TailscaleIp(Option<String>),
     Tray(os::tray::Event),
     Numbers(os::badges::Numbers),
     Windows(os::wins::Change),

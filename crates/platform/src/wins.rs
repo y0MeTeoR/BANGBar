@@ -55,6 +55,42 @@ pub struct Lister {
     desktops: OnceCell<Option<IVirtualDesktopManager>>,
 }
 
+/// Snap a window to a screen region: 0 = Left half, 1 = Right half, 2 = Maximize, 3 = Center (75%).
+pub fn snap(h: isize, mode: u8) -> bool {
+    let w = hwnd(h);
+    unsafe {
+        if !IsWindow(Some(w)).as_bool() {
+            return false;
+        }
+        let mon = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(mon, &mut info).as_bool() {
+            return false;
+        }
+        let work = info.rcWork;
+        let ww = work.right - work.left;
+        let wh = work.bottom - work.top;
+        if mode == 2 {
+            let _ = ShowWindow(w, SW_MAXIMIZE);
+            let _ = SetForegroundWindow(w);
+            return true;
+        }
+        let _ = ShowWindow(w, SW_RESTORE);
+        let (x, y, cx, cy) = match mode {
+            0 => (work.left, work.top, ww / 2, wh),
+            1 => (work.left + ww / 2, work.top, ww - ww / 2, wh),
+            _ => {
+                let cw = (ww as f32 * 0.75) as i32;
+                let ch = (wh as f32 * 0.78) as i32;
+                (work.left + (ww - cw) / 2, work.top + (wh - ch) / 2, cw, ch)
+            }
+        };
+        let ok = SetWindowPos(w, None, x, y, cx, cy, SWP_NOZORDER | SWP_SHOWWINDOW).is_ok();
+        let _ = SetForegroundWindow(w);
+        ok
+    }
+}
+
 pub fn class(h: HWND) -> String {
     let mut b = [0u16; 128];
     let n = unsafe { GetClassNameW(h, &mut b) };

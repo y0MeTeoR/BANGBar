@@ -1138,6 +1138,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         click: None,
         source: None,
         asks: false,
+        reply: None,
         tray: None,
     };
     st.notes = vec![

@@ -110,6 +110,52 @@ pub fn face(xml: &str) -> Option<Face> {
 pub fn asks(xml: &str) -> bool {
     head(xml).and_then(|t| attr(t, "scenario")).is_some_and(|s| ["alarm", "reminder", "incomingCall"].iter().any(|a| s.eq_ignore_ascii_case(a)))
 }
+
+/// Inline reply metadata extracted from a Toast XML (e.g. WhatsApp Desktop, Telegram, Discord, Teams).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reply {
+    pub input_id: String,
+    pub args: String,
+    pub placeholder: String,
+}
+
+/// Extract inline text-reply metadata from a Windows Toast XML payload, if the app supports quick reply.
+pub fn reply(xml: &str) -> Option<Reply> {
+    let actions_at = xml.find("<actions")?;
+    let actions = &xml[actions_at..];
+    let mut rest = actions;
+    let mut input: Option<(String, String)> = None;
+    while let Some(i) = rest.find("<input") {
+        rest = &rest[i + 6..];
+        let end = end_of_tag(rest)?;
+        let tag = &rest[..end];
+        rest = &rest[end + 1..];
+        if attr(tag, "type").is_some_and(|t| t.eq_ignore_ascii_case("text")) {
+            if let Some(id) = attr(tag, "id").filter(|s| !s.is_empty()) {
+                let placeholder = attr(tag, "placeHolderContent").unwrap_or_default();
+                input = Some((id, placeholder));
+                break;
+            }
+        }
+    }
+    let (input_id, placeholder) = input?;
+    let mut rest = actions;
+    let mut fallback_args: Option<String> = None;
+    while let Some(i) = rest.find("<action") {
+        rest = &rest[i + 7..];
+        let end = end_of_tag(rest)?;
+        let tag = &rest[..end];
+        rest = &rest[end + 1..];
+        let Some(args) = attr(tag, "arguments").filter(|s| !s.is_empty()) else { continue };
+        if attr(tag, "hint-inputId").as_deref() == Some(input_id.as_str()) {
+            return Some(Reply { input_id, args, placeholder });
+        }
+        if fallback_args.is_none() {
+            fallback_args = Some(args);
+        }
+    }
+    fallback_args.map(|args| Reply { input_id, args, placeholder })
+}
 /// What the first tag says about all of it.
 fn head(xml: &str) -> Option<&str> {
     let rest = &xml[xml.find("<toast")? + 6..];

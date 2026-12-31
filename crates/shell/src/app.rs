@@ -233,6 +233,7 @@ pub struct Services {
     pub badges: Option<Sender<notify::Cmd>>,
     pub keyboard: Option<Sender<keyboard::Ask>>,
     pub desks: Option<os::desks::Watch>,
+    pub phone: Option<os::tailscale::Handle>,
     pub light: Sender<power::Cmd>,
     pub power: Sender<power::Pick>,
     pub stats: Sender<Option<stats::Ask>>,
@@ -463,6 +464,7 @@ impl App {
             badges: st.cfg.bar.badges.then(|| badges::start(link.post(Msg::Numbers))),
             keyboard: None,
             desks: None,
+            phone: None,
             light: power::brightness(link.post(Msg::Screens)),
             power: power::schemes(link.post(Msg::Schemes)),
             stats: jobs::stats(&link),
@@ -574,6 +576,16 @@ impl App {
         }
         crate::clips::sweep(&a.st.stash);
         a.look();
+        if !a.run.hands_off && a.st.cfg.cursor.style != smooth_core::config::CursorStyle::Default {
+            os::cursor::apply(&a.st.cfg.cursor, a.st.pal.accent);
+        }
+        if !a.run.hands_off && a.st.cfg.phone.enabled {
+            a.to.phone = os::tailscale::start(a.st.cfg.phone.clone(), a.link.post(Msg::Phone));
+        }
+        if !a.run.hands_off {
+            let post_ip = a.link.post(Msg::TailscaleIp);
+            util::thread("tailscale-ip", move || post_ip(os::tailscale::detect_ip()));
+        }
         a.windows();
         a.build()?;
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
@@ -932,8 +944,16 @@ impl App {
                     Some(What::Widget(i)) => Some(*i),
                     _ => None,
                 };
-                let (disk, gpu) = (self.shows(|i| i == Island::Disk), self.shows(|i| i == Island::Gpu));
-                let (disks, card) = (widget == Some(Island::Disk), widget == Some(Island::Gpu));
+                let sys_on = self.shows(|i| i == Island::System);
+                let sys_open = widget == Some(Island::System);
+                let (disk, gpu) = (
+                    self.shows(|i| i == Island::Disk) || (sys_on && self.st.cfg.bar.system_disk),
+                    self.shows(|i| i == Island::Gpu) || (sys_on && self.st.cfg.bar.system_gpu),
+                );
+                let (disks, card) = (
+                    widget == Some(Island::Disk) || (sys_open && self.st.cfg.bar.system_disk),
+                    widget == Some(Island::Gpu) || (sys_open && self.st.cfg.bar.system_gpu),
+                );
                 let ask = stats::Ask {
                     disks: disks || disk,
                     disk_activity: disks || disk && self.st.cfg.bar.disk == DiskShows::Activity,
@@ -1672,6 +1692,39 @@ impl App {
                 self.dirty |= topic::APPS;
             }
             Msg::Notes(e) => self.notes(e),
+            Msg::TailscaleIp(ip) => {
+                self.st.tailscale_ip = ip;
+                self.dirty |= topic::VIEW;
+            }
+            Msg::Phone(e) => match e {
+                os::tailscale::Event::Notify { app, title, body } => {
+                    let id = 900_000u32.wrapping_add((util::now() as u32) & 0x0fff_ffff);
+                    let n = notify::Note {
+                        id,
+                        app,
+                        aumid: String::new(),
+                        title: if title.is_empty() { "iPhone".into() } else { title },
+                        body,
+                        at: util::now(),
+                        face: None,
+                        click: None,
+                        source: Some("Tailscale".into()),
+                        tray: None,
+                        asks: false,
+                        reply: None,
+                    };
+                    self.st.notes.insert(0, n.clone());
+                    self.toast(n);
+                    self.dirty |= topic::NOTES;
+                }
+                os::tailscale::Event::Clipboard(_) => {
+                    self.say("iPhone", tr("Clipboard synced via Tailscale"));
+                }
+                os::tailscale::Event::File(path) => {
+                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+                    self.say("iPhone", &format!("{} → {name}", tr("File received")));
+                }
+            },
             Msg::Tray(e) => self.tray(e),
             Msg::Numbers(n) => {
                 st.numbers = n;
@@ -3067,7 +3120,7 @@ impl App {
         if alerts.flashing && !told && !alerts.muted.iter().chain(&alerts.no_flash).any(|m| m == id) {
             let app = self.st.app_name(id);
             let body = tr("Wants your attention").into();
-            self.toast(notify::Note { id: 0, app: app.clone(), aumid: id.into(), title: app, body, at: util::now(), face: None, click: None, source: None, tray: None, asks: false });
+            self.toast(notify::Note { id: 0, app: app.clone(), aumid: id.into(), title: app, body, at: util::now(), face: None, click: None, source: None, tray: None, asks: false, reply: None });
             if let Some(t) = self.st.toast.as_mut().filter(|t| t.note.aumid == id) {
                 t.to = To::Flash;
             }
@@ -3129,6 +3182,7 @@ impl App {
             source: None,
             tray: None,
             asks: false,
+            reply: None,
         };
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         self.st.told_on = self.teller();
@@ -3249,7 +3303,7 @@ impl App {
                 let id = self.st.app_of(util::process_path(tray::window_pid(hwnd)).unwrap_or_default());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, click: None, source: None, tray: icon, asks: false });
+                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, click: None, source: None, tray: icon, asks: false, reply: None });
                 }
             }
         }
@@ -3606,13 +3660,21 @@ impl App {
             self.st.traffic.clear();
             self.later(Tick::Stats, 0);
         }
-        let shows = |c: &Config, i| c.bar.zone(i).map(|_| (c.bar.disk, c.bar.gpu, c.bar.card.clone()));
-        if [Island::Disk, Island::Gpu].into_iter().any(|i| shows(&now, i).is_some() && shows(&now, i) != shows(&was, i)) {
+        let shows = |c: &Config, i| c.bar.zone(i).map(|_| (c.bar.disk, c.bar.gpu, c.bar.card.clone(), c.bar.system_disk, c.bar.system_gpu));
+        if [Island::System, Island::Disk, Island::Gpu].into_iter().any(|i| shows(&now, i).is_some() && shows(&now, i) != shows(&was, i)) {
             self.looks = 0;
             self.later(Tick::Stats, 0);
         }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.growth != now.bar.growth || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);
+        }
+        if was.cursor != now.cursor || (now.cursor.style != smooth_core::config::CursorStyle::Default && was.look.accent != now.look.accent) {
+            if !self.run.hands_off {
+                os::cursor::apply(&now.cursor, self.st.pal.accent);
+            }
+        }
+        if was.phone != now.phone && !self.run.hands_off {
+            self.to.phone = os::tailscale::start(now.phone.clone(), self.link.post(Msg::Phone));
         }
         if now.bar.zone(Island::Wallpaper).is_some() && was.bar.zone(Island::Wallpaper).is_none() {
             self.wallpaper();
@@ -3711,6 +3773,8 @@ impl App {
         audio::stop_listening();
         keys::stop();
         tray::stop();
+        self.to.phone = None;
+        smooth_platform::cursor::restore();
         smooth_platform::indicator::stop();
         self.tray_hover.end();
         self.screens.clear();

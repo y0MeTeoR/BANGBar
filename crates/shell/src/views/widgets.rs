@@ -38,6 +38,22 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             (n.min(most) as f32 * 236.0 + 20.0, (n.div_ceil(most) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
+            Island::System => {
+                let mut h = PAD * 2.0 + 30.0;
+                if st.cfg.bar.system_cpu {
+                    h += 92.0;
+                }
+                if st.cfg.bar.system_memory {
+                    h += 92.0;
+                }
+                if st.cfg.bar.system_gpu && !st.stats.gpus.is_empty() {
+                    h += CARD + 8.0;
+                }
+                if st.cfg.bar.system_disk {
+                    h += 28.0 + st.stats.disks.len().max(1) as f32 * 64.0 + 40.0;
+                }
+                (360.0, h.max(180.0).min(max))
+            }
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Gpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * 38.0).min(max)),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
@@ -90,6 +106,42 @@ pub fn draw(ui: &mut Ui, w: &What) {
         _ => return,
     };
     match i {
+        Island::System => {
+            let s = &st.stats;
+            let up = if s.uptime > 0 { tr("Up for {}").replace("{}", &span(s.uptime)) } else { String::new() };
+            meter_title(ui, &mut a, tr("System"), &up);
+            if st.cfg.bar.system_cpu {
+                lately(ui, &mut a, s.cpu, &st.cpu);
+            }
+            if st.cfg.bar.system_memory {
+                big(ui, &mut a, part(s.mem_used, s.mem_total), &format!("{} / {}", bytes(s.mem_used), bytes(s.mem_total)));
+            }
+            if st.cfg.bar.system_gpu {
+                if let Some(g) = s.gpus.first() {
+                    let r = a.cut_top(CARD);
+                    card(ui, rect(r.x, r.y, r.w, r.h - 4.0), g);
+                    a.cut_top(4.0);
+                }
+            }
+            if st.cfg.bar.system_disk {
+                ui.text(tr("Disks"), a.cut_top(24.0), 12.5, 600, c.dim);
+                a.cut_top(4.0);
+                for d in &s.disks {
+                    let r = a.cut_top(64.0).inset(0.0, 3.0);
+                    ui.card(r);
+                    let mut q = r.inset(14.0, 9.0);
+                    let name = d.name();
+                    let mut t = q.cut_top(18.0);
+                    ui.right(&format!("{} · {}", tr("{} active").replace("{}", &percent(d.busy)), tr("{} free").replace("{}", &bytes(d.free))), t.cut_right(185.0), 11.5, 400, c.dim);
+                    ui.text(&name, t, 12.5, 600, c.text);
+                    let b = rect(q.x, q.bottom() - 8.0, q.w, 6.0);
+                    level(ui, b, 1.0 - part(d.free, d.total));
+                    ui.spot(r, &name, 14.0, Act::Url(format!("{}:\\", d.letter)));
+                }
+                a.cut_top(6.0);
+                ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
+            }
+        }
         Island::Memory => {
             let s = &st.stats;
             meter_title(ui, &mut a, tr("Memory"), &format!("{} / {}", bytes(s.mem_used), bytes(s.mem_total)));

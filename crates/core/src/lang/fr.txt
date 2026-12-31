@@ -1016,3 +1016,5 @@ Clean bar preset = Préréglage barre épurée
 Group CPU, RAM and disks into one System island and declutter the bar = Regroupe CPU, RAM et disques dans un seul îlot Système et épure la barre
 Apply = Appliquer
 System island on the bar = Îlot Système sur la barre
+Carousel = Carrousel
+Cards = Cartes

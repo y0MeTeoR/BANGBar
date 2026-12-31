@@ -78,6 +78,38 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
             let rows = n.div_ceil(cols);
             ((cols as f32 * tile + 2.0 * PAD).max(260.0), (rows as f32 * tile + 2.0 * PAD + filter).min(ctx.h * 0.74))
         }
+        SwitcherStyle::Carousel => {
+            let main_w = match st.cfg.switcher.size {
+                SwitcherSize::Small => 360.0,
+                SwitcherSize::Normal => 460.0,
+                SwitcherSize::Large => 580.0,
+            };
+            let side_w = main_w * 0.52;
+            let total_w = (main_w + if n > 1 { side_w * 2.0 + 24.0 } else { 0.0 } + 2.0 * PAD).min(ctx.w * 0.90);
+            let total_h = (main_w / 1.55 + HEAD + 38.0 + 2.0 * PAD + filter).min(ctx.h * 0.78);
+            (total_w.max(380.0), total_h)
+        }
+        SwitcherStyle::Spotlight => {
+            let total_w: f32 = match st.cfg.switcher.size {
+                SwitcherSize::Small => 700.0,
+                SwitcherSize::Normal => 860.0,
+                SwitcherSize::Large => 1040.0,
+            };
+            let total_h = ((n.clamp(5, 10) as f32 * LIST_ROW) + 2.0 * PAD + filter).clamp(320.0, ctx.h * 0.76);
+            (total_w.min(ctx.w * 0.88), total_h)
+        }
+        SwitcherStyle::Cards => {
+            let card_w = match st.cfg.switcher.size {
+                SwitcherSize::Small => 290.0,
+                SwitcherSize::Normal => 360.0,
+                SwitcherSize::Large => 440.0,
+            };
+            let cols = ((ctx.w * 0.88 - 2.0 * PAD) / card_w).floor().clamp(1.0, 4.0) as usize;
+            let cols = cols.min(n);
+            let card_h = card_w / 1.55 + HEAD + 18.0;
+            let rows = n.div_ceil(cols);
+            ((cols as f32 * card_w + 2.0 * PAD).max(340.0), (rows as f32 * card_h + 2.0 * PAD + filter).min(ctx.h * 0.80))
+        }
         SwitcherStyle::Grid => {
             let (cols, w, h) = grid_sized(n, ctx, st.cfg.switcher.size);
             ((cols as f32 * w + 2.0 * PAD).max(260.0), n.div_ceil(cols) as f32 * h + 2.0 * PAD + filter)
@@ -157,6 +189,155 @@ pub fn draw(ui: &mut Ui) {
                     close = Some((rect(r.right() - 24.0, r.y + 4.0, 20.0, 20.0), format!("{} {}", tr("Close"), win.title), *hwnd));
                 } else if show_num && i < 9 {
                     ui.center(&(i + 1).to_string(), rect(r.right() - 20.0, r.y + 4.0, 16.0, 16.0), 10.5, 600, c.faint);
+                }
+            }
+        }
+        SwitcherStyle::Carousel => {
+            let n = st.switch.len();
+            let sel = st.selected.min(n - 1);
+            let main_w = (a.w * 0.52).clamp(280.0, 560.0);
+            let main_h = (a.h - 32.0).max(160.0);
+            let side_w = ((a.w - main_w - 20.0) * 0.5).max(120.0);
+            let side_h = main_h * 0.74;
+            let mut order = Vec::new();
+            if n > 1 {
+                let prev = (sel + n - 1) % n;
+                order.push((prev, rect(a.x, a.cy() - side_h * 0.5 - 10.0, side_w, side_h), false));
+                if n > 2 {
+                    let next = (sel + 1) % n;
+                    order.push((next, rect(a.right() - side_w, a.cy() - side_h * 0.5 - 10.0, side_w, side_h), false));
+                }
+            }
+            order.push((sel, rect(a.cx() - main_w * 0.5, a.y, main_w, main_h), true));
+            for (idx, r, on) in order {
+                let hwnd = st.switch[idx];
+                let Some(win) = st.wins.iter().find(|x| x.hwnd == hwnd) else { continue };
+                let id = st.owner.get(&hwnd).cloned().unwrap_or_default();
+                let r = r.inset(3.0, 3.0);
+                if on {
+                    ui.out.ring = Some((r, 18.0));
+                }
+                let s = ui.spot(r, &win.title, 18.0, Act::Window(hwnd));
+                s.role = Role::Radio(on);
+                s.glow = st.cfg.switcher.by_click.then_some(18.0);
+                let mut t = rect(r.x + 12.0, r.y + 6.0, r.w - 18.0, 24.0);
+                ui.picture(&IconRef::App(id.clone()), t.cut_left(20.0).center(18.0, 18.0));
+                t.cut_left(8.0);
+                if st.pointed == Some(hwnd) {
+                    close = Some((t.cut_right(24.0).center(24.0, 24.0), format!("{} {}", tr("Close"), win.title), hwnd));
+                } else if show_num && idx < 9 {
+                    ui.center(&(idx + 1).to_string(), t.cut_right(18.0), 11.5, 600, c.faint);
+                }
+                ui.text(&win.title, t, if on { 13.5 } else { 11.5 }, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
+                let shot = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
+                ui.plate(shot, 12.0, c.card);
+                if win.minimized || !st.cfg.switcher.show_previews {
+                    ui.picture(&IconRef::App(id), shot.center(if on { 56.0 } else { 38.0 }, if on { 56.0 } else { 38.0 }));
+                }
+                if st.cfg.switcher.show_previews {
+                    ui.out.thumbs.push((hwnd, shot));
+                }
+            }
+            let sel_hwnd = st.switch[sel];
+            let app = st.owner.get(&sel_hwnd).map(|id| st.app_name(id)).unwrap_or_default();
+            let foot = if app.is_empty() { format!("{} / {}", sel + 1, n) } else { format!("{} / {}  ·  {app}", sel + 1, n) };
+            ui.center(&foot, rect(a.x, a.bottom() - 22.0, a.w, 20.0), 12.0, 600, c.dim);
+        }
+        SwitcherStyle::Spotlight => {
+            let list_w = (a.w * 0.38).clamp(220.0, 340.0);
+            let mut left_col = a.cut_left(list_w);
+            a.cut_left(14.0);
+            let preview_col = a;
+            for (i, hwnd) in st.switch.iter().enumerate() {
+                let Some(win) = st.wins.iter().find(|x| x.hwnd == *hwnd) else { continue };
+                let id = st.owner.get(hwnd).cloned().unwrap_or_default();
+                let r = left_col.cut_top(LIST_ROW).inset(0.0, 2.0);
+                if r.bottom() > ui.p.area().bottom() - PAD {
+                    break;
+                }
+                let on = i == st.selected;
+                if on {
+                    ui.out.ring = Some((r, 12.0));
+                }
+                let s = ui.spot(r, &win.title, 12.0, Act::Window(*hwnd));
+                s.role = Role::Radio(on);
+                s.glow = st.cfg.switcher.by_click.then_some(12.0);
+                let mut q = r.inset(10.0, 0.0);
+                ui.picture(&IconRef::App(id.clone()), q.cut_left(22.0).center(20.0, 20.0));
+                q.cut_left(9.0);
+                if st.pointed == Some(*hwnd) {
+                    close = Some((q.cut_right(24.0).center(22.0, 22.0), format!("{} {}", tr("Close"), win.title), *hwnd));
+                } else if show_num && i < 9 {
+                    ui.center(&(i + 1).to_string(), q.cut_right(18.0), 11.0, 600, c.faint);
+                }
+                ui.text(&win.title, q, 12.5, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
+            }
+            let sel = st.selected.min(st.switch.len() - 1);
+            let hwnd = st.switch[sel];
+            if let Some(win) = st.wins.iter().find(|x| x.hwnd == hwnd) {
+                let id = st.owner.get(&hwnd).cloned().unwrap_or_default();
+                let mut head = rect(preview_col.x + 6.0, preview_col.y + 4.0, preview_col.w - 12.0, 28.0);
+                ui.picture(&IconRef::App(id.clone()), head.cut_left(22.0).center(20.0, 20.0));
+                head.cut_left(8.0);
+                let app = st.app_name(&id);
+                if !app.is_empty() {
+                    let aw = ui.p.measure(&app, 12.0, 400).min(140.0) + 8.0;
+                    ui.right(&app, head.cut_right(aw), 12.0, 400, c.faint);
+                }
+                ui.text(&win.title, head, 14.0, 600, c.text);
+                let shot = rect(preview_col.x, preview_col.y + 38.0, preview_col.w, preview_col.h - 40.0);
+                ui.plate(shot, 14.0, c.card);
+                if win.minimized || !st.cfg.switcher.show_previews {
+                    ui.picture(&IconRef::App(id), shot.center(64.0, 64.0));
+                }
+                if st.cfg.switcher.show_previews {
+                    ui.out.thumbs.push((hwnd, shot));
+                }
+            }
+        }
+        SwitcherStyle::Cards => {
+            let card_w = match st.cfg.switcher.size {
+                SwitcherSize::Small => 290.0,
+                SwitcherSize::Normal => 360.0,
+                SwitcherSize::Large => 440.0,
+            };
+            let cols = ((a.w / card_w).floor().clamp(1.0, 4.0) as usize).min(st.switch.len());
+            let w = (a.w / cols as f32).min(card_w);
+            let h = (w / 1.55 + HEAD + 18.0).min(a.h);
+            let left = a.cx() - cols as f32 * w / 2.0;
+            for (i, hwnd) in st.switch.iter().enumerate() {
+                let Some(win) = st.wins.iter().find(|x| x.hwnd == *hwnd) else { continue };
+                let id = st.owner.get(hwnd).cloned().unwrap_or_default();
+                let (x, y) = cell(i, st.switch.len(), cols);
+                let r = rect(left + x * w, a.y + y * h, w, h).inset(5.0, 5.0);
+                if r.bottom() > ui.p.area().bottom() {
+                    break;
+                }
+                let on = i == st.selected;
+                if on {
+                    ui.out.ring = Some((r, 18.0));
+                }
+                let s = ui.spot(r, &win.title, 18.0, Act::Window(*hwnd));
+                s.role = Role::Radio(on);
+                s.glow = st.cfg.switcher.by_click.then_some(18.0);
+                let mut t = rect(r.x + 12.0, r.y + 8.0, r.w - 20.0, 34.0);
+                ui.picture(&IconRef::App(id.clone()), t.cut_left(26.0).center(24.0, 24.0));
+                t.cut_left(10.0);
+                if st.pointed == Some(*hwnd) {
+                    close = Some((t.cut_right(26.0).center(24.0, 24.0), format!("{} {}", tr("Close"), win.title), *hwnd));
+                } else if show_num && i < 9 {
+                    ui.center(&(i + 1).to_string(), t.cut_right(20.0), 12.0, 600, c.faint);
+                }
+                let app = st.app_name(&id);
+                ui.text(&win.title, rect(t.x, t.y, t.w, 18.0), 12.5, if on { 600 } else { 500 }, if on { c.text } else { c.dim });
+                ui.text(&app, rect(t.x, t.y + 17.0, t.w, 15.0), 11.0, 400, c.faint);
+                let shot = rect(r.x + 8.0, r.y + 46.0, r.w - 16.0, r.h - 54.0);
+                ui.plate(shot, 12.0, c.card);
+                if win.minimized || !st.cfg.switcher.show_previews {
+                    ui.picture(&IconRef::App(id), shot.center(52.0, 52.0));
+                }
+                if st.cfg.switcher.show_previews {
+                    ui.out.thumbs.push((*hwnd, shot));
                 }
             }
         }

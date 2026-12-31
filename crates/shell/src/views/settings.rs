@@ -618,7 +618,20 @@ fn extras(l: &mut List) {
     }
 
     l.section("Alt+Tab");
-    l.pick(tr("Style"), "", picks!(cfg.switcher.style, switcher.style; tr("Grid") => SwitcherStyle::Grid, tr("List") => SwitcherStyle::List, tr("Strip") => SwitcherStyle::Strip));
+    l.pick(
+        tr("Style"),
+        "",
+        picks!(
+            cfg.switcher.style,
+            switcher.style;
+            tr("Grid") => SwitcherStyle::Grid,
+            tr("Carousel") => SwitcherStyle::Carousel,
+            "Spotlight" => SwitcherStyle::Spotlight,
+            tr("Cards") => SwitcherStyle::Cards,
+            tr("List") => SwitcherStyle::List,
+            tr("Strip") => SwitcherStyle::Strip
+        ),
+    );
     l.pick(tr("Size"), "", picks!(cfg.switcher.size, switcher.size; tr("Small") => SwitcherSize::Small, tr("Normal") => SwitcherSize::Normal, tr("Large") => SwitcherSize::Large));
     l.pick(tr("Place on the screen"), "", picks!(cfg.switcher.place, switcher.place; tr("Middle") => SwitcherAt::Middle, tr("At the bar") => SwitcherAt::Bar));
     l.pick(tr("Virtual desktops"), "", picks!(cfg.switcher.desktops, switcher.desktops; tr("Like Windows") => SwitcherDesktops::Windows, tr("This desktop") => SwitcherDesktops::Current, tr("All") => SwitcherDesktops::All));
@@ -1123,7 +1136,20 @@ fn switcher(l: &mut List) {
         return;
     }
     l.section("Alt+Tab");
-    l.pick(tr("Style"), "", picks!(cfg.switcher.style, switcher.style; tr("Grid") => SwitcherStyle::Grid, tr("List") => SwitcherStyle::List, tr("Strip") => SwitcherStyle::Strip));
+    l.pick(
+        tr("Style"),
+        "",
+        picks!(
+            cfg.switcher.style,
+            switcher.style;
+            tr("Grid") => SwitcherStyle::Grid,
+            tr("Carousel") => SwitcherStyle::Carousel,
+            "Spotlight" => SwitcherStyle::Spotlight,
+            tr("Cards") => SwitcherStyle::Cards,
+            tr("List") => SwitcherStyle::List,
+            tr("Strip") => SwitcherStyle::Strip
+        ),
+    );
     l.pick(tr("Size"), "", picks!(cfg.switcher.size, switcher.size; tr("Small") => SwitcherSize::Small, tr("Normal") => SwitcherSize::Normal, tr("Large") => SwitcherSize::Large));
     l.pick(tr("Place on the screen"), "", picks!(cfg.switcher.place, switcher.place; tr("Middle") => SwitcherAt::Middle, tr("At the bar") => SwitcherAt::Bar));
     l.pick(tr("Virtual desktops"), "", picks!(cfg.switcher.desktops, switcher.desktops; tr("Like Windows") => SwitcherDesktops::Windows, tr("This desktop") => SwitcherDesktops::Current, tr("All") => SwitcherDesktops::All));

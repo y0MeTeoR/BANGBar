@@ -60,8 +60,8 @@ choice!(
     SwitcherAt { Middle, Bar }
 );
 choice!(
-    /// Layout of Alt+Tab: live preview grid, compact vertical list, or icon strip.
-    SwitcherStyle { Grid, List, Strip }
+    /// Layout of Alt+Tab: live preview grid, carousel, spotlight split, large cards, compact list, or icon strip.
+    SwitcherStyle { Grid, Carousel, Spotlight, Cards, List, Strip }
 );
 choice!(
     /// Which virtual desktops Alt+Tab includes.

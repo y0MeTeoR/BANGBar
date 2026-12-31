@@ -1019,3 +1019,5 @@ Clean bar preset = Clean bar preset
 Group CPU, RAM and disks into one System island and declutter the bar = Group CPU, RAM and disks into one System island and declutter the bar
 Apply = Apply
 System island on the bar = System island on the bar
+Carousel = Carousel
+Cards = Cards

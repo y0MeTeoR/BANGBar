@@ -1,0 +1,54 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # These replace the flags in .cargo/config.toml, so what is there is here too.
+  RUSTFLAGS: -Dwarnings -Ctarget-feature=+crt-static
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update && rustup default stable && rustup component add rustfmt clippy
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: check-${{ hashFiles('Cargo.lock') }}
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked --keep-going
+      - run: cargo test --workspace --locked
+
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, arch: x64 }
+          - { os: windows-11-arm, arch: arm64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update && rustup default stable
+      - run: cargo build --release --locked -p smooth-shell
+      - run: target\release\smooth.exe --version
+      - name: It starts on a fresh Windows, without the Visual C++ runtime
+        shell: bash
+        run: "! grep -aqi vcruntime140 target/release/smooth.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smooth-${{ matrix.arch }}
+          path: target/release/smooth.exe

@@ -192,7 +192,7 @@ pub fn news<'a>(was: &[Agent], now: &'a [Agent]) -> Vec<&'a Agent> {
             match a.phase {
                 Phase::Idle | Phase::Working => false,
                 Phase::Question | Phase::Approval => before.is_none_or(|b| b.phase != a.phase),
-                Phase::Done | Phase::Failed => before.is_some_and(|b| b.run != a.run || b.phase == Phase::Working || b.phase.waits()),
+                Phase::Done | Phase::Failed => before.is_some_and(|b| b.run != a.run || b.phase != a.phase),
             }
         })
         .collect()
@@ -264,6 +264,13 @@ mod tests {
         for off in [r#"{"wslBackendEnabled":false,"wslDistro":"Ubuntu","wslOnly":true}"#, r#"{"wslOnly":true}"#, "{}", "[]", "", r#"{"wslBackendEnabled":"true"}"#] {
             assert_eq!(wsl(off), None, "{off}");
         }
+    }
+    #[test]
+    fn whoever_is_done_is_news_even_if_they_seemed_to_rest_before() {
+        // OpenBot itself is a moment ahead of its database.
+        let of = |phase| [Agent { id: "a".into(), run: "1".into(), phase, ..Default::default() }];
+        assert_eq!(news(&of(Phase::Idle), &of(Phase::Done)).len(), 1);
+        assert_eq!(news(&of(Phase::Done), &of(Phase::Done)).len(), 0);
     }
     #[test]
     fn only_changes_are_news() {

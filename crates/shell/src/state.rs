@@ -4,7 +4,7 @@ use bar_compose::Bitmap;
 use bar_core::agents::{Agent, Maker, Phase};
 use bar_core::calendars::{self, Day};
 use bar_core::color::{Color, Contrast, Palette};
-use bar_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
+use bar_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Edge, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
 use bar_core::date::{countdown, minutes, Date};
 use bar_core::edit::TextBox;
 use bar_core::feeds::{Town, Weather};
@@ -1548,7 +1548,22 @@ impl State {
     /// The corner of that screen that has a card for the newest notification now.
     pub fn card(&self, monitor: isize) -> Option<Corner> {
         let there = self.tells(monitor) && self.toast.as_ref().is_some_and(|t| t.until > Instant::now());
-        Some(self.cfg.alerts.card).filter(|c| there && *c != Corner::Off)
+        Some(self.corner()).filter(|c| there && *c != Corner::Off)
+    }
+    /// The corner for the newest notification, or `Off` if the pill has it. A bar without the pill still tells about agents: nobody
+    /// else would. Away from the bar, where the panels open.
+    pub fn corner(&self) -> Corner {
+        let agents = self.toast.as_ref().is_some_and(|t| matches!(t.to, To::Crew(_) | To::Thread(_)));
+        match self.cfg.alerts.card {
+            Corner::Off if agents && self.cfg.bar.zone(Island::Pill).is_none() => {
+                if self.cfg.bar.edge == Edge::Top {
+                    Corner::BottomRight
+                } else {
+                    Corner::TopRight
+                }
+            }
+            c => c,
+        }
     }
     /// What the pill of that screen shows.
     pub fn pill(&self, monitor: isize) -> Pill {
@@ -1568,7 +1583,7 @@ impl State {
     /// What it shows when that moment is over.
     pub fn pill_below(&self, monitor: isize) -> Pill {
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && self.tells(monitor) && self.cfg.alerts.card == Corner::Off);
+        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && self.tells(monitor) && self.corner() == Corner::Off);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if shot.is_some() && shot > toast {
             // Of these two whichever came last.
@@ -1972,6 +1987,12 @@ pub mod tests {
         assert!(st.pill(1) == Pill::Idle && st.card(1) == Some(Corner::TopRight));
         st.told_on = Some(2);
         assert_eq!([st.card(1), st.card(2)], [None, Some(Corner::TopRight)]);
+        // Without the pill agents have a corner. Everything else stays as quiet as it was.
+        (st.cfg.alerts.card, st.told_on) = (Corner::Off, None);
+        st.cfg.bar.put(Island::Pill, None);
+        assert_eq!(st.card(1), None);
+        st.toast.as_mut().unwrap().to = To::Crew("a".into());
+        assert!(st.card(1) == Some(Corner::TopRight) && st.pill(1) == Pill::Idle);
     }
     pub fn track(app: &str, playing: bool) -> os::media::Track {
         let (title, artist) = ("Northern Lights".into(), "The Quiet Hours".into());

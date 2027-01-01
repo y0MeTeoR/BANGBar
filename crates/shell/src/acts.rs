@@ -502,6 +502,10 @@ impl App {
             }
             Act::Crew(Deed::Visit(id)) => {
                 self.visited = Some((id.clone(), self.pointer(), Instant::now()));
+                if self.st.toast.as_ref().is_some_and(|t| t.to == To::Crew(id.clone())) {
+                    self.st.toast = None;
+                    self.dirty |= topic::NOTES;
+                }
                 self.crew(Deed::Choose(id));
                 if self.panel() != Some(&What::Widget(Island::Agents)) {
                     self.act(Act::Open(What::Widget(Island::Agents)), at);
@@ -1139,6 +1143,7 @@ impl App {
             Heard::Over(why) => {
                 let send = self.send_heard;
                 self.stop_listening();
+                let failed = why.is_some();
                 match why {
                     None if send => self.submit(Field::Ask),
                     None => {}
@@ -1151,6 +1156,11 @@ impl App {
                         self.act(Act::Url("ms-settings:privacy-microphone".into()), self.keyboard());
                     }
                     Some(Trouble::Other) => self.say(tr("That did not work"), tr("Windows could not listen")),
+                }
+                // It belongs to the conversation, and leads back to it.
+                let id = self.st.mate().map(|a| a.id.clone());
+                if let (true, Some(t), Some(id)) = (failed, &mut self.st.toast, id) {
+                    t.to = To::Crew(id);
                 }
             }
         }

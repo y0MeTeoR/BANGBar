@@ -1028,7 +1028,6 @@ Nothing is waiting in the hidden icons. = Aucune icône cachée pour le moment.
 Battery Hub = Battery Hub
 Each one you leave on is drawn next to the clock. = Chacun que vous laissez actif est dessiné à côté de l'horloge.
 Nothing has reported a battery. = Aucun n'a encore indiqué sa batterie.
-Island = Îlot
 Settings gear = Écrou des réglages
 Opens the settings. It stays off until you add it. = Ouvre les réglages. Il reste éteint tant que vous ne l'ajoutez pas.
 Battery island = Îlot des batteries

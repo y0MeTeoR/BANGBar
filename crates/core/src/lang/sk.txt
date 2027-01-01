@@ -1028,7 +1028,6 @@ Nothing is waiting in the hidden icons. = Nothing is waiting in the hidden icons
 Battery Hub = Battery Hub
 Each one you leave on is drawn next to the clock. = Each one you leave on is drawn next to the clock.
 Nothing has reported a battery. = Nothing has reported a battery.
-Island = Island
 Settings gear = Settings gear
 Opens the settings. It stays off until you add it. = Opens the settings. It stays off until you add it.
 Battery island = Battery island

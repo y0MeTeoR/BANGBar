@@ -9,7 +9,7 @@ Contributeurs : y0MeTeoR, lishein, xoxxooo.
 ## Ce qu'il y a
 
 - Îlots que l'on affiche, range et verrouille : horloge, applications, système, bureaux, fond d'écran, et le reste.
-- Page **Îlot** : les icônes de notification que Windows cache, chacune sur la barre, et un écrou qui ouvre les réglages.
+- Page **Icônes cachées** : les icônes de notification que Windows cache, chacune sur la barre, et un écrou qui ouvre les réglages.
 - **Battery Hub** : les batteries Bluetooth que Windows connaît déjà, et quelques dongles que Bar lit lui-même. Les marques courtes restent près de l'horloge. Un îlot peut montrer chaque batterie avec son nom.
 - Panneaux : accueil, réglages rapides, démarrage et recherche, notifications.
 - Changement de fenêtre : grille, carrousel, spotlight, cartes, liste, bandeau.

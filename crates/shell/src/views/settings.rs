@@ -38,7 +38,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
-        Page::Icons => (g::HIDE, tr("Island")),
+        Page::Icons => (g::HIDE, tr("Hidden icons")),
         Page::Performance => (g::CPU, tr("Performance")),
         Page::Hub => (g::BATTERY[6], tr("Battery Hub")),
         Page::More => (g::MORE, tr("More")),

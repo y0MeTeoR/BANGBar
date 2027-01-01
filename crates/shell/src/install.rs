@@ -52,18 +52,44 @@ pub fn autostart() -> bool {
 /// The copy that was to start with Windows is gone or lies elsewhere now: then it is this one. Another copy that is
 /// still there was chosen, and stays. Whoever still waits for their turn in the `Run` key gets the task instead.
 pub fn mend_autostart() {
-    if let Some((there, _)) = logon::get() {
-        if !Path::new(&there).is_file() {
-            let _ = logon::set(&exe().to_string_lossy());
+    mend_with(
+        logon::get(),
+        in_run_key(),
+        &exe(),
+        |p| Path::new(p).is_file(),
+        |p| logon::set(&p.to_string_lossy()).is_ok(),
+        |p| {
+            util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
+            let _ = util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", p.display()));
+        },
+        leave_run_key,
+    );
+}
+fn mend_with(
+    task: Option<(String, bool)>,
+    run_key: Option<String>,
+    own: &Path,
+    exists: impl Fn(&str) -> bool,
+    mut set_task: impl FnMut(&Path) -> bool,
+    mut set_run: impl FnMut(&Path),
+    mut clear_run: impl FnMut(),
+) {
+    if let Some((there, true)) = task {
+        if exists(&there) || set_task(own) {
+            // Two entries would start it twice, and the second start opens the settings.
+            clear_run();
+        } else {
+            set_run(own);
         }
-        // Two entries would start it twice, and the second start opens the settings.
-        return leave_run_key();
+        return;
     }
-    let Some(entry) = in_run_key() else { return };
-    let there = bar_core::removal::split(&entry, |p: &str| Path::new(p).is_file()).0.to_string();
-    let to = if starts(&entry) { PathBuf::from(there) } else { exe() };
-    if start_with_windows(&to).is_err() {
-        let _ = util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", to.display()));
+    let Some(entry) = run_key else { return };
+    let there = bar_core::removal::split(&entry, &exists).0.to_string();
+    let to = if exists(&there) { PathBuf::from(there) } else { own.to_path_buf() };
+    if set_task(&to) {
+        clear_run();
+    } else {
+        set_run(&to);
     }
 }
 /// By the task, or in the `Run` key where a company does not allow tasks.
@@ -356,8 +382,22 @@ pub fn claude_line() {
 
 #[cfg(test)]
 mod tests {
-    use super::{copy, starts};
+    use super::{copy, mend_with, starts};
     use std::path::Path;
+
+    #[test]
+    fn mend_autostart_respects_disabled_task_and_falls_back_to_run_key() {
+        let own = Path::new(r"C:\Apps\bar.exe");
+        // 1. Disabled task pointing to a missing file must NOT be re-enabled.
+        let (mut task_set, mut run_set, mut run_cleared) = (false, false, false);
+        mend_with(Some((r"C:\Old\bar.exe".into(), false)), None, own, |_| false, |_| { task_set = true; true }, |_| run_set = true, || run_cleared = true);
+        assert!(!task_set && !run_set, "disabled task must not be re-enabled");
+
+        // 2. Enabled task pointing to a missing file when Task Scheduler refuses must fall back to Run key, not clear it.
+        let (mut task_set, mut run_set, mut run_cleared) = (false, false, false);
+        mend_with(Some((r"C:\Old\bar.exe".into(), true)), Some(r#""C:\Apps\bar.exe""#.into()), own, |p| p == r"C:\Apps\bar.exe", |_| { task_set = true; false }, |_| run_set = true, || run_cleared = true);
+        assert!(task_set && run_set && !run_cleared, "must fall back to Run key when Task Scheduler refuses");
+    }
 
     #[test]
     fn notices_that_the_copy_to_start_is_gone() {

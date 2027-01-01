@@ -293,6 +293,19 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.pin_drag = Some(d);
             What::Start
         }
+        "spotlight" | "spotlight-empty" | "spotlight-none" => {
+            let typed = match name {
+                "spotlight" => "no",
+                "spotlight-none" => "qqqq",
+                _ => "",
+            };
+            st.quick_search = true;
+            st.cfg.spotlight.web = name != "spotlight-none";
+            st.drafts.insert(Field::Search, TextBox::new(typed));
+            st.field = Some(Field::Search);
+            st.results = crate::search::results(st, typed);
+            What::Spotlight
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);

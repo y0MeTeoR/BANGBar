@@ -3,7 +3,7 @@
 use crate::ask::Audience;
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg};
-use crate::overlay::{floats, in_the_middle, meter_host, Overlay, Panel, Scene, Shown, Side, Slot};
+use crate::overlay::{floats, in_the_middle, meter_host, stays, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::ui::g;
@@ -116,6 +116,8 @@ pub enum Tick {
     Files,
     Towns,
     Rescan,
+    /// Nobody has pressed a new shortcut.
+    Catch,
     /// Switch night light, once the clicks have stopped.
     Night,
     /// Read the batteries of the devices with a ring.
@@ -1181,9 +1183,10 @@ impl App {
                     self.after(Tick::Apps, ms);
                 }
             }
+            Tick::Catch => self.catch_keys(false),
             Tick::Files => {
                 let q = self.st.draft(Field::Search).trim().to_string();
-                if self.st.cfg.search.files && q.chars().count() >= 2 {
+                if self.st.sources().files && q.chars().count() >= 2 {
                     jobs::files(&self.link, q, self.st.cfg.search.everything);
                 }
             }
@@ -1327,6 +1330,9 @@ impl App {
                     return;
                 }
                 self.active = on;
+                if !on {
+                    self.catch_keys(false);
+                }
                 if self.tray_menu.is_some() {
                     self.tray_foreground(false);
                     return;
@@ -1338,7 +1344,7 @@ impl App {
                 // Clicking anywhere else closes what is open. If it is on another screen, the keyboard has only gone there.
                 let here = |p: &Option<Panel>| p.as_ref().is_some_and(|p| self.screen(p.monitor).is_none_or(|s| s.input == h));
                 // What is in the middle of the screen is a window of its own, and stays next to the others.
-                if !on && !self.soft && here(&self.shown.panel) && !self.panel().is_some_and(in_the_middle) {
+                if !on && !self.soft && here(&self.shown.panel) && !self.panel().is_some_and(stays) {
                     self.close(false);
                 } else if !on {
                     if here(&self.shown.menu) {
@@ -2478,7 +2484,7 @@ impl App {
             self.volume_shown();
         }
     }
-    fn take_keys(&self) {
+    pub fn take_keys(&self) {
         let g = &self.st.cfg.general;
         let on = !self.run.trial && !self.game;
         let win_only = !self.run.trial && self.game && g.win_key;
@@ -2494,9 +2500,14 @@ impl App {
         keys::CLIPS.store(on && clips, Relaxed);
         keys::SEARCH.store(g.search_key, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
+        // A game has the whole keyboard.
+        let spotlight = self.st.cfg.spotlight.hotkey(os::keyboard::ids().len()).filter(|_| on);
+        keys::SPOTLIGHT.store(spotlight.map_or(0, |h| h.pack()), Relaxed);
+        let catch = on && self.st.catching.is_some();
+        keys::CATCH.store(catch, Relaxed);
         let locks = self.st.cfg.pill.changes;
         keys::LOCKS.store(on && locks, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || locks) {
+        if win_only || alt_tab || spotlight.is_some() || catch || on && (g.win_key || g.media_keys || clips || locks) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -2551,7 +2562,7 @@ impl App {
         self.later(Tick::Apps, ms);
     }
     fn refresh_search(&mut self) {
-        if self.panel() != Some(&What::Start) {
+        if !matches!(self.panel(), Some(What::Start | What::Spotlight)) {
             return;
         }
         let q = self.st.draft(Field::Search).to_string();
@@ -2959,7 +2970,9 @@ impl App {
         self.st.monitor = monitor;
         self.show_focus(None);
         self.set_field(None);
+        self.catch_keys(false);
         if fresh {
+            self.st.quick_search = what == What::Spotlight;
             self.forget_speech();
             self.forget_thread();
             if what == What::Start {
@@ -3036,6 +3049,13 @@ impl App {
                 if self.st.cfg.search.recent {
                     jobs::recent(&self.link);
                 }
+            }
+            What::Spotlight => {
+                self.st.drafts.insert(Field::Search, TextBox::default());
+                (self.st.results, self.st.selected) = (vec![], 0);
+                self.st.can_hibernate = util::session::can_hibernate();
+                self.set_field(Some(Field::Search));
+                self.refresh_apps();
             }
             What::Clips => self.open_clips(),
             What::Home | What::Calendar => {
@@ -3123,6 +3143,7 @@ impl App {
         }
         self.commit_field();
         self.set_field(None);
+        self.catch_keys(false);
         self.forget_speech();
         self.forget_thread();
         self.st.start_folder = None;
@@ -3910,6 +3931,7 @@ impl App {
             let g = &c.general;
             let hides: Vec<Hide> = self.st.displays.iter().map(|d| c.bar.hide_on(&d.key)).collect();
             let keys = (g.win_key, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key);
+            let keys = (keys, c.spotlight.on, c.spotlight.keys.clone());
             (hides, g.replace_taskbar, keys, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing)
         };
         if g(&was) != g(&now) {

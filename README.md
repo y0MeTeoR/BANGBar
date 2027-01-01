@@ -12,6 +12,9 @@ Contributeurs : y0MeTeoR, lishein, xoxxooo.
 - Page **Icônes cachées** : les icônes de notification que Windows cache, chacune sur la barre, et un écrou qui ouvre les réglages.
 - **Battery Hub** : les batteries Bluetooth que Windows connaît déjà, et quelques dongles que Bar lit lui-même. Les marques courtes restent près de l'horloge. Un îlot peut montrer chaque batterie avec son nom.
 - Panneaux : accueil, réglages rapides, démarrage et recherche, notifications.
+- **Recherche rapide** au milieu de l'écran avec Win+Espace, ou un autre raccourci : applications, fichiers, réglages, calculs et web, chacun au choix.
+- Page **IA** : limites de Claude et de Codex, et îlot des agents d'OpenBot, avec leur conversation, leurs fils et la dictée.
+- La barre se retire toute seule en plein écran et revient ensuite.
 - Changement de fenêtre : grille, carrousel, spotlight, cartes, liste, bandeau.
 - Curseur au choix, remis comme dans Windows quand Bar se ferme.
 - Pont iPhone par Tailscale, avec un jeton dans l'en-tête `X-Bar-Token`. Rien n'est reçu tant que ce pont est éteint.

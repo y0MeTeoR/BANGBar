@@ -4,7 +4,7 @@ use crate::app::{App, Tick};
 use crate::drop::{self, Does, Hint, Load};
 use crate::jobs::Msg;
 use crate::layout::GAP;
-use crate::overlay::{in_the_middle, Cargo, Panel, Side, Slot};
+use crate::overlay::{in_the_middle, stays, Cargo, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{DragIcon, Place, Poke, Pull};
 use crate::ui::{g, Role};
@@ -688,7 +688,7 @@ impl App {
             if self.screens[n].on_band(&self.st, x, y) {
                 if button == Button::Right {
                     self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
-                } else if !self.panel().is_some_and(in_the_middle) {
+                } else if !self.panel().is_some_and(stays) {
                     self.close(true);
                 }
             }
@@ -1272,7 +1272,7 @@ impl App {
     fn home_field(&self) -> Option<Field> {
         match self.panel()? {
             What::Start if self.st.start_folder.is_some() => None,
-            What::Start => Some(Field::Search),
+            What::Start | What::Spotlight => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             What::Settings(_) => Some(Field::Find),
             _ => None,
@@ -1454,7 +1454,7 @@ impl App {
         }
         let menu = self.shown.menu.is_some();
         let letters = self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::Letters));
-        let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
+        let searching = matches!(self.panel(), Some(What::Start | What::Spotlight)) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if ctrl && !menu && self.move_tile(k) => return,
             VK_ESCAPE if menu => return self.leave_menu(),
@@ -1817,6 +1817,8 @@ impl App {
                 }
             }
             Key::Search => toggle(self, What::Start, false),
+            Key::Spotlight => toggle(self, What::Spotlight, false),
+            Key::Caught(h) => self.caught(h),
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),

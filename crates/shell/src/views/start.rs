@@ -431,21 +431,9 @@ fn list(ui: &mut Ui, mut a: Rect) {
     }
 }
 
-fn results(ui: &mut Ui, mut a: Rect) {
+/// What was found, one below the other.
+fn found(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
-    let mut foot = a.cut_bottom(20.0);
-    for (key, what) in [("Enter", tr("Open")), ("Ctrl + Enter", tr("As administrator")), ("↑ ↓", tr("Choose")), ("Esc", tr("Close"))] {
-        let w = ui.p.measure(key, 11.0, 600) + 12.0;
-        let k = foot.cut_left(w);
-        ui.plate(k, 6.0, c.track);
-        ui.center(key, k, 11.0, 600, c.dim);
-        foot.cut_left(7.0);
-        let w = ui.p.measure(what, 11.5, 400) + 18.0;
-        ui.text(what, foot.cut_left(w), 11.5, 400, c.faint);
-    }
-    a.cut_bottom(12.0);
-    let mut side = a.cut_right(a.w * 0.4);
-    a.cut_right(14.0);
     if st.results.is_empty() {
         ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Search));
         return;
@@ -476,6 +464,57 @@ fn results(ui: &mut Ui, mut a: Rect) {
             ui.text(&h.sub, rect(r.x, r.y + 24.0, r.w, 17.0), 11.5, 400, c.dim);
         }
     }
+}
+/// The quick search: a field, and below it what was found.
+const FIELD: f32 = 56.0;
+const EDGE: f32 = 12.0;
+pub fn spotlight_size(st: &State, ctx: Ctx) -> (f32, f32) {
+    let list = match st.results.len().min(ROWS) {
+        _ if !searching(st) => 0.0,
+        // Room for the words that there is nothing.
+        0 => 130.0,
+        n => 8.0 + n as f32 * ROW,
+    };
+    (680.0f32.min(ctx.w - 24.0), 2.0 * EDGE + FIELD + list)
+}
+/// Above the middle, where one looks first. The field does not move when there is something below it.
+pub fn spotlight_place(ctx: Ctx, s: (f32, f32)) -> Rect {
+    let most = 2.0 * EDGE + FIELD + 8.0 + ROWS as f32 * ROW;
+    let top = (ctx.h * 0.24).min(ctx.h - most - 60.0).max(12.0);
+    rect(((ctx.w - s.0) / 2.0).round(), top.round(), s.0, s.1)
+}
+pub fn spotlight(ui: &mut Ui) {
+    let st = ui.st;
+    let mut a = ui.p.area().inset(EDGE, EDGE);
+    let wanted = st.sources();
+    let hint = match (wanted.files, wanted.web) {
+        (true, true) => tr("Search apps, files and the web"),
+        (true, false) => tr("Search apps and files"),
+        _ => tr("Search"),
+    };
+    ui.field(a.cut_top(FIELD), Field::Search, hint, Some(g::SEARCH), 19.0);
+    if searching(st) {
+        a.cut_top(8.0);
+        found(ui, a);
+    }
+}
+
+fn results(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let mut foot = a.cut_bottom(20.0);
+    for (key, what) in [("Enter", tr("Open")), ("Ctrl + Enter", tr("As administrator")), ("↑ ↓", tr("Choose")), ("Esc", tr("Close"))] {
+        let w = ui.p.measure(key, 11.0, 600) + 12.0;
+        let k = foot.cut_left(w);
+        ui.plate(k, 6.0, c.track);
+        ui.center(key, k, 11.0, 600, c.dim);
+        foot.cut_left(7.0);
+        let w = ui.p.measure(what, 11.5, 400) + 18.0;
+        ui.text(what, foot.cut_left(w), 11.5, 400, c.faint);
+    }
+    a.cut_bottom(12.0);
+    let mut side = a.cut_right(a.w * 0.4);
+    a.cut_right(14.0);
+    found(ui, a);
     let Some(h) = st.results.get(st.selected) else { return };
     ui.card(side);
     side = side.inset(14.0, 16.0);
@@ -532,6 +571,21 @@ mod tests {
                 assert!(search.bottom() <= h && search.y <= start.y, "{search:?} on {w}x{h}");
                 assert!(h < 600.0 || search.y == start.y);
             }
+        }
+    }
+    #[test]
+    fn the_quick_search_fits_and_its_field_stays() {
+        let mut st = state(Config::default());
+        for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (960.0, 540.0), (3440.0, 1440.0)] {
+            let ctx = Ctx { apps: 0, monitor: 0, w, h };
+            (st.results, _) = (vec![], st.drafts.clear());
+            let empty = spotlight_place(ctx, spotlight_size(&st, ctx));
+            st.drafts.insert(Field::Search, bar_core::edit::TextBox::new("s"));
+            st.apps = (0..20).map(|i| bar_platform::apps::App { id: i.to_string(), name: format!("Some {i}"), ..Default::default() }).collect();
+            st.results = crate::search::results(&st, "s");
+            let full = spotlight_place(ctx, spotlight_size(&st, ctx));
+            assert!(full.h > empty.h && full.bottom() < h && full.x >= 0.0, "{full:?} on {w}x{h}");
+            assert_eq!((empty.x, empty.y, empty.w), (full.x, full.y, full.w));
         }
     }
     #[test]

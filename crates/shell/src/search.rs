@@ -141,10 +141,12 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         return vec![];
     }
     let mut v = vec![];
+    let wanted = st.sources();
     let comma = bar_platform::util::decimal_comma();
     // `2027-02-01 - 2026-12-24` would also be a calculation.
     let days = quickadd::sum(q, bar_core::date::Date::of(st.now));
-    if let Some(sum) = days {
+    if !wanted.answers {
+    } else if let Some(sum) = days {
         let (title, sub, copy) = match sum {
             quickadd::Sum::Day(d) => (bar_core::i18n::capital(&st.long_date(d)), d.key(), d.key()),
             quickadd::Sum::Days(n) => (bar_core::i18n::plural(n, "day", "days"), q.to_string(), n.to_string()),
@@ -155,10 +157,10 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
     }
     let words: Vec<&str> = q.split_whitespace().collect();
-    if let Some(s) = quickadd::timer(q) {
+    if let Some(s) = quickadd::timer(q).filter(|_| wanted.answers) {
         v.push(hit(&format!("{} {}", tr("Timer"), bar_core::i18n::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
     }
-    if let Some((name, url)) = search::shortcut(q) {
+    if let Some((name, url)) = search::shortcut(q).filter(|_| wanted.web) {
         v.push(hit(&pair(name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
     }
     let other = search::other_layout(q);
@@ -167,7 +169,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let score = |name: &str| search::score(q, name).max(mistaken(name));
     let habits = st.habits.lifts(q);
     let habit = |what: &str| habits.get(what).copied().unwrap_or(0);
-    for a in &st.apps {
+    for a in st.apps.iter().filter(|_| wanted.apps) {
         if let Some(s) = score(&a.name).max(search::program_score(q, &a.target)) {
             // Something already open or pinned is more likely to be meant.
             let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
@@ -194,7 +196,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Calendar", g::CALENDAR, Act::Open(What::Calendar)),
         ("Weather", g::SUN, Act::Open(What::Weather)),
     ];
-    for (name, glyph, act) in commands {
+    for (name, glyph, act) in commands.into_iter().filter(|_| wanted.settings) {
         if name == "Weather" && st.weather.is_none() || name == "Hibernate" && !st.can_hibernate {
             continue;
         }
@@ -206,7 +208,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     }
     // "Windows recovery" is the page "Recovery", while "Windows Update" has it in its name.
     let bare = q.get(..8).filter(|w| w.eq_ignore_ascii_case("windows ")).map(|w| q[w.len()..].trim_start());
-    for (name, also, url, glyph) in PAGES {
+    for (name, also, url, glyph) in PAGES.iter().filter(|_| wanted.settings) {
         let tool = !url.contains(':');
         let found = |q: &str| {
             // Exactly, and more than letters here and there: there are many of them.
@@ -223,7 +225,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         let (sub, kind, to) = if tool { (*url, tr("App"), bar_platform::util::system(url)) } else { (tr("Windows settings"), tr("Settings"), url.to_string()) };
         v.push(hit(tr(name), sub, IconRef::Glyph(*glyph), kind, Act::Url(to), s - 45 + habit(url)));
     }
-    for w in &st.wins {
+    for w in st.wins.iter().filter(|_| wanted.apps) {
         if q.chars().count() >= 3 {
             if let Some(s) = search::score_exact(q, &w.title).max(mistaken(&w.title)).filter(|s| *s > 100) {
                 let id = st.owner.get(&w.hwnd).cloned().unwrap_or_default();
@@ -231,11 +233,13 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             }
         }
     }
-    if let Some(u) = search::as_url(q) {
+    if let Some(u) = search::as_url(q).filter(|_| wanted.web) {
         v.push(hit(q, tr("Open in the browser"), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(u), 940));
     }
     let (name, url) = st.cfg.search.web(q);
-    v.push(hit(q, &tr("Search with {}").replace("{}", name), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 40));
+    if wanted.web {
+        v.push(hit(q, &tr("Search with {}").replace("{}", name), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 40));
+    }
     sort(&mut v);
     v
 }
@@ -254,7 +258,7 @@ pub fn sort(v: &mut [Hit]) {
 /// Recompute search results after the app list changed, keeping file hits that arrived earlier.
 pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
     let mut v = results(st, query);
-    if !v.is_empty() {
+    if !query.trim().is_empty() {
         v.extend(previous.iter().filter(|h| matches!(h.icon, IconRef::File(_))).cloned());
         sort(&mut v);
     }
@@ -284,6 +288,28 @@ mod tests {
         assert_eq!(first("shut"), "Shut down");
         assert_eq!(first("how tall is the eiffel tower"), "how tall is the eiffel tower");
         assert!(results(&st, "  ").is_empty());
+    }
+    #[test]
+    fn the_quick_search_looks_only_where_it_may() {
+        let mut st = state();
+        let kinds = |st: &State, q: &str| results(st, q).iter().map(|h| h.kind).collect::<std::collections::BTreeSet<_>>();
+        st.cfg.spotlight = bar_core::config::Spotlight { apps: false, files: false, settings: false, answers: false, web: false, ..Default::default() };
+        // Start has nothing to do with that.
+        assert!(!results(&st, "note").is_empty());
+        st.quick_search = true;
+        for q in ["note", "2+2", "timer 10", "yt cats", "example.com", "restart", "sound"] {
+            assert!(results(&st, q).is_empty(), "{q}");
+        }
+        st.cfg.spotlight.web = true;
+        assert_eq!(kinds(&st, "note"), ["Web"].into());
+        st.cfg.spotlight.web = false;
+        st.cfg.spotlight.apps = true;
+        assert_eq!(kinds(&st, "note"), ["App"].into());
+        st.cfg.spotlight.answers = true;
+        assert_eq!(results(&st, "2+2")[0].title, "4");
+        // A file that was found stays when the apps are read again, though nothing else fits.
+        let file = file_hit(&bar_platform::files::Hit { name: "zzz.txt".into(), path: r"C:\zzz.txt".into(), folder: false });
+        assert_eq!(refresh(&st, "zzz", &[file]).len(), 1);
     }
     #[test]
     fn an_app_hidden_from_the_bar_can_be_pinned_there_again() {

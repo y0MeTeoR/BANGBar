@@ -217,6 +217,7 @@ impl App {
                 self.st.drafts.insert(Field::FolderName, name);
                 self.set_field(Some(Field::FolderName));
             }
+            Act::CatchKeys => self.catch_keys(self.st.catching.is_none()),
             Act::TakePins => jobs::start_pins(&self.link),
             Act::AppFolder(name) => {
                 if !self.st.open_folders.remove(&name) {
@@ -984,7 +985,7 @@ impl App {
     fn timer(&mut self, t: Timer) {
         self.st.timer = Some(t);
         self.timer_changed();
-        if self.panel() == Some(&What::Start) {
+        if matches!(self.panel(), Some(What::Start | What::Spotlight)) {
             self.close(true);
         }
     }
@@ -1053,6 +1054,35 @@ impl App {
     }
 
     /// Change what is pinned in Start. From the first change on it has pins of its own.
+    /// The next keys are the new shortcut of the quick search, or nobody waits for them any more.
+    pub fn catch_keys(&mut self, on: bool) {
+        if on == self.st.catching.is_some() {
+            return;
+        }
+        self.st.catching = on.then_some(false);
+        self.cancel(Tick::Catch);
+        if on {
+            // Somebody who has gone wants to type again.
+            self.after(Tick::Catch, 10_000);
+        }
+        self.take_keys();
+        self.dirty |= topic::VIEW;
+    }
+    pub fn caught(&mut self, h: bar_core::hotkey::Hotkey) {
+        if self.st.catching.is_none() {
+            return;
+        }
+        let escape = bar_core::hotkey::Hotkey { key: 0x1B, ..Default::default() };
+        if h == escape || h.fits() {
+            self.catch_keys(false);
+        }
+        if h.fits() {
+            self.set(|c| c.spotlight.keys = h.to_string());
+        } else if h != escape {
+            self.st.catching = Some(true);
+        }
+        self.dirty |= topic::VIEW;
+    }
     pub fn arrange(&mut self, f: impl FnOnce(&mut StartPins)) {
         let mut pins = self.st.start_pins();
         f(&mut pins);

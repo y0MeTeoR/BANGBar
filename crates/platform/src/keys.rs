@@ -1,6 +1,7 @@
 //! The keys the shell answers instead of Windows. The hook has a thread to itself: whatever the
 //! rest of the program does, typing stays immediate.
 use crate::Post;
+use bar_core::hotkey::Hotkey;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
 use windows::Win32::Foundation::*;
@@ -41,6 +42,10 @@ pub enum Key {
     Language,
     /// Caps Lock, or Num Lock with `true`, was pressed and is on from now, or off.
     Lock(bool, bool),
+    /// The shortcut of the quick search.
+    Spotlight,
+    /// What was pressed while a new shortcut is being chosen.
+    Caught(Hotkey),
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
     Native(u16, bool),
 }
@@ -57,6 +62,10 @@ pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
 pub static SEARCH: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
+/// The shortcut of the quick search, packed; 0 for none.
+pub static SPOTLIGHT: AtomicU32 = AtomicU32::new(0);
+/// A new shortcut is being chosen: no other key gets through.
+pub static CATCH: AtomicBool = AtomicBool::new(false);
 /// Whether anybody wants to know of `Key::Language`: 1 for another language, 2 also for another way to write the same one.
 pub static LANGUAGE: AtomicU8 = AtomicU8::new(0);
 /// Whether anybody wants to know of `Key::Lock`.
@@ -146,6 +155,8 @@ struct On {
     clips: bool,
     search: bool,
     notes: bool,
+    spotlight: u32,
+    catch: bool,
     switching: bool,
     /// This is the key above Tab, and Alt with it is ours. What it types depends on the keyboard.
     above_tab: bool,
@@ -257,7 +268,7 @@ impl Machine {
                     if active && !self.used && (self.kept || !on.their_start && (on.win_only || on.win && !self.with)) {
                         // Again, for those who hold Win back and give it to Windows only after the other key.
                         out.mask = true;
-                        if !self.kept && !self.with {
+                        if !self.kept && !self.with && !on.catch {
                             out.key = Some(Key::Win);
                         }
                     }
@@ -291,6 +302,17 @@ impl Machine {
                 return out;
             }
             _ => {}
+        }
+        let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
+        let pressed = Hotkey { win: self.win, ctrl, alt: self.alt, shift: self.shift, key: vk as u8 };
+        // AltGr is Ctrl and Alt together, and types.
+        let chosen = on.spotlight != 0 && pressed.pack() == on.spotlight && !(ctrl && self.down[VK_RMENU.0 as usize]);
+        if chosen || on.catch {
+            // Neither Start nor the menu of a window opens when Win or Alt is let go.
+            self.kept |= self.win;
+            self.alt_kept |= self.alt && down;
+            let key = if on.catch { Key::Caught(pressed) } else { Key::Spotlight };
+            return Verdict { swallow: true, mask: self.win && down && !was, key: (down && !was).then_some(key) };
         }
         // Together with another key they can be the shortcut of a program, and Windows takes them for the volume if nobody does.
         let plain = !self.win && !self.alt && !self.shift && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize];
@@ -496,6 +518,17 @@ impl Drop for Right {
         }
     }
 }
+/// What is written on a key, in the language of its keyboard.
+pub fn name(key: u8) -> String {
+    let mut b = [0u16; 64];
+    unsafe {
+        let scan = MapVirtualKeyW(key as u32, MAPVK_VK_TO_VSC_EX);
+        // Without the mark of the second half of the keyboard an arrow would be a key of the number pad.
+        let second = scan >> 8 != 0 || (0x21..=0x2E).contains(&key);
+        let n = GetKeyNameTextW(((scan & 0xFF) << 16 | (second as u32) << 24) as i32, &mut b);
+        String::from_utf16_lossy(&b[..n.max(0) as usize])
+    }
+}
 /// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
 pub fn busy() -> bool {
     held(&[VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_RETURN, VK_V])
@@ -522,6 +555,8 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     clips: CLIPS.load(Relaxed),
                     search: SEARCH.load(Relaxed),
                     notes: NOTES.load(Relaxed),
+                    spotlight: SPOTLIGHT.load(Relaxed),
+                    catch: CATCH.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
                     // By its place on the keyboard.
                     above_tab: k.scanCode == 0x29 && !k.flags.contains(LLKHF_EXTENDED) && SAME_APP.load(Relaxed),
@@ -630,8 +665,55 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On =
-        On { win_only: false, win: true, their_start: false, alt_tab: true, volume: true, clips: true, search: true, notes: true, switching: false, above_tab: false, deaf: false, locked: false };
+    #[test]
+    fn the_quick_search_has_a_shortcut_of_its_own() {
+        const SPACE: u16 = VK_SPACE.0;
+        let on = On { spotlight: Hotkey::WIN_SPACE.pack(), ..ALL };
+        // Also where the Windows key is not ours otherwise.
+        for on in [&on, &On { win: false, search: false, ..on }] {
+            let v = run(&mut Machine::default(), on, &[(LWIN, true), (SPACE, true), (SPACE, true), (SPACE, false), (LWIN, false)]);
+            assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::Spotlight) });
+            assert!(v[2].swallow && v[2].key.is_none() && v[3].swallow, "once, however long it is held");
+            assert_eq!((v[4].key, v[4].mask), (None, true), "and Start stays closed");
+            for other in [vec![(SPACE, true)], vec![(LWIN, true), (VK_LSHIFT.0, true), (SPACE, true)], vec![(LWIN, true), (VK_LCONTROL.0, true), (SPACE, true)]] {
+                assert_eq!(run(&mut Machine::default(), on, &other).last(), Some(&Verdict::default()), "{other:?}");
+            }
+        }
+        // With Alt the menu of the window in front must not open.
+        let alt = On { spotlight: Hotkey::parse("alt+space").unwrap().pack(), ..ALL };
+        let v = run(&mut Machine::default(), &alt, &[(ALT, true), (SPACE, true), (SPACE, false), (ALT, false)]);
+        assert_eq!((v[1].key, v[1].swallow, v[3].mask), (Some(Key::Spotlight), true, true));
+        // AltGr types.
+        let typed = On { spotlight: Hotkey::parse("ctrl+alt+e").unwrap().pack(), ..ALL };
+        let v = run(&mut Machine::default(), &typed, &[(VK_LCONTROL.0, true), (VK_RMENU.0, true), (0x45, true)]);
+        assert_eq!(v[2], Verdict::default());
+    }
+    #[test]
+    fn a_new_shortcut_is_caught_and_nothing_else_happens() {
+        let on = On { catch: true, spotlight: Hotkey::WIN_SPACE.pack(), ..ALL };
+        let v = run(&mut Machine::default(), &on, &[(LWIN, true), (0x4B, true), (0x4B, false), (LWIN, false)]);
+        assert_eq!((v[0].key, v[1].key, v[1].swallow, v[2].swallow), (None, Some(Key::Caught(Hotkey::parse("win+k").unwrap())), true, true));
+        assert_eq!(v[3].key, None);
+        assert_eq!(run(&mut Machine::default(), &on, &[(LWIN, true), (LWIN, false)])[1].key, None, "Win alone is none, and does not open Start");
+        let v = run(&mut Machine::default(), &on, &[(VK_LCONTROL.0, true), (ALT, true), (VK_F2.0, true)]);
+        assert_eq!(v[2].key.map(|k| if let Key::Caught(h) = k { h.to_string() } else { String::new() }), Some("ctrl+alt+f2".into()));
+    }
+    const ALL: On = On {
+        win_only: false,
+        win: true,
+        their_start: false,
+        alt_tab: true,
+        volume: true,
+        clips: true,
+        search: true,
+        notes: true,
+        spotlight: 0,
+        catch: false,
+        switching: false,
+        above_tab: false,
+        deaf: false,
+        locked: false,
+    };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }

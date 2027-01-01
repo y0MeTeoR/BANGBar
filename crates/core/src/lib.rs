@@ -20,6 +20,7 @@ pub mod finger;
 pub mod flow;
 pub mod gpu;
 pub mod habits;
+pub mod hotkey;
 pub mod hub;
 pub mod hush;
 pub mod i18n;

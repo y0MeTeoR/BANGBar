@@ -7,6 +7,7 @@ use crate::ui::*;
 use bar_core::agents::{Maker, Phase};
 use bar_core::config::*;
 use bar_core::date::minutes;
+use bar_core::hotkey::Hotkey;
 use bar_core::i18n::{capital, english, percent, plural, tr, weekday_alone};
 use bar_core::release::Version;
 use bar_core::search::mentions;
@@ -534,6 +535,13 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "search.all_apps",
             "search.apps_as",
             "search.folders",
+            "spotlight.on",
+            "spotlight.keys",
+            "spotlight.apps",
+            "spotlight.files",
+            "spotlight.settings",
+            "spotlight.answers",
+            "spotlight.web",
             "bar.start_button",
         ],
         Page::Alerts => &[
@@ -598,6 +606,13 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "search.all_apps",
             "search.apps_as",
             "search.folders",
+            "spotlight.on",
+            "spotlight.keys",
+            "spotlight.apps",
+            "spotlight.files",
+            "spotlight.settings",
+            "spotlight.answers",
+            "spotlight.web",
             "bar.start_button",
             "general.win_key",
             "general.alt_tab",
@@ -919,7 +934,7 @@ fn hiding(l: &mut List, now: Hide, set: impl Fn(Hide) -> Change) {
 }
 fn hiding_note(l: &mut List, now: Hide) {
     match now {
-        Hide::Never => {}
+        Hide::Never => l.note(tr("For a video, an app or a game in full screen the bar slides away anyway, and comes back afterwards. “When in the way” does the same for maximised windows.")),
         Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
         Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
     }
@@ -1443,6 +1458,42 @@ fn tile(l: &mut List, t: Tile, places: Option<(bool, bool)>) {
     }
 }
 
+/// The shortcut as people write it, in the words of their keyboard.
+pub fn keys_name(h: Hotkey) -> String {
+    let key = match h.key {
+        0x20 => tr("Space").to_string(),
+        k => Some(bar_platform::keys::name(k)).filter(|n| !n.is_empty()).unwrap_or_else(|| Hotkey { key: k, ..Default::default() }.to_string()),
+    };
+    let held = [(h.win, "Win"), (h.ctrl, "Ctrl"), (h.alt, "Alt"), (h.shift, "Shift")];
+    held.into_iter().filter(|k| k.0).map(|k| k.1).chain([key.as_str()]).collect::<Vec<_>>().join(" + ")
+}
+fn spotlight(l: &mut List) {
+    let st = l.ui.st;
+    let cfg = &st.cfg.spotlight;
+    l.section(tr("Quick search"));
+    l.toggle(tr("Search from anywhere"), tr("A search bar in the middle of the screen, like Spotlight on a Mac"), cfg.on, |c| c.spotlight.on ^= true);
+    if !cfg.on {
+        return;
+    }
+    let now = cfg.hotkey(bar_platform::keyboard::ids().len());
+    let label = match st.catching {
+        Some(_) => tr("Press the keys…").to_string(),
+        None => now.map_or(tr("Choose…").into(), keys_name),
+    };
+    let about = match (st.catching, now) {
+        (Some(true), _) => tr("These keys cannot be used. Take Win, Ctrl or Alt and another key"),
+        (Some(false), _) => tr("Win, Ctrl or Alt together with another key. Esc to leave it as it is"),
+        (None, None) => tr("Win + Space changes the keyboard language on this PC. Press it here to use it anyway"),
+        (None, Some(_)) => tr("Click to choose another one"),
+    };
+    l.button(tr("Shortcut"), about, &label, Act::CatchKeys);
+    l.toggle(tr("Apps and open windows"), "", cfg.apps, |c| c.spotlight.apps ^= true);
+    l.toggle(tr("Files and folders"), tr("Uses the index Windows already keeps"), cfg.files, |c| c.spotlight.files ^= true);
+    l.toggle(tr("Settings and commands"), tr("Pages of Windows settings, lock, restart, screenshot…"), cfg.settings, |c| c.spotlight.settings ^= true);
+    l.toggle(tr("Sums, dates and timers"), "", cfg.answers, |c| c.spotlight.answers ^= true);
+    l.toggle(tr("The web"), tr("Opens in your default browser. Switched off, only this PC is searched"), cfg.web, |c| c.spotlight.web ^= true);
+}
+
 fn search(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -1458,6 +1509,7 @@ fn search(l: &mut List) {
     if cfg.search.files {
         l.toggle("Everything", tr("While that program is running, it finds the files, on all disks"), cfg.search.everything, |c| c.search.everything ^= true);
     }
+    spotlight(l);
     l.section(tr("Start"));
     let look = |to: StartButton| Act::Set(Rc::new(move |c: &mut Config| c.bar.start_button = to));
     let now = cfg.bar.start_button;
@@ -1473,7 +1525,12 @@ fn search(l: &mut List) {
     l.choose(tr("Start button"), if now == StartButton::Hidden && cfg.general.win_key { tr("The Windows key still opens Start") } else { "" }, &buttons);
     l.toggle(tr("Use the Start menu of Windows"), if cfg.general.search_key { tr("Win+S still opens this one") } else { "" }, cfg.search.windows_start, |c| c.search.windows_start ^= true);
     // Floating panels are at their buttons, and so is Start then.
-    let places = [(tr("At the pill"), StartAt::Pill), (tr("In the middle"), StartAt::Middle), (tr("At its button"), StartAt::Button)];
+    let places = [
+        (tr("At the pill"), StartAt::Pill),
+        (tr("In the middle"), StartAt::Middle),
+        (tr("At its button"), StartAt::Button),
+        (if cfg.bar.edge == Edge::Bottom { tr("At the bottom") } else { tr("Beside the bar") }, StartAt::Bar),
+    ];
     let places = &places[cfg.bar.floats() as usize..];
     let now = places.iter().map(|p| p.1).find(|p| *p == cfg.search.start_at).unwrap_or(StartAt::Button);
     let put = |to: StartAt| -> Change { Rc::new(move |c: &mut Config| c.search.start_at = to) };
@@ -1583,7 +1640,8 @@ fn keys(l: &mut List) {
         l.toggle("Win+S", tr("Opens this search. Switched off, that of Windows"), cfg.general.search_key, |c| c.general.search_key ^= true);
     }
     l.section(tr("All shortcuts"));
-    for (k, t) in [
+    let quick = cfg.spotlight.hotkey(bar_platform::keyboard::ids().len()).map(keys_name);
+    for (k, t) in quick.iter().map(|k| (k.as_str(), tr("Quick search"))).chain([
         ("Win", tr("Start and search")),
         ("Win + 1…9", tr("Open or switch to an app on the bar")),
         ("Win + Shift + 1…9", tr("New window of that app")),
@@ -1596,7 +1654,7 @@ fn keys(l: &mut List) {
         ("Alt + Tab", tr("Switch windows")),
         ("Ctrl + ↵", tr("Open a result as administrator")),
         ("Esc", tr("Close")),
-    ] {
+    ]) {
         if let Some(q) = l.row(t, "", 190.0) {
             let w = l.ui.p.measure(k, 12.5, 600) + 20.0;
             let r = rect(q.right() - w, q.cy() - 13.0, w, 26.0);

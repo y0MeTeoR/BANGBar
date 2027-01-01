@@ -2,6 +2,7 @@
 use crate::agents::Maker;
 use crate::color::Color;
 use crate::feeds::Town;
+use crate::hotkey::Hotkey;
 use crate::stash::Stash;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -183,8 +184,8 @@ choice!(
     AppsAs { Grid, List }
 );
 choice!(
-    /// Where Start opens: out of the pill, in the middle of the screen, or at its button.
-    StartAt { Pill, Middle, Button }
+    /// Where Start opens: out of the pill, in the middle of the screen, at its button, or at the middle of the bar.
+    StartAt { Pill, Middle, Button, Bar }
 );
 choice!(
     /// What the Start button looks like. `Picture`: the one chosen for it under `icons`.
@@ -355,6 +356,7 @@ pub struct Config {
     pub home: Home,
     pub weather: WeatherCfg,
     pub search: SearchCfg,
+    pub spotlight: Spotlight,
     pub alerts: Alerts,
     pub games: Games,
     pub feeds: Feeds,
@@ -1487,6 +1489,36 @@ impl Default for SearchCfg {
         }
     }
 }
+/// The search that a shortcut opens in the middle of the screen.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Spotlight {
+    pub on: bool,
+    /// What opens it, as in `hotkey`. Empty: Win+Space, where Windows does not need that for the language of the keyboard.
+    pub keys: String,
+    /// What it looks for: apps and open windows, files, settings and commands, sums, dates and timers, and the web.
+    pub apps: bool,
+    pub files: bool,
+    pub settings: bool,
+    pub answers: bool,
+    pub web: bool,
+}
+impl Default for Spotlight {
+    fn default() -> Self {
+        Self { on: true, keys: String::new(), apps: true, files: true, settings: true, answers: true, web: true }
+    }
+}
+impl Spotlight {
+    /// The shortcut that opens it. `languages`: how many the keyboard has to choose from. With more than one Win+Space goes from
+    /// one to the next, and is only ours if the user says so.
+    pub fn hotkey(&self, languages: usize) -> Option<Hotkey> {
+        match self.keys.trim() {
+            _ if !self.on => None,
+            "" => (languages < 2).then_some(Hotkey::WIN_SPACE),
+            k => Hotkey::parse(k),
+        }
+    }
+}
 impl Alerts {
     pub fn of(&self, by: Maker) -> Agents {
         match by {
@@ -1618,6 +1650,7 @@ impl Config {
             home: section(&t, "home"),
             weather: section(&t, "weather"),
             search: section(&t, "search"),
+            spotlight: section(&t, "spotlight"),
             alerts: section(&t, "alerts"),
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
@@ -1757,6 +1790,14 @@ mod tests {
         assert_eq!(new, Config { look: Look { tint: Look::default().tint, ..c.look.clone() }, bar: Bar { hide: Bar::default().hide, ..c.bar.clone() }, ..c.clone() });
         assert_eq!(c.reset(&["bar.pins", "bar.none", "none.at_all"]).bar.pins, None);
         assert_eq!((c.bar.zone(Island::Tray), c.reset(&["bar.order"]).bar.zone(Island::Tray)), (None, Some(Zone::Middle)));
+    }
+    #[test]
+    fn win_space_stays_with_windows_where_it_changes_the_language() {
+        let keys = |s: &str, n| Config::parse(s).spotlight.hotkey(n).map(|h| h.to_string());
+        assert_eq!([keys("", 1), keys("", 2)], [Some("win+space".into()), None]);
+        assert_eq!(keys("[spotlight]\nkeys = \"win+space\"", 2), Some("win+space".into()));
+        assert_eq!(keys("[spotlight]\nkeys = \"nonsense\"", 1), None);
+        assert_eq!(keys("[spotlight]\non = false", 1), None);
     }
     #[test]
     fn timers_of_ones_own_stay_sensible() {

@@ -38,6 +38,8 @@ pub enum What {
     /// The whole month, which the clock can open.
     Calendar,
     Start,
+    /// The search in the middle of the screen, without anything of Start.
+    Spotlight,
     StartFolder(u32),
     Code,
     /// What was copied, to choose from.
@@ -483,6 +485,8 @@ pub enum Act {
     Group(String, Tile),
     /// Take over what is pinned in the Start menu of Windows.
     TakePins,
+    /// Choose the shortcut of the quick search by pressing it, or never mind.
+    CatchKeys,
     /// Open or close a folder in the list of all apps.
     AppFolder(String),
     /// Go to a letter in all apps.
@@ -998,6 +1002,10 @@ pub struct State {
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
+    /// They are for the quick search, which has settings of its own.
+    pub quick_search: bool,
+    /// A new shortcut is being chosen for it. `Some(true)`: what was pressed cannot be one.
+    pub catching: Option<bool>,
     pub start_folder: Option<u32>,
     /// The folders that are open in the list of all apps.
     pub open_folders: std::collections::BTreeSet<String>,
@@ -1203,6 +1211,8 @@ impl State {
             drafts: Default::default(),
             field: None,
             results: vec![],
+            quick_search: false,
+            catching: None,
             start_folder: None,
             open_folders: Default::default(),
             pin_drag: None,
@@ -1748,6 +1758,13 @@ impl State {
     /// there by mistake. An answer to a question finds its way from anywhere.
     pub fn only_read(&self, a: &Agent) -> bool {
         !self.thread(a).is_empty() && !self.office.asked(&a.id).next().is_some_and(|r| matches!(r.ask, Ask::Questions(_)))
+    }
+    /// What is looked for. Start finds everything, apart from files if they are not wanted.
+    pub fn sources(&self) -> bar_core::config::Spotlight {
+        if self.quick_search {
+            return self.cfg.spotlight.clone();
+        }
+        bar_core::config::Spotlight { files: self.cfg.search.files, ..Default::default() }
     }
     /// What an app wears on its icon: the picture of its first window that has one, or else its number.
     pub fn badge(&self, t: &Task) -> Option<Badge> {

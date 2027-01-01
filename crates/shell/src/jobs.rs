@@ -175,17 +175,25 @@ impl Link {
 }
 
 /// Loads pictures. Windows takes some 35 ms for one icon of a store app, hence several threads.
+/// Shell icon APIs (`SHCreateItemFromParsingName`, `IExtractIconW`, `IShellItemImageFactory`) require STA.
 pub struct Loader(Sender<(String, Option<isize>)>);
 impl Loader {
     pub fn new(link: &Link) -> Loader {
+        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
         let (tx, rx) = channel::<(String, Option<isize>)>();
         let rx = Arc::new(Mutex::new(rx));
         for _ in 0..4 {
             let (rx, link) = (rx.clone(), link.clone());
-            thread("pictures", move || loop {
-                let Ok((key, window)) = rx.lock().unwrap().recv() else { return };
-                let p = crate::icons::load(&key, window);
-                link.send(Msg::Icon(key, p));
+            let _ = std::thread::Builder::new().name("pictures".into()).stack_size(512 * 1024).spawn(move || unsafe {
+                let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+                loop {
+                    let Ok((key, window)) = rx.lock().unwrap().recv() else { break };
+                    let p = crate::icons::load(&key, window);
+                    link.send(Msg::Icon(key, p));
+                }
+                if hr.is_ok() {
+                    CoUninitialize();
+                }
             });
         }
         Loader(tx)

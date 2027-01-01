@@ -62,6 +62,8 @@ pub enum Tick {
     /// The next second on the clock of the bar.
     Clock,
     Stats,
+    /// Reload icons whose previous read returned `None`, on a bounded backoff.
+    Icons,
     /// Something the pill shows has run out.
     Pill,
     /// The pause was more than the gap between two songs.
@@ -259,6 +261,57 @@ pub struct Run {
     pub screens: u32,
 }
 
+/// Spaced delays for retrying transient icon read failures; after these, a missing icon stays `None`.
+const ICON_RETRY_DELAYS: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(3), Duration::from_secs(8)];
+
+/// Bounded, spaced retry schedule for icon loads that transiently returned `None`.
+#[derive(Default)]
+struct IconRetries {
+    attempts: HashMap<String, usize>,
+    pending: HashMap<String, Instant>,
+}
+impl IconRetries {
+    fn eligible(key: &str) -> bool {
+        !key.is_empty() && !key.starts_with("tray:")
+    }
+    fn on_success(&mut self, key: &str) {
+        self.attempts.remove(key);
+        self.pending.remove(key);
+    }
+    fn on_failure(&mut self, key: &str, now: Instant) -> Option<Instant> {
+        if !Self::eligible(key) {
+            return self.next_due();
+        }
+        let count = self.attempts.entry(key.to_string()).or_insert(0);
+        if *count >= ICON_RETRY_DELAYS.len() {
+            self.pending.remove(key);
+            return self.next_due();
+        }
+        let delay = ICON_RETRY_DELAYS[*count];
+        *count += 1;
+        self.pending.insert(key.to_string(), now + delay);
+        self.next_due()
+    }
+    fn take_due(&mut self, now: Instant) -> (Vec<String>, Option<Instant>) {
+        let due: Vec<String> = self.pending.iter().filter(|&(_, &at)| at <= now).map(|(k, _)| k.clone()).collect();
+        for k in &due {
+            self.pending.remove(k);
+        }
+        (due, self.next_due())
+    }
+    fn next_due(&self) -> Option<Instant> {
+        self.pending.values().copied().min()
+    }
+    fn forget(&mut self, key: &str) {
+        self.attempts.remove(key);
+        self.pending.remove(key);
+    }
+    fn clear(&mut self) {
+        self.attempts.clear();
+        self.pending.clear();
+    }
+}
+
 pub struct App {
     pub gfx: Rc<Gfx>,
     pub st: State,
@@ -278,6 +331,7 @@ pub struct App {
     /// What the network thread keeps an eye on.
     watched: net::Watch,
     timers: Vec<(Tick, Instant)>,
+    icon_retries: IconRetries,
     /// What to show if no other song follows.
     next_track: Option<media::Track>,
     pub unsaved: Unsaved,
@@ -494,6 +548,7 @@ impl App {
             microphones: false,
             watched: Default::default(),
             timers: vec![],
+            icon_retries: Default::default(),
             next_track: None,
             unsaved: Unsaved::default(),
             writer,
@@ -792,6 +847,25 @@ impl App {
                 let window = self.st.tasks.iter().find(|t| t.id == k).and_then(|t| t.windows.first().copied());
                 self.to.loader.load(k, window);
             }
+        }
+    }
+
+    /// Re-allow a repaint to ask for icons whose previous read failed transiently.
+    fn retry_icons(&mut self) {
+        let (due, next) = self.icon_retries.take_due(Instant::now());
+        if let Some(next) = next {
+            self.at(Tick::Icons, next);
+        }
+        let mut icons = self.st.icons.borrow_mut();
+        let mut dropped = false;
+        for k in due {
+            if matches!(icons.get(&k), Some(None)) {
+                icons.remove(&k);
+                dropped = true;
+            }
+        }
+        if dropped {
+            self.dirty |= topic::ICONS;
         }
     }
 
@@ -1150,6 +1224,7 @@ impl App {
             Tick::Clean => crate::update::clean(),
             Tick::Save => self.save(),
             Tick::Reread => self.reread(),
+            Tick::Icons => self.retry_icons(),
             Tick::Restyle => self.restyle(),
             // Everything is built anew for another size, which would pull a slider from under the pointer.
             Tick::Settled if matches!(self.grab, crate::input::Grab::Slide(..)) => self.after(Tick::Settled, 300),
@@ -1807,10 +1882,25 @@ impl App {
             Msg::Dropped(all, after) => self.pin_dropped(&all, after.as_deref()),
             Msg::Icon(k, p) => {
                 // Whatever is still in use will be asked for again.
-                if st.icons.borrow().len() > 500 {
+                let cleared = st.icons.borrow().len() > 500;
+                if cleared {
                     st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
                 }
-                st.icons.borrow_mut().insert(k, p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
+                let ok = p.is_some();
+                st.icons.borrow_mut().insert(k.clone(), p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
+                if cleared {
+                    self.icon_retries.clear();
+                    self.cancel(Tick::Icons);
+                }
+                if ok {
+                    self.icon_retries.on_success(&k);
+                    if self.icon_retries.next_due().is_none() {
+                        self.cancel(Tick::Icons);
+                    }
+                } else if let Some(next) = self.icon_retries.on_failure(&k, Instant::now()) {
+                    self.cancel(Tick::Icons);
+                    self.at(Tick::Icons, next);
+                }
                 self.dirty |= topic::ICONS;
             }
             Msg::StartPins(v) => {
@@ -1841,6 +1931,9 @@ impl App {
                 let other: Vec<String> = gone.chain(new).map(|a| a.id.clone()).collect();
                 if !other.is_empty() {
                     st.icons.borrow_mut().retain(|k, _| !other.contains(k));
+                    for k in &other {
+                        self.icon_retries.forget(k);
+                    }
                     self.dirty |= topic::ICONS;
                 }
                 st.apps = v;
@@ -2080,6 +2173,8 @@ impl App {
         let dark = self.st.pal.dark;
         if (crate::icons::LIGHT.swap(!dark, Relaxed) == dark) | (crate::icons::ROUND.swap(round, Relaxed) != round) {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
+            self.icon_retries.clear();
+            self.cancel(Tick::Icons);
         }
         self.tray_pictures();
     }
@@ -2142,6 +2237,8 @@ impl App {
         let px = if self.screens.iter().any(|s| s.scale > 1.55) { 96 } else { 64 };
         if crate::icons::SIZE.swap(px, Relaxed) != px {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
+            self.icon_retries.clear();
+            self.cancel(Tick::Icons);
         }
         self.restyle();
         // Both take a while to answer, and the panel that shows them should open complete.
@@ -3957,5 +4054,45 @@ mod tests {
         assert!(!power_source_changed(base, Some(bat(80, true, false, false, Some(240)))));
         assert!(!power_source_changed(base, Some(bat(81, true, false, false, None))));
         assert!(!power_source_changed(None, None));
+    }
+
+    #[test]
+    fn icon_retries_are_spaced_bounded_and_idle_when_done() {
+        let t0 = Instant::now();
+        let mut retries = IconRetries::default();
+
+        // Empty and tray keys are never retried.
+        assert_eq!(retries.on_failure("", t0), None);
+        assert_eq!(retries.on_failure("tray:0", t0), None);
+
+        // Transient failure schedules 3 spaced retries (1s, 3s, 8s) and then stops permanently.
+        let d1 = retries.on_failure("Chrome", t0).unwrap();
+        assert_eq!(d1, t0 + Duration::from_secs(1));
+        assert!(retries.take_due(t0 + Duration::from_millis(999)).0.is_empty());
+        let (due, next) = retries.take_due(d1);
+        assert_eq!(due, vec!["Chrome"]);
+        assert_eq!(next, None);
+
+        let d2 = retries.on_failure("Chrome", d1).unwrap();
+        assert_eq!(d2, d1 + Duration::from_secs(3));
+        let (due, next) = retries.take_due(d2);
+        assert_eq!(due, vec!["Chrome"]);
+        assert_eq!(next, None);
+
+        let d3 = retries.on_failure("Chrome", d2).unwrap();
+        assert_eq!(d3, d2 + Duration::from_secs(8));
+        let (due, next) = retries.take_due(d3);
+        assert_eq!(due, vec!["Chrome"]);
+        assert_eq!(next, None);
+
+        // 4th failure: exhausted, no further timer (zero idle work for an app with no icon).
+        assert_eq!(retries.on_failure("Chrome", d3), None);
+        assert_eq!(retries.next_due(), None);
+
+        // A later success resets state and clears any pending retry.
+        assert!(retries.on_failure("Microsoft.Windows.Explorer", t0).is_some());
+        retries.on_success("Microsoft.Windows.Explorer");
+        assert_eq!(retries.next_due(), None);
+        assert_eq!(retries.on_failure("Microsoft.Windows.Explorer", t0), Some(t0 + Duration::from_secs(1)));
     }
 }

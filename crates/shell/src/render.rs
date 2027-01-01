@@ -146,8 +146,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     Some(vec![match name {
         "bar" => return Some(vec![]),
         // The panel of the agents, its page in the settings, and the bar with their island.
-        "crew" | "crew-ask" | "crew-allow" | "crew-reply" | "crew-off" | "crew-now" | "home-crew" | "home-crew-ask" | "home-crew-allow" | "home-crew-reply" | "home-crew-off" | "crew-settings"
-        | "bar-crew" | "bar-crew-busy" => {
+        "crew" | "crew-ask" | "crew-allow" | "crew-reply" | "crew-off" | "crew-now" | "crew-speak" | "home-crew" | "home-crew-ask" | "home-crew-allow" | "home-crew-reply" | "home-crew-off"
+        | "crew-settings" | "bar-crew" | "bar-crew-busy" => {
             crew(st);
             desk(st, name.rsplit('-').next().unwrap_or_default());
             match name {
@@ -890,6 +890,9 @@ fn desk(st: &mut State, what: &str) {
         }
         _ => {
             o.chosen = Some(if what == "now" { "Writer" } else { "Bug Fixer" }.into());
+            if what == "speak" {
+                o.hears = Some(Hears::Something);
+            }
             if what == "reply" {
                 let reply = "**Both are fixed.**\n\n- The icon no longer jumps when the bar hides\n- A click on the edge of the screen counts again\n\nI have added a test for each. The full run takes `42 s` and passes. One thing is left to decide: the old setting has no use any more, so it could go in the next version. I would keep it for now and hide it, because somebody may still have it in their settings file.";
                 o.said = Some(Said { id: "1".into(), agent: "Bug Fixer".into(), name: "Bug Fixer".into(), text: "How far are you with the two bugs?".into(), reply: Reply::Came(reply.into()) });

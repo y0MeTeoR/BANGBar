@@ -456,10 +456,31 @@ fn foot(ui: &mut Ui, r: Rect) {
             ui.p.icon(glyph, b, 14.0, front);
             ui.spot(b, says, 17.0, act).tip = Some(says.into());
         };
-        // It stays beside what was said, to go on or to stop.
-        if !st.draft(Field::Ask).trim().is_empty() {
+        let send = |ui: &mut Ui, r: &mut Rect| {
             round(ui, r.cut_right(34.0), g::UP, tr("Send"), c.accent, c.on_accent, Act::Submit(Field::Ask));
             r.cut_right(6.0);
+        };
+        if let Some(h) = o.hears {
+            if h != Hears::Enough {
+                send(ui, &mut r);
+                round(ui, r.cut_right(34.0), g::CHECK, tr("Write it down without sending"), c.well, c.text, Act::Crew(Deed::Speak));
+                r.cut_right(6.0);
+            }
+            round(ui, r.cut_right(34.0), g::CLOSE, tr("Cancel"), c.well, c.text, Act::Crew(Deed::Hush));
+            r.cut_right(6.0);
+            let says = match h {
+                Hears::Nothing => tr("Listening…"),
+                Hears::Something => tr("I can hear you…"),
+                Hears::Enough => tr("Writing it down…"),
+            };
+            ui.field(r, Field::Ask, says, None, 13.0);
+            if h != Hears::Enough {
+                ui.p.stroke(r, 14.0, 1.5, c.bad);
+            }
+            return;
+        }
+        if !st.draft(Field::Ask).trim().is_empty() {
+            send(ui, &mut r);
         }
         round(ui, r.cut_right(34.0), g::MIC, tr("Say it"), c.well, c.text, Act::Crew(Deed::Speak));
         r.cut_right(6.0);
@@ -468,12 +489,17 @@ fn foot(ui: &mut Ui, r: Rect) {
     }
     let why = match one.by {
         Maker::OpenBot if !o.open => tr("OpenBot is closed").to_string(),
-        Maker::OpenBot => tr("To write to {} from here, set “Local scripts” to Full in its settings in OpenBot").replace("{}", &one.title),
+        Maker::OpenBot => tr("OpenBot does not let Bar write to {} yet").replace("{}", &one.title),
         _ => tr("Works in {}").replace("{}", program(st, one)),
     };
     let mut r = r;
-    let w = ui.p.measure(tr("Open"), 13.0, 600) + 28.0;
-    ui.button(r.cut_right(w).center(w, 30.0), None, tr("Open"), Kind::Normal, Act::Agent(one.id.clone()));
+    let (label, act) = match one.by {
+        // What to do is the same for all of them, so it is said in one place.
+        Maker::OpenBot if o.open => (tr("Show me how"), Act::Open(What::Settings(Page::Ai))),
+        _ => (tr("Open"), Act::Agent(one.id.clone())),
+    };
+    let w = ui.p.measure(label, 13.0, 600) + 28.0;
+    ui.button(r.cut_right(w).center(w, 30.0), None, label, Kind::Normal, act);
     r.cut_right(10.0);
     let h = ui.p.height(&why, 12.0, 400, r.w).min(r.h);
     ui.p.text(&why, r.center(r.w, h.ceil()), TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
@@ -728,6 +754,10 @@ mod tests {
         assert_eq!(has(&st), [true, false]);
         st.drafts.insert(Field::Ask, bar_core::edit::TextBox::new("Hi"));
         assert_eq!(has(&st), [true, true]);
+        st.office.hears = Some(Hears::Something);
+        assert_eq!(has(&st), [true, true], "to keep it, or to send it at once");
+        st.office.hears = Some(Hears::Enough);
+        assert_eq!(has(&st), [false, false], "it is already being written down");
     }
     #[test]
     fn nobody_allows_what_they_have_not_seen() {

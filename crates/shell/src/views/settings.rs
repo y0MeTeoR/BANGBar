@@ -1672,11 +1672,12 @@ fn agents(l: &mut List) {
     if st.found.openbot {
         l.toggle(tr("Show the agents in Home"), tr("Write to those of OpenBot, and answer them"), cfg.home.agents, |c| c.home.agents ^= true);
         let full = st.office.mates.iter().filter(|m| m.full).count();
+        let all = st.crew().iter().filter(|a| a.by == Maker::OpenBot).count();
         let sub = match full {
-            0 => tr("In OpenBot, open the settings of an agent and set “Local scripts” to Full").to_string(),
+            n if n < all.max(1) => tr("In OpenBot: Server settings, Agent defaults, Local scripts, Full. Once is enough for all agents, and for new ones.").to_string(),
             n => tr("Agents that can be written to from here: {}").replace("{}", &n.to_string()),
         };
-        if let Some(app) = st.app_by(Maker::OpenBot).filter(|_| full == 0) {
+        if let Some(app) = st.app_by(Maker::OpenBot).filter(|_| full < all.max(1)) {
             l.button(tr("Write to your agents from here"), &sub, tr("Open"), Act::Launch(app.id.clone()));
         } else {
             l.row(tr("Write to your agents from here"), &sub, 0.0);

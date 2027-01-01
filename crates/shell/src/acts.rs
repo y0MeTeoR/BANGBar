@@ -18,6 +18,7 @@ use bar_core::stash::StashKind;
 use bar_core::store::{OwnEvent, Todo};
 use bar_core::toast::Click;
 use bar_core::{feeds, quickadd, rect, Rect};
+use bar_platform::speech::{Heard, Trouble};
 use bar_platform::{apps, audio, clipboard, desks, keys, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
@@ -1081,18 +1082,24 @@ impl App {
                 self.st.office.chosen = Some(id);
                 if other {
                     // What is half written or said was meant for that one.
+                    self.stop_listening();
                     self.set_field(None);
                     self.st.drafts.remove(&Field::Ask);
                 }
                 self.look_again(0);
             }
+            Deed::Speak if self.ear.is_some() => self.enough(false),
             Deed::Speak => {
-                // Windows writes into the field that has the keyboard.
                 self.set_field(Some(Field::Ask));
-                if !keys::dictate() {
-                    self.say(tr("That did not work"), tr("Windows could not listen"));
+                self.ear = jobs::listen(&self.link);
+                self.send_heard = false;
+                if self.ear.is_some() {
+                    self.st.office.hears = Some(Hears::Nothing);
+                } else {
+                    self.dictate();
                 }
             }
+            Deed::Hush => self.stop_listening(),
             Deed::Read => o.said = None,
             Deed::Allow { request, accept } => {
                 let Some(r) = o.asks.iter().find(|r| r.id == request) else { return };
@@ -1116,6 +1123,77 @@ impl App {
             Deed::Enough(request) => drop(self.give(&request, None)),
         }
         self.dirty |= topic::AGENTS;
+    }
+    /// Windows writes into the field that has the keyboard, for those who have no model for it in OpenBot.
+    fn dictate(&mut self) {
+        self.set_field(Some(Field::Ask));
+        if !keys::dictate() {
+            self.say(tr("That did not work"), tr("Windows could not listen"));
+        }
+    }
+    /// The user has said everything.
+    fn enough(&mut self, send: bool) {
+        self.send_heard |= send;
+        if let Some(e) = self.ear.as_ref().filter(|_| self.st.office.hears != Some(Hears::Enough)) {
+            e.stop();
+            self.st.office.hears = Some(Hears::Enough);
+        }
+        self.dirty |= topic::AGENTS;
+    }
+    /// What was said is forgotten.
+    pub fn stop_listening(&mut self) {
+        jobs::SPEECH.next();
+        (self.ear, self.st.office.hears, self.send_heard) = (None, None, false);
+        self.dirty |= topic::AGENTS;
+    }
+    /// The panel goes. What was to be sent still is.
+    pub fn forget_speech(&mut self) {
+        if !self.send_heard {
+            self.stop_listening();
+        }
+    }
+    pub fn heard(&mut self, h: Heard) {
+        let trouble = match h {
+            Heard::Sound => {
+                self.st.office.hears = self.st.office.hears.map(|h| if h == Hears::Nothing { Hears::Something } else { h });
+                self.dirty |= topic::AGENTS;
+                return;
+            }
+            Heard::Full => {
+                self.st.office.hears = Some(Hears::Enough);
+                self.dirty |= topic::AGENTS;
+                return;
+            }
+            Heard::Text(s) => {
+                let send = self.send_heard;
+                self.stop_listening();
+                // Something may have been typed before, or meanwhile.
+                let all = [self.st.draft(Field::Ask).trim(), s.trim()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
+                self.st.drafts.insert(Field::Ask, TextBox::new(&all));
+                self.dirty |= topic::EDIT;
+                if send {
+                    self.submit(Field::Ask);
+                }
+                return;
+            }
+            Heard::Nothing(t) => t,
+        };
+        self.stop_listening();
+        match trouble {
+            Trouble::Engine => return self.dictate(),
+            Trouble::Denied => {
+                self.say(tr("The microphone is not allowed"), tr("Let desktop apps use it"));
+                self.act(Act::Url("ms-settings:privacy-microphone".into()), self.keyboard());
+            }
+            Trouble::Missing => self.say(tr("That did not work"), tr("No microphone was found")),
+            Trouble::Silence(name) => self.say(tr("Nothing was heard"), &tr("Windows listens to {}").replace("{}", &name)),
+            Trouble::Other => self.say(tr("That did not work"), tr("What was said could not be written down")),
+        }
+        // It belongs to the conversation, and leads back to it.
+        let id = self.st.mate().map(|a| a.id.clone());
+        if let (Some(t), Some(id)) = (&mut self.st.toast, id) {
+            t.to = To::Crew(id);
+        }
     }
     /// The answer to the question of a request that comes next: `last`, and what was chosen before. After the last question all
     /// of them are sent. `false` when there is no such question any more.
@@ -1162,6 +1240,7 @@ impl App {
                 self.set_field(None);
                 self.dirty |= topic::NOTES;
             }
+            Field::Ask if self.ear.is_some() => self.enough(true),
             Field::Ask => {
                 let Some((id, name)) = self.st.mate().map(|a| (a.id.clone(), a.title.clone())) else { return };
                 if text.is_empty() || !self.st.office.full(&id) {

@@ -38,6 +38,7 @@ impl Turn {
     }
 }
 pub static WEATHER: Turn = Turn(AtomicU64::new(0));
+pub static SPEECH: Turn = Turn(AtomicU64::new(0));
 pub static TOWNS: Turn = Turn(AtomicU64::new(0));
 pub static CALENDARS: Turn = Turn(AtomicU64::new(0));
 pub static GITHUB: Turn = Turn(AtomicU64::new(0));
@@ -128,6 +129,7 @@ pub enum Msg {
     Face(String, Look, Vec<Pixels>),
     /// What the user is saying, by the number of the time they began to.
     /// What has become of the message with that id.
+    Heard(u64, os::speech::Heard),
     Reply(String, Reply),
     /// Whether OpenBot has taken the answer to that request.
     Answered(String, Result<(), String>),
@@ -653,6 +655,13 @@ pub fn say(link: &Link, agent: String, text: String, id: String) {
         }
         link.send(Msg::Reply(id, Reply::Failed(String::new())));
     });
+}
+/// Listens to the user with what OpenBot has on this PC for that. `None` if there is nothing, or OpenBot is closed.
+pub fn listen(link: &Link) -> Option<os::speech::Ear> {
+    let tag = bar_core::i18n::tag();
+    os::speech::place(&os::openbot::root()?, tag)?;
+    let (link, turn) = (link.clone(), SPEECH.next());
+    os::speech::listen(tag, move |h| link.send(Msg::Heard(turn, h)))
 }
 /// Answers what an agent of OpenBot has asked.
 pub fn answer(link: &Link, agent: String, request: String, what: Answer) {

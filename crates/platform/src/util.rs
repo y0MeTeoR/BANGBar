@@ -541,6 +541,21 @@ pub fn process_path(pid: u32) -> Option<String> {
         Some(String::from_utf16_lossy(&b[..n as usize]))
     }
 }
+/// The file of a program that runs, by its name.
+pub fn running(name: &str) -> Option<String> {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    unsafe {
+        let s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let (mut more, mut found) = (Process32FirstW(s, &mut e).is_ok(), None);
+        while more && found.is_none() {
+            found = text(&e.szExeFile).eq_ignore_ascii_case(name).then_some(e.th32ProcessID).and_then(process_path);
+            more = Process32NextW(s, &mut e).is_ok();
+        }
+        let _ = CloseHandle(s);
+        found
+    }
+}
 /// When a process has begun, if it is still running.
 pub fn started(pid: u32) -> Option<SystemTime> {
     unsafe {

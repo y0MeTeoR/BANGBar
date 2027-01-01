@@ -835,6 +835,18 @@ impl App {
         crate::uia::publish(self);
     }
 
+    /// Insert a pending `None` placeholder only if `key` is not already cached.
+    /// Returns `true` when the caller should dispatch a load, and never clobbers an already-loaded icon.
+    fn reserve_icon_slot(icons: &mut HashMap<String, Option<Rc<Bitmap>>>, key: &str) -> bool {
+        match icons.entry(key.to_string()) {
+            std::collections::hash_map::Entry::Vacant(e) => {
+                e.insert(None);
+                true
+            }
+            std::collections::hash_map::Entry::Occupied(_) => false,
+        }
+    }
+
     /// Load the pictures that were missing while painting.
     fn fetch(&mut self) {
         let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
@@ -842,8 +854,8 @@ impl App {
             self.thin_out();
         }
         for k in wanted {
-            // Remember that it is on its way, or it would be asked for with every repaint.
-            if self.st.icons.borrow_mut().insert(k.clone(), None).is_none() {
+            // Remember that it is on its way, without overwriting an icon that already arrived.
+            if Self::reserve_icon_slot(&mut self.st.icons.borrow_mut(), &k) {
                 let window = self.st.tasks.iter().find(|t| t.id == k).and_then(|t| t.windows.first().copied());
                 self.to.loader.load(k, window);
             }
@@ -4094,5 +4106,21 @@ mod tests {
         retries.on_success("Microsoft.Windows.Explorer");
         assert_eq!(retries.next_due(), None);
         assert_eq!(retries.on_failure("Microsoft.Windows.Explorer", t0), Some(t0 + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn reserve_icon_slot_never_clobbers_already_loaded_icon() {
+        let mut icons = HashMap::new();
+        assert!(App::reserve_icon_slot(&mut icons, "Chrome"));
+        assert!(matches!(icons.get("Chrome"), Some(None)));
+        // A second reserve while still pending does not re-dispatch.
+        assert!(!App::reserve_icon_slot(&mut icons, "Chrome"));
+
+        // Simulate Msg::Icon arriving with a loaded bitmap before a stale `wanted` entry is drained by `fetch`.
+        let bmp = Bitmap::new(1, 1, vec![255, 255, 255, 255]);
+        icons.insert("Chrome".into(), Some(bmp.clone()));
+        assert!(!App::reserve_icon_slot(&mut icons, "Chrome"));
+        let kept = icons.get("Chrome").and_then(|v| v.as_ref()).expect("loaded icon must not be overwritten with None");
+        assert!(Rc::ptr_eq(kept, &bmp));
     }
 }

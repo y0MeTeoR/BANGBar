@@ -216,8 +216,8 @@ mod tests {
     fn two_identical_devices_with_distinct_containers_stay_separate() {
         let first = Cell { container: 1, ..cell("hid:1", "Buds", 80) };
         let second = Bluetooth { container: 2, ..buds(40) };
-        assert_eq!(catalog(&[first.clone()], &[second.clone()]).len(), 2);
-        assert_eq!(every(&[first.clone()], &[second.clone()], &[]).len(), 2);
+        assert_eq!(catalog(std::slice::from_ref(&first), std::slice::from_ref(&second)).len(), 2);
+        assert_eq!(every(&[first], &[second], &[]).len(), 2);
         let unnamed_hid = Cell { container: 0, ..cell("hid:unnamed", "", 70) };
         let unnamed_bt = Bluetooth { name: String::new(), container: 0, ..buds(30) };
         assert_eq!(catalog(&[unnamed_hid], &[unnamed_bt]).len(), 2);

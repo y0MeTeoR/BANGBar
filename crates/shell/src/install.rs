@@ -403,12 +403,34 @@ mod tests {
         let own = Path::new(r"C:\Apps\bar.exe");
         // 1. Disabled task pointing to a missing file must NOT be re-enabled.
         let (mut task_set, mut run_set, mut run_cleared) = (false, false, false);
-        mend_with(Some((r"C:\Old\bar.exe".into(), false)), None, own, |_| false, |_| { task_set = true; true }, |_| run_set = true, || run_cleared = true);
+        mend_with(
+            Some((r"C:\Old\bar.exe".into(), false)),
+            None,
+            own,
+            |_| false,
+            |_| {
+                task_set = true;
+                true
+            },
+            |_| run_set = true,
+            || run_cleared = true,
+        );
         assert!(!task_set && !run_set, "disabled task must not be re-enabled");
 
         // 2. Enabled task pointing to a missing file when Task Scheduler refuses must fall back to Run key, not clear it.
         let (mut task_set, mut run_set, mut run_cleared) = (false, false, false);
-        mend_with(Some((r"C:\Old\bar.exe".into(), true)), Some(r#""C:\Apps\bar.exe""#.into()), own, |p| p == r"C:\Apps\bar.exe", |_| { task_set = true; false }, |_| run_set = true, || run_cleared = true);
+        mend_with(
+            Some((r"C:\Old\bar.exe".into(), true)),
+            Some(r#""C:\Apps\bar.exe""#.into()),
+            own,
+            |p| p == r"C:\Apps\bar.exe",
+            |_| {
+                task_set = true;
+                false
+            },
+            |_| run_set = true,
+            || run_cleared = true,
+        );
         assert!(task_set && run_set && !run_cleared, "must fall back to Run key when Task Scheduler refuses");
     }
 

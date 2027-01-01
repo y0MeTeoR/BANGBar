@@ -3,6 +3,20 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Bar: what they will notice, in plain words.
 
+## 0.8.3
+
+### Nouveau
+
+- Les batteries des appareils sans fil s'affichent à côté de l'horloge dès l'installation. Si vous les aviez masquées, elles le restent.
+- **Battery Hub** liste aussi un appareil éteint ou en veille quand son récepteur est branché, avec « Batterie non communiquée ».
+
+### Corrigé
+
+- Deux appareils Bluetooth du même nom ne sont plus confondus dans Battery Hub.
+- Bar ne se remet plus à démarrer avec Windows quand vous avez désactivé sa tâche, et le démarrage fonctionne avec plus de types de comptes et de noms d'utilisateur.
+- Une mise à jour qui échoue ne laisse plus de fichier inutile, et une version plus ancienne n'est plus proposée ni affichée comme la dernière.
+- Les longues descriptions des paramètres passent à la ligne au lieu d'être coupées.
+
 ## 0.8.2
 
 ### Nouveau

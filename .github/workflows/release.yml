@@ -71,16 +71,6 @@ jobs:
             gh release create "$TAG" out/Bar-Setup.exe --title "Bar ${TAG#v}" --notes-file out/notes.md
             echo new=true >> "$GITHUB_OUTPUT"
           fi
-      # Once only: 0.8.2 takes the place of 0.8.1, and not before it is out with its one file.
-      - name: Retire 0.8.1
-        if: github.ref_name == 'v0.8.2'
-        run: |
-          test "$(gh release view "$TAG" --json assets,isDraft --jq '[.assets[].name, (.isDraft|tostring)] | join(",")')" = "Bar-Setup.exe,false"
-          if gh release view v0.8.1 > /dev/null 2>&1; then
-            gh release delete v0.8.1 --cleanup-tag --yes
-          else
-            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/v0.8.1"
-          fi
       # GitHub refuses attestations on a private user repository. The release is already out, and the
       # program checks the file against the digest GitHub stores with it.
       - name: Attest build provenance

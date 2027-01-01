@@ -858,7 +858,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::System => {
             let bar = &st.cfg.bar;
             // A click on one meter opens that meter. Drag still moves the whole island: the spot has no drag key.
-            let mut piece = |f: &mut Flow, label: &str, detail: String, island: Island, draw: &mut dyn FnMut(&mut Flow)| {
+            let piece = |f: &mut Flow, label: &str, detail: String, island: Island, draw: &mut dyn FnMut(&mut Flow)| {
                 let from = f.x;
                 let down = f.down;
                 let side = if down { 3.0 } else { 5.0 };

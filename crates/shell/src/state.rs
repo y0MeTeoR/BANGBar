@@ -133,6 +133,7 @@ pub enum Menu {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     /// Kept so an open page from an older session still has a name. The nav no longer shows it.
+    #[allow(dead_code)]
     Extras,
     General,
     Look,
@@ -153,6 +154,7 @@ pub enum Page {
     /// One island of hidden notification icons, and a gear for the settings.
     Icons,
     /// Kept so an open page from an older session still has a name. The nav no longer shows it.
+    #[allow(dead_code)]
     More,
     /// Wireless batteries, read here instead of by another tray program.
     Hub,
@@ -440,7 +442,8 @@ pub enum Act {
     Here,
     Set(Change),
     Autostart(bool),
-    /// Copy this program to the user's programs and go on from there.
+    /// Copy this program to the user's programs and go on from there. The installer calls `install()` directly.
+    #[allow(dead_code)]
     Install,
     /// Write the settings into a file of the user's choice, or take them from one.
     ChooseTool(Tool),

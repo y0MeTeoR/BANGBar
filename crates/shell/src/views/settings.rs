@@ -177,19 +177,21 @@ impl List<'_, '_, '_> {
         }
         // Away from its page a row says where it belongs. There is a network island and a symbol for the network.
         let sub = self.find.as_ref().filter(|_| sub.is_empty()).map_or(sub, |f| f.section);
-        let r = self.a.cut_top(if sub.is_empty() { 50.0 } else { 62.0 }).inset(0.0, 3.0);
+        let w = (self.a.w - 2.0 * ROW_PAD - ctl - 14.0).max(1.0);
+        let sub_h = if sub.is_empty() { 0.0 } else { self.ui.p.shared().measure(sub, 12.0, 400, Some(w)).1.ceil().max(18.0) };
+        let h = if sub.is_empty() { 50.0 } else { (29.0 + sub_h + 9.0 + 6.0).max(62.0) };
+        let r = self.a.cut_top(h).inset(0.0, 3.0);
         if self.dry {
             return None;
         }
         let c = self.ui.c;
         self.ui.plate(r, ROW_RADIUS, c.card);
         let q = r.inset(ROW_PAD, 0.0);
-        let w = q.w - ctl - 14.0;
         if sub.is_empty() {
             self.ui.text(title, rect(q.x, q.y, w, q.h), 13.5, 400, c.text);
         } else {
             self.ui.text(title, rect(q.x, q.y + 9.0, w, 20.0), 13.5, 400, c.text);
-            self.ui.text(sub, rect(q.x, q.y + 29.0, w, 18.0), 12.0, 400, if warn { c.warn } else { c.faint });
+            self.ui.para(sub, rect(q.x, q.y + 29.0, w, sub_h), 12.0, if warn { c.warn } else { c.faint });
         }
         Some(r)
     }

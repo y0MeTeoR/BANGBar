@@ -90,13 +90,7 @@ fn meter_title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
 }
 
 pub fn draw(ui: &mut Ui, w: &What) {
-    let foldable = match w {
-        What::Weather => true,
-        What::Widget(Island::Tray) => false,
-        What::Widget(_) => true,
-        _ => false,
-    };
-    if foldable {
+    if matches!(w, What::Weather | What::Widget(_)) {
         fold(ui);
     }
     let (st, c) = (ui.st, ui.c);

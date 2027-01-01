@@ -14,6 +14,8 @@ use std::rc::Rc;
 const W: f32 = 384.0;
 const PAD: f32 = 16.0;
 const TRAY_COLS: usize = 8;
+/// Room above the icons behind the arrow, for the chevron that folds them back.
+const TRAY_FOLD: f32 = 10.0;
 /// Where Windows has its Bluetooth devices, and pairs new ones.
 const DEVICES: &str = "ms-settings:bluetooth";
 
@@ -86,11 +88,12 @@ fn icons_behind_the_arrow_take_no_more_room_than_they_need() {
 }
 pub fn tray_size(st: &State, ctx: Ctx) -> (f32, f32) {
     let n = super::bar::other_tray(st, ctx).len().max(1);
-    (across(n) as f32 * 42.0 + 14.0, n.div_ceil(across(n)) as f32 * 42.0 + 14.0)
+    (across(n) as f32 * 42.0 + 14.0, n.div_ceil(across(n)) as f32 * 42.0 + 14.0 + TRAY_FOLD)
 }
 pub fn tray_panel(ui: &mut Ui) {
     let icons = super::bar::other_tray(ui.st, ui.ctx);
     let mut a = ui.p.area().inset(7.0, 7.0);
+    a.cut_top(TRAY_FOLD);
     tray_rows(ui, &mut a, &icons, across(icons.len()));
 }
 fn brightness(st: &State, ctx: Ctx) -> Option<&bar_platform::power::Screen> {

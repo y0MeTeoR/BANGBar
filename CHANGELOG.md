@@ -15,7 +15,9 @@ those who use Bar: what they will notice, in plain words.
 - Deux appareils Bluetooth du même nom ne sont plus confondus dans Battery Hub.
 - Bar ne se remet plus à démarrer avec Windows quand vous avez désactivé sa tâche, et le démarrage fonctionne avec plus de types de comptes et de noms d'utilisateur.
 - Une mise à jour qui échoue ne laisse plus de fichier inutile, et une version plus ancienne n'est plus proposée ni affichée comme la dernière.
+- Les icônes d'applications ne restent plus remplacées par une lettre après le démarrage.
 - Les longues descriptions des paramètres passent à la ligne au lieu d'être coupées.
+- Le style de curseur se choisit dans un menu, où tous les noms sont lisibles.
 
 ## 0.8.2
 

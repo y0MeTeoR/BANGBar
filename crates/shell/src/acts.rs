@@ -18,8 +18,7 @@ use bar_core::stash::StashKind;
 use bar_core::store::{OwnEvent, Todo};
 use bar_core::toast::Click;
 use bar_core::{feeds, quickadd, rect, Rect};
-use bar_platform::speech::{Heard, Trouble};
-use bar_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
+use bar_platform::{apps, audio, clipboard, desks, keys, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 
@@ -1082,24 +1081,18 @@ impl App {
                 self.st.office.chosen = Some(id);
                 if other {
                     // What is half written or said was meant for that one.
-                    self.stop_listening();
                     self.set_field(None);
                     self.st.drafts.remove(&Field::Ask);
                 }
                 self.look_again(0);
             }
-            Deed::Speak => match &self.ear {
-                Some(ear) => {
-                    self.send_heard = true;
-                    ear.stop();
+            Deed::Speak => {
+                // Windows writes into the field that has the keyboard.
+                self.set_field(Some(Field::Ask));
+                if !keys::dictate() {
+                    self.say(tr("That did not work"), tr("Windows could not listen"));
                 }
-                None => {
-                    self.send_heard = false;
-                    o.hears = Some(self.st.drafts.get(&Field::Ask).map_or(String::new(), |t| t.text.trim().to_string()));
-                    self.ear = Some(jobs::listen(&self.link));
-                }
-            },
-            Deed::Hush => self.stop_listening(),
+            }
             Deed::Read => o.said = None,
             Deed::Allow { request, accept } => {
                 let Some(r) = o.asks.iter().find(|r| r.id == request) else { return };
@@ -1123,48 +1116,6 @@ impl App {
             Deed::Enough(request) => drop(self.give(&request, None)),
         }
         self.dirty |= topic::AGENTS;
-    }
-    /// What was said so far stays in the field.
-    pub fn stop_listening(&mut self) {
-        jobs::SPEECH.next();
-        (self.ear, self.st.office.hears, self.send_heard) = (None, None, false);
-        self.dirty |= topic::AGENTS;
-    }
-    pub fn heard(&mut self, h: Heard) {
-        let Some(before) = self.st.office.hears.clone() else { return };
-        let with = |s: &str| [before.as_str(), s.trim()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
-        match h {
-            Heard::Maybe(s) => drop(self.st.drafts.insert(Field::Ask, TextBox::new(&with(&s)))),
-            Heard::Surely(s) => {
-                let all = with(&s);
-                self.st.drafts.insert(Field::Ask, TextBox::new(&all));
-                self.st.office.hears = Some(all);
-            }
-            Heard::Over(why) => {
-                let send = self.send_heard;
-                self.stop_listening();
-                let failed = why.is_some();
-                match why {
-                    None if send => self.submit(Field::Ask),
-                    None => {}
-                    Some(Trouble::Speech) => {
-                        self.say(tr("Windows may not turn speech into text yet"), tr("Switch on online speech recognition"));
-                        self.act(Act::Url("ms-settings:privacy-speech".into()), self.keyboard());
-                    }
-                    Some(Trouble::Microphone) => {
-                        self.say(tr("The microphone is not allowed"), tr("Let desktop apps use it"));
-                        self.act(Act::Url("ms-settings:privacy-microphone".into()), self.keyboard());
-                    }
-                    Some(Trouble::Other) => self.say(tr("That did not work"), tr("Windows could not listen")),
-                }
-                // It belongs to the conversation, and leads back to it.
-                let id = self.st.mate().map(|a| a.id.clone());
-                if let (true, Some(t), Some(id)) = (failed, &mut self.st.toast, id) {
-                    t.to = To::Crew(id);
-                }
-            }
-        }
-        self.dirty |= topic::EDIT | topic::AGENTS;
     }
     /// The answer to the question of a request that comes next: `last`, and what was chosen before. After the last question all
     /// of them are sent. `false` when there is no such question any more.
@@ -1212,9 +1163,6 @@ impl App {
                 self.dirty |= topic::NOTES;
             }
             Field::Ask => {
-                if self.ear.is_some() {
-                    self.stop_listening();
-                }
                 let Some((id, name)) = self.st.mate().map(|a| (a.id.clone(), a.title.clone())) else { return };
                 if text.is_empty() || !self.st.office.full(&id) {
                     return;

@@ -36,7 +36,6 @@ pub mod opencode;
 pub mod place;
 pub mod power;
 pub mod privacy;
-pub mod speech;
 pub mod sqlite;
 pub mod stats;
 pub mod tailscale;

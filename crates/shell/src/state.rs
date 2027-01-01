@@ -258,10 +258,8 @@ pub enum Deed {
     },
     /// Its reply was read.
     Read,
-    /// Say it instead of typing. The second time that is all, and it is sent.
+    /// Say it instead of typing. The second time that is all.
     Speak,
-    /// Stop listening, and leave what was understood in the field.
-    Hush,
 }
 
 /// What OpenBot lets programs on this PC know and do. Each agent has a switch for that in OpenBot.
@@ -290,8 +288,6 @@ pub struct Office {
     pub talk: Option<Talk>,
     /// The width and height of what was said, as measuring it takes long: by its id and the width there is.
     pub measured: RefCell<HashMap<(String, u32), (f32, f32)>>,
-    /// The user is speaking: what was in the field before, and what was understood since.
-    pub hears: Option<String>,
     /// Pictures, by agent and what it does.
     pub faces: HashMap<(String, Look), Face>,
     /// Seconds since Bar has started, as long as the pictures move.

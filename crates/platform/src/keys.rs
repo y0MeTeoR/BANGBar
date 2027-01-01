@@ -462,6 +462,11 @@ fn held(keys: &[VIRTUAL_KEY]) -> bool {
 pub(crate) fn ctrl_esc() -> bool {
     unsafe { SendInput(&[press(VK_CONTROL, false), press(VK_ESCAPE, false), press(VK_ESCAPE, true), press(VK_CONTROL, true)], size_of::<INPUT>() as i32) == 4 }
 }
+/// Turn on the voice typing of Windows, or off if it is listening. It writes where the keyboard is, asks for what it needs the
+/// first time, and says itself what is wrong with the microphone. `false` if Windows does not take the shortcut.
+pub fn dictate() -> bool {
+    shortcut(&[VK_LWIN], VK_H)
+}
 /// Press Ctrl+V for the user.
 pub fn paste() {
     unsafe {

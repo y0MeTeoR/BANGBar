@@ -392,10 +392,6 @@ pub struct App {
     since: Instant,
     /// Whose conversation a click has opened, where the pointer was, and when.
     pub visited: Option<(String, (i32, i32), Instant)>,
-    /// The user is speaking to an agent.
-    pub ear: Option<os::speech::Ear>,
-    /// That was all, and is sent once the last words are understood.
-    pub send_heard: bool,
     /// Whose keyboard it was before a panel took it.
     pub before: isize,
     active: bool,
@@ -593,8 +589,6 @@ impl App {
             soft: false,
             since: Instant::now(),
             visited: None,
-            ear: None,
-            send_heard: false,
             before: 0,
             passing: None,
             active: false,
@@ -2121,8 +2115,6 @@ impl App {
                     self.dirty |= topic::AGENTS;
                 }
             }
-            Msg::Heard(turn, h) if jobs::SPEECH.counts(turn) => self.heard(h),
-            Msg::Heard(..) => {}
             Msg::Reply(id, reply) => self.replied(&id, reply),
             Msg::Answered(request, done) => {
                 let o = &mut st.office;
@@ -2951,7 +2943,6 @@ impl App {
         self.show_focus(None);
         self.set_field(None);
         if fresh {
-            self.stop_listening();
             if what == What::Start {
                 self.theirs.opened();
             }
@@ -3113,7 +3104,6 @@ impl App {
         }
         self.commit_field();
         self.set_field(None);
-        self.stop_listening();
         self.st.start_folder = None;
         self.forget_password();
         self.st.only = None;
@@ -3603,7 +3593,7 @@ impl App {
     /// written to another one, or its conversation is being read.
     fn desk(&mut self, mut now: jobs::Desk) {
         let reads = self.panel() == Some(&What::Widget(Island::Agents)) && self.st.office.talk.is_some();
-        let writes = reads || self.ear.is_some() || !self.st.draft(Field::Ask).trim().is_empty();
+        let writes = reads || self.st.field == Some(Field::Ask) || !self.st.draft(Field::Ask).trim().is_empty();
         let o = &mut self.st.office;
         o.done.retain(|id| now.asks.iter().any(|r| r.id == *id));
         now.asks.retain(|r| !o.done.contains(&r.id));

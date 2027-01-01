@@ -449,30 +449,21 @@ fn foot(ui: &mut Ui, r: Rect) {
             Some(Ask::Questions(_)) => tr("Answer {}…"),
             _ => tr("Ask {}…"),
         };
-        let (hears, mut r) = (o.hears.is_some(), r);
+        let mut r = r;
         let round = |ui: &mut Ui, b: Rect, glyph, says: &str, back: Color, front: Color, act| {
             let b = b.center(34.0, 34.0);
             ui.plate(b, 17.0, back);
             ui.p.icon(glyph, b, 14.0, front);
             ui.spot(b, says, 17.0, act).tip = Some(says.into());
         };
-        let b = r.cut_right(34.0);
-        if hears {
-            round(ui, b, g::UP, tr("Stop and send"), c.accent, c.on_accent, Act::Crew(Deed::Speak));
+        // It stays beside what was said, to go on or to stop.
+        if !st.draft(Field::Ask).trim().is_empty() {
+            round(ui, r.cut_right(34.0), g::UP, tr("Send"), c.accent, c.on_accent, Act::Submit(Field::Ask));
             r.cut_right(6.0);
-            let b = r.cut_right(34.0);
-            round(ui, b, g::CLOSE, tr("Stop without sending"), c.well, c.text, Act::Crew(Deed::Hush));
-        } else if st.draft(Field::Ask).trim().is_empty() {
-            round(ui, b, g::MIC, tr("Say it"), c.well, c.text, Act::Crew(Deed::Speak));
-        } else {
-            round(ui, b, g::UP, tr("Send"), c.accent, c.on_accent, Act::Submit(Field::Ask));
         }
+        round(ui, r.cut_right(34.0), g::MIC, tr("Say it"), c.well, c.text, Act::Crew(Deed::Speak));
         r.cut_right(6.0);
-        let hint = if hears { tr("Listening…").into() } else { hint.replace("{}", &one.title) };
-        ui.field(r, Field::Ask, &hint, None, 13.0);
-        if hears {
-            ui.p.stroke(r, 14.0, 1.5, c.bad);
-        }
+        ui.field(r, Field::Ask, &hint.replace("{}", &one.title), None, 13.0);
         return;
     }
     let why = match one.by {
@@ -729,16 +720,14 @@ mod tests {
         st.agents = Some(vec![agent("a", Phase::Idle, Maker::OpenBot)]);
         let has = |st: &State| {
             let all = acts(&easel, st, true);
-            [all.iter().any(|a| matches!(a, Act::Crew(Deed::Speak))), all.iter().any(|a| matches!(a, Act::Crew(Deed::Hush))), all.iter().any(|a| matches!(a, Act::Submit(_)))]
+            [all.iter().any(|a| matches!(a, Act::Crew(Deed::Speak))), all.iter().any(|a| matches!(a, Act::Submit(_)))]
         };
         st.office.mates = vec![mate("a", false)];
-        assert_eq!(has(&st), [false; 3], "nobody would get it");
+        assert_eq!(has(&st), [false; 2], "nobody would get it");
         st.office.mates = vec![mate("a", true)];
-        assert_eq!(has(&st), [true, false, false]);
+        assert_eq!(has(&st), [true, false]);
         st.drafts.insert(Field::Ask, bar_core::edit::TextBox::new("Hi"));
-        assert_eq!(has(&st), [false, false, true]);
-        st.office.hears = Some(String::new());
-        assert_eq!(has(&st), [true, true, false]);
+        assert_eq!(has(&st), [true, true]);
     }
     #[test]
     fn nobody_allows_what_they_have_not_seen() {

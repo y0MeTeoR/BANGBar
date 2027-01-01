@@ -3,7 +3,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use bar_compose::painter::Shared;
-use bar_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine};
+use bar_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine, Island};
 use bar_core::i18n::tr;
 use bar_core::jumps;
 use bar_core::removal::{self, Remove};
@@ -189,6 +189,26 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 None,
                 i(g::CLOSE, tr("Quit"), Act::Quit),
             ]);
+            v
+        }
+        Menu::Island(island) => {
+            let island = *island;
+            let mut v = vec![];
+            if island == Island::System {
+                v.push(i(g::CPU, tr("On the bar"), Act::Toggle(What::Widget(Island::System))));
+            }
+            v.push(i(
+                g::HIDE,
+                tr("Remove this island"),
+                Act::Set(std::rc::Rc::new(move |c: &mut Config| {
+                    c.bar.take_off(island);
+                    if island == Island::Batteries {
+                        c.status.battery_island = false;
+                    }
+                })),
+            ));
+            v.push(i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))));
+            v.push(i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))));
             v
         }
         Menu::Language => {

@@ -245,6 +245,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
 }
 
 pub fn draw(ui: &mut Ui, q: Quick) {
+    super::widgets::fold(ui);
     let a = ui.p.area().inset(PAD, PAD);
     match q {
         Quick::Main => main(ui, a),

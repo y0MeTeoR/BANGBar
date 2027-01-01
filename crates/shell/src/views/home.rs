@@ -134,6 +134,7 @@ fn no_words(ui: &mut Ui, list: Rect) {
 }
 
 pub fn draw(ui: &mut Ui) {
+    super::widgets::fold(ui);
     let (st, c) = (ui.st, ui.c);
     let parts = parts(st, ui.ctx);
     let mut a = ui.p.area().inset(PAD, PAD);
@@ -258,6 +259,7 @@ pub fn month_size(st: &State, ctx: Ctx) -> (f32, f32) {
 }
 /// The month on its own, for the clock.
 pub fn month(ui: &mut Ui) {
+    super::widgets::fold(ui);
     let a = ui.p.area().inset(PAD, PAD);
     calendar(ui, a, month_events(ui.st, ui.ctx).0, Some(WEEKS));
 }

@@ -85,6 +85,8 @@ pub enum Menu {
     Uninstall(String),
     File(String),
     Bar,
+    /// Right-click on one island: take that one off the bar.
+    Island(Island),
     /// The tools of Windows, as under Win+X.
     System,
     Power,
@@ -716,6 +718,8 @@ pub struct State {
     pub mixer: bool,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
+    /// How each device battery has moved, so the island can say how long is left.
+    pub drains: Vec<bar_core::hub::Slope>,
     /// Not 0 while Windows saves energy, see `Ev::Saver`.
     pub saver: u8,
     pub can_hibernate: bool,
@@ -946,6 +950,7 @@ impl State {
             mixer: false,
             net: Default::default(),
             battery: None,
+            drains: vec![],
             saver: 0,
             can_hibernate: false,
             screens: vec![],

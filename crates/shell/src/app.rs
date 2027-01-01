@@ -3,7 +3,7 @@
 use crate::ask::Audience;
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg};
-use crate::overlay::{floats, in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
+use crate::overlay::{floats, in_the_middle, meter_host, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::ui::g;
@@ -1667,6 +1667,12 @@ impl App {
                     let hub = matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Settings(Page::Hub)))
                         && (st.net.cells != n.cells || st.net.devices != n.devices);
                     st.net = n;
+                    let now = st.now;
+                    let rows = bar_core::hub::every(&st.net.cells, &st.net.devices, &st.cfg.status.hub_off);
+                    for d in &rows {
+                        bar_core::hub::note(&mut st.drains, &d.key, d.percent, d.charging, now);
+                    }
+                    st.drains.retain(|s| rows.iter().any(|d| d.key == s.key));
                     self.dirty |= topic::NET;
                     if hub {
                         self.dirty |= topic::VIEW;
@@ -2752,7 +2758,7 @@ impl App {
             None => self.here(),
         });
         let island = match &what {
-            What::Widget(i) => *i,
+            What::Widget(i) => meter_host(&self.st, *i),
             What::Weather | What::Calendar | What::Quick(_) => Island::Status,
             What::Start if floats(&self.st, &what) => Island::Apps,
             What::Windows(_) => Island::Apps,

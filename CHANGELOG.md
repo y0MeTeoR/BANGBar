@@ -3,6 +3,26 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Bar: what they will notice, in plain words.
 
+## 0.8.0
+
+Première version publiée de Bar, par Bang Studio.
+
+### Nouveau
+
+- Bar remplace la barre des tâches de Windows 11. Le logo est la marque BANG.
+- Les réglages tiennent sur des pages courtes : îlots, îlot, Battery Hub, et le reste.
+- Un îlot montre les batteries des appareils, avec le pourcentage. On le déplace tout seul.
+- Chaque compteur (processeur, mémoire, disques, carte graphique, réseau) ouvre son propre panneau. Un clic droit, « Sur la barre », choisit ceux qui restent affichés.
+- Un clic droit sur un îlot peut le retirer.
+- Une petite flèche en haut de chaque panneau le replie.
+- `Bar-Setup.exe` copie Bar dans les programmes, ajoute un raccourci, puis le lance. Les versions suivantes se prennent dans À propos.
+
+### Mises à jour
+
+- Une mise à jour ne vient que d'une publication de ce dépôt, ni brouillon ni préversion, avec un numéro plus grand.
+- Bar ne prend le fichier que depuis l'adresse de cette publication. Il compare la taille et l'empreinte SHA-256 annoncées par GitHub, puis vérifie que le nouveau programme répond `Bar` et le bon numéro avant de remplacer l'ancien.
+- L'ancien reste à côté et revient si le nouveau ne démarre pas. Rien ne s'installe tout seul : il faut un clic.
+
 ## 0.7.1
 
 ### Fixed

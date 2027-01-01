@@ -444,6 +444,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.system_memory",
             "bar.system_disk",
             "bar.system_gpu",
+            "bar.system_network",
             "status.seconds",
             "status.date",
             "status.two_lines",
@@ -770,7 +771,7 @@ fn hub(l: &mut List) {
     let cfg = &st.cfg;
     l.section(tr("Battery Hub"));
     l.toggle(tr("Batteries of devices"), tr("Each one you leave on is drawn next to the clock."), cfg.status.devices, |c| c.status.devices ^= true);
-    l.toggle(tr("Battery island"), tr("Every one you leave on, with its name, on an island of its own."), cfg.status.battery_island, |c| {
+    l.toggle(tr("Battery island"), tr("On the bar, only the icon and the percent. A click lists each one, and how long it may last."), cfg.status.battery_island, |c| {
         c.status.battery_island ^= true;
         c.bar.place_batteries(c.status.battery_island);
     });
@@ -1035,13 +1036,17 @@ fn island_list(l: &mut List) {
         l.note(tr("Drag islands along the bar to arrange them."));
     }
     for i in Island::ALL.iter().copied() {
-        if i.fixed() || matches!(i, Island::Tray | Island::Shelf | Island::Batteries) {
+        if matches!(i, Island::Shelf | Island::Batteries) {
             continue;
         }
         let on = cfg.bar.zone(i).is_some();
         let sub = l.room(i);
         l.switch(island_name(i), sub, on, Act::Set(Rc::new(move |c: &mut Config| {
-            c.bar.put(i, if on { None } else { Some(Zone::Middle) });
+            if on {
+                c.bar.take_off(i);
+            } else {
+                c.bar.put(i, Some(Zone::Middle));
+            }
         })));
         if !on {
             continue;
@@ -1051,6 +1056,7 @@ fn island_list(l: &mut List) {
             l.toggle(tr("Memory in System"), "", cfg.bar.system_memory, |c| c.bar.system_memory = !c.bar.system_memory);
             l.toggle(tr("Disks in System"), "", cfg.bar.system_disk, |c| c.bar.system_disk = !c.bar.system_disk);
             l.toggle(tr("Graphics card in System"), "", cfg.bar.system_gpu, |c| c.bar.system_gpu = !c.bar.system_gpu);
+            l.toggle(tr("Network"), "", cfg.bar.system_network, |c| c.bar.system_network = !c.bar.system_network);
             if cfg.bar.system_disk {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
@@ -1763,6 +1769,7 @@ mod tests {
             "bar.by_tray",
             "bar.tray_hidden",
             "bar.tray_shelf",
+            "bar.gone",
             "status.hub_off",
             "pill.words",
             "pill.quiet",

@@ -2,7 +2,7 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
-use bar_core::config::{Count, Island, Showing, Units};
+use bar_core::config::{Config, Count, Island, Showing, Units};
 use bar_core::date::{Date, DAY};
 use bar_core::feeds::air_level;
 use bar_core::i18n::{capital, pair, plural, span, tr, weekday, weekday_short};
@@ -11,10 +11,12 @@ use bar_core::{rect, Rect};
 use bar_platform::media::{Button, Cmd, Player};
 use bar_platform::stats::{By, Gpu};
 use bar_platform::wins::Win;
+use std::rc::Rc;
 
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
+const SYS_ROW: f32 = 38.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
@@ -38,22 +40,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             (n.min(most) as f32 * 236.0 + 20.0, (n.div_ceil(most) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
-            Island::System => {
-                let mut h = PAD * 2.0 + 30.0;
-                if st.cfg.bar.system_cpu {
-                    h += 92.0;
-                }
-                if st.cfg.bar.system_memory {
-                    h += 92.0;
-                }
-                if st.cfg.bar.system_gpu && !st.stats.gpus.is_empty() {
-                    h += CARD + 8.0;
-                }
-                if st.cfg.bar.system_disk {
-                    h += 28.0 + st.stats.disks.len().max(1) as f32 * 64.0 + 40.0;
-                }
-                (360.0, h.max(180.0).min(max))
-            }
+            Island::System => (360.0, PAD * 2.0 + 30.0 + 5.0 * SYS_ROW),
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Gpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * 38.0).min(max)),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
@@ -62,6 +49,10 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
+            Island::Batteries => {
+                let n = bar_core::hub::every(&st.net.cells, &st.net.devices, &st.cfg.status.hub_off).len().max(1);
+                (340.0, (PAD * 2.0 + 36.0 + n as f32 * 62.0).min(max))
+            }
             Island::Tray => super::quick::tray_size(st, ctx),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
@@ -71,6 +62,15 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         },
         _ => (300.0, 200.0),
     }
+}
+
+/// A small chevron in the top padding. It folds the popup back onto the bar.
+pub(super) fn fold(ui: &mut Ui) {
+    let area = ui.p.area();
+    let r = rect(area.cx() - 13.0, area.y + 1.0, 26.0, 14.0);
+    ui.plate(r, 7.0, ui.c.track);
+    ui.p.icon(g::DOWN, r, 8.0, ui.c.dim);
+    ui.spot(r, tr("Close"), 7.0, Act::Close).tip = Some(tr("Close").into());
 }
 
 fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
@@ -90,6 +90,15 @@ fn meter_title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
 }
 
 pub fn draw(ui: &mut Ui, w: &What) {
+    let foldable = match w {
+        What::Weather => true,
+        What::Widget(Island::Tray) => false,
+        What::Widget(_) => true,
+        _ => false,
+    };
+    if foldable {
+        fold(ui);
+    }
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
     let i = match w {
@@ -110,36 +119,20 @@ pub fn draw(ui: &mut Ui, w: &What) {
             let s = &st.stats;
             let up = if s.uptime > 0 { tr("Up for {}").replace("{}", &span(s.uptime)) } else { String::new() };
             meter_title(ui, &mut a, tr("System"), &up);
-            if st.cfg.bar.system_cpu {
-                lately(ui, &mut a, s.cpu, &st.cpu);
-            }
-            if st.cfg.bar.system_memory {
-                big(ui, &mut a, part(s.mem_used, s.mem_total), &format!("{} / {}", bytes(s.mem_used), bytes(s.mem_total)));
-            }
-            if st.cfg.bar.system_gpu {
-                if let Some(g) = s.gpus.first() {
-                    let r = a.cut_top(CARD);
-                    card(ui, rect(r.x, r.y, r.w, r.h - 4.0), g);
-                    a.cut_top(4.0);
-                }
-            }
-            if st.cfg.bar.system_disk {
-                ui.text(tr("Disks"), a.cut_top(24.0), 12.5, 600, c.dim);
-                a.cut_top(4.0);
-                for d in &s.disks {
-                    let r = a.cut_top(64.0).inset(0.0, 3.0);
-                    ui.card(r);
-                    let mut q = r.inset(14.0, 9.0);
-                    let name = d.name();
-                    let mut t = q.cut_top(18.0);
-                    ui.right(&format!("{} · {}", tr("{} active").replace("{}", &percent(d.busy)), tr("{} free").replace("{}", &bytes(d.free))), t.cut_right(185.0), 11.5, 400, c.dim);
-                    ui.text(&name, t, 12.5, 600, c.text);
-                    let b = rect(q.x, q.bottom() - 8.0, q.w, 6.0);
-                    level(ui, b, 1.0 - part(d.free, d.total));
-                    ui.spot(r, &name, 14.0, Act::Url(format!("{}:\\", d.letter)));
-                }
-                a.cut_top(6.0);
-                ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
+            let bar = &st.cfg.bar;
+            let switches: [(&str, bool, fn(&mut Config)); 5] = [
+                (tr("Processor in System"), bar.system_cpu, |c| c.bar.system_cpu = !c.bar.system_cpu),
+                (tr("Memory in System"), bar.system_memory, |c| c.bar.system_memory = !c.bar.system_memory),
+                (tr("Disks in System"), bar.system_disk, |c| c.bar.system_disk = !c.bar.system_disk),
+                (tr("Graphics card in System"), bar.system_gpu, |c| c.bar.system_gpu = !c.bar.system_gpu),
+                (tr("Network"), bar.system_network, |c| c.bar.system_network = !c.bar.system_network),
+            ];
+            for (label, on, f) in switches {
+                let r = a.cut_top(SYS_ROW).inset(0.0, 2.0);
+                ui.plate(r, 11.0, c.card);
+                let q = r.inset(12.0, 0.0);
+                ui.text(label, rect(q.x, q.y, q.w - 52.0, q.h), 13.0, 400, c.text);
+                ui.toggle(r, 12.0, 11.0, on, label, Act::Set(Rc::new(f)));
             }
         }
         Island::Memory => {
@@ -211,6 +204,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
         }
         Island::Ai => limits(ui, a),
+        Island::Batteries => batteries(ui, a),
         Island::Github => github(ui, a),
         Island::ScreenTime => screen(ui, a),
         Island::Wallpaper => {
@@ -226,6 +220,43 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.out.body = Some((ui.p.area().inset(12.0, 12.0), n.div_ceil(5) as f32 * 86.0));
         }
         _ => {}
+    }
+}
+
+/// The battery island, opened: every device, its level, and how long it may last.
+fn batteries(ui: &mut Ui, mut a: Rect) {
+    let cells = bar_core::hub::every(&ui.st.net.cells, &ui.st.net.devices, &ui.st.cfg.status.hub_off);
+    title(ui, &mut a, tr("Battery island"), "");
+    if cells.is_empty() {
+        return ui.empty(a, g::BATTERY[5], tr("Nothing has reported a battery."), "");
+    }
+    let c = ui.c;
+    for d in &cells {
+        let r = a.cut_top(62.0).inset(0.0, 4.0);
+        ui.card(r);
+        let mut q = r.inset(12.0, 8.0);
+        let icon = q.cut_left(32.0).center(22.0, 22.0);
+        let col = if d.charging { c.good } else { device_color(d.percent, &c) };
+        ui.p.icon(device_glyph(d.kind), icon, 18.0, col);
+        let mut top = q.cut_top(22.0);
+        let level = bar_core::i18n::percent(d.percent);
+        ui.right(&level, top.cut_right(52.0), 13.5, 600, col);
+        ui.text(&d.name, top, 13.5, 600, c.text);
+        if d.charging {
+            let bolt = rect(q.x, q.y + 1.0, 14.0, 14.0);
+            ui.p.icon(g::BOLT, bolt, 12.0, c.good);
+            ui.text(tr("Charging"), q.offset(16.0, 0.0), 12.0, 400, c.good);
+        } else {
+            let line = ui
+                .st
+                .drains
+                .iter()
+                .find(|s| s.key == d.key)
+                .and_then(bar_core::hub::remaining)
+                .map(|s| tr("{} left").replace("{}", &span(s)))
+                .unwrap_or_else(|| tr("Not enough use yet").to_string());
+            ui.text(&line, q, 12.0, 400, c.dim);
+        }
     }
 }
 

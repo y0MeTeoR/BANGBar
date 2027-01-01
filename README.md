@@ -33,7 +33,7 @@ Le programme est `target\fast\bar.exe`. Pour la version que l'on publie :
 cargo build --release -p bar-shell
 ```
 
-Le programme est alors `target\release\bar.exe`.
+Le programme est alors `target\release\bar.exe`. La publication le copie aussi sous le nom `Bar-Setup.exe` : un double-clic installe, au lieu de prendre la barre tout de suite.
 
 ## Lancer
 
@@ -62,7 +62,7 @@ Une publication que Bar accepte :
 
 Le fichier n'est pris que depuis `https://github.com/y0MeTeoR/BANGBar/releases/download/`. Bar compare la taille et l'empreinte SHA-256 que GitHub publie avec le fichier reçu. Le nouveau programme doit répondre `Bar X.Y.Z` à `--version` avant de prendre la place de l'ancien. L'ancien reste à côté (`bar.old.exe`) et revient si le nouveau ne démarre pas.
 
-Pousser une étiquette `vX.Y.Z` lance ce contrôle et publie la version. Aucune publication de ce genre n'est en ligne pour l'instant : la copie que l'on compile soi-même ne se met pas à jour tant qu'il n'y en a pas une.
+Pousser une étiquette `vX.Y.Z` lance ce contrôle et publie `bar.exe`, `Bar-Setup.exe` et les empreintes. Le dépôt doit être public : Bar interroge GitHub sans jeton, et un dépôt privé répond comme s'il n'y avait rien.
 
 ## Licence
 

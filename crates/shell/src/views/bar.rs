@@ -138,7 +138,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         let a = ui.p.area();
         let s = ui.spot(a, &whole.0, super::radius(st, &What::Island(i), (a.w, a.h)), whole.1);
         let toast = st.toast.as_ref().filter(|_| i == Island::Pill && st.pill(ctx.monitor) == Pill::Toast);
-        s.alt = toast.and_then(|t| super::note::about(st, &t.note, t.to == To::Flash)).unwrap_or(Act::Open(What::Menu(Menu::Bar)));
+        s.alt = toast.and_then(|t| super::note::about(st, &t.note, t.to == To::Flash)).unwrap_or(Act::Open(What::Menu(Menu::Island(i))));
         s.detail = detail(st, i, ctx.monitor);
         s.take = match st.pill(ctx.monitor) {
             Pill::Shot if i == Island::Pill => st.shot.map(|s| s.id),
@@ -222,6 +222,9 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
                     parts.push(format!("GPU {}", percent(g.load)));
                 }
             }
+            if st.cfg.bar.system_network {
+                parts.push(format!("↓ {} ↑ {}", speed(&st.cfg.bar, s.down), speed(&st.cfg.bar, s.up)));
+            }
             parts.join(" · ")
         }
         Island::Memory if s.mem_total > 0 => percent(part(s.mem_used, s.mem_total)) + comma() + &bytes(s.mem_used),
@@ -243,7 +246,14 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
         Island::Network => format!("{} {}{}{} {}", tr("Download"), speed(&st.cfg.bar, s.down), comma(), tr("Upload"), speed(&st.cfg.bar, s.up)),
         Island::Batteries => every(&st.net.cells, &st.net.devices, &st.cfg.status.hub_off)
             .into_iter()
-            .map(|d| format!("{} {}", d.name, bar_core::i18n::percent(d.percent)))
+            .map(|d| {
+                let level = bar_core::i18n::percent(d.percent);
+                if d.charging {
+                    format!("{} {} {}", d.name, level, tr("Charging"))
+                } else {
+                    format!("{} {level}", d.name)
+                }
+            })
             .collect::<Vec<_>>()
             .join(comma()),
         Island::Ai => {
@@ -281,7 +291,8 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(if st.cfg.pill.player { What::Player } else { What::Home })),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
-        Island::System => w("System"),
+        // Each meter is its own button. The switches live in the right-click menu.
+        Island::System => None,
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
         Island::Gpu => w("Graphics card"),
@@ -292,7 +303,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
-        Island::Batteries => Some((tr("Battery island").into(), Act::Open(What::Settings(Page::Hub)))),
+        Island::Batteries => Some((tr("Battery island").into(), Act::Toggle(What::Widget(Island::Batteries)))),
         Island::Status | Island::Apps | Island::Tray | Island::Shelf | Island::Desktops => None,
     }
 }
@@ -594,7 +605,8 @@ fn shelf(f: &mut Flow, st: &State) {
     f.gap(5.0);
 }
 
-/// Every battery that is still on, named, on its own island. The clock keeps the short marks.
+/// Every battery that is still on: the icon and the percent. A bolt when it is charging.
+/// The names stay for the tip. The clock keeps its own short marks.
 fn batteries(f: &mut Flow, st: &State) {
     let cells = every(&st.net.cells, &st.net.devices, &st.cfg.status.hub_off);
     if cells.is_empty() {
@@ -604,16 +616,16 @@ fn batteries(f: &mut Flow, st: &State) {
     f.gap(8.0);
     for (n, d) in cells.iter().enumerate() {
         if n > 0 {
-            f.gap(if f.down { 4.0 } else { 12.0 });
+            f.gap(if f.down { 4.0 } else { 10.0 });
         }
         let col = if d.charging { c.good } else { device_color(d.percent, &c) };
         f.icon(device_glyph(d.kind), 14.0, col);
+        if d.charging {
+            f.step(1.0);
+            f.icon(g::BOLT, 11.0, c.good);
+        }
         f.step(3.0);
         f.sized(&bar_core::i18n::percent(d.percent), &bar_core::i18n::percent(100), 12.5, 600, col);
-        if !f.down {
-            f.step(4.0);
-            f.text(&d.name, 12.5, 400, c.dim);
-        }
     }
     f.gap(8.0);
 }
@@ -713,7 +725,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 let r = f.since(from, 4.0);
                 if let Some(ui) = &mut f.ui {
                     let s = ui.spot(r, label, 16.0, act);
-                    s.alt = Act::Open(What::Menu(Menu::Bar));
+                    s.alt = Act::Open(What::Menu(Menu::Island(Island::Status)));
                     s.detail = detail;
                     s.tip = tip;
                 }
@@ -737,7 +749,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(st.keyboard.sign.unwrap_or(&l.short), widest.unwrap_or(""), 12.5, 600, c.dim);
                 });
             }
-            let cells = if st.cfg.status.devices { on_the_bar(&st.net.cells, &st.net.devices, &st.cfg.status.hub_off) } else { vec![] };
+            // The battery island is the one you drag. The clock does not draw the same devices beside it.
+            let cells = if st.cfg.status.devices && st.cfg.bar.zone(Island::Batteries).is_none() {
+                on_the_bar(&st.net.cells, &st.net.devices, &st.cfg.status.hub_off)
+            } else {
+                vec![]
+            };
             if !cells.is_empty() {
                 let words: Vec<_> = cells.iter().map(|d| format!("{} {}", d.name, bar_core::i18n::percent(d.percent))).collect();
                 chunk(f, tr("Battery Hub"), words.join(comma()), Some(words.join(" · ")), Act::Open(What::Settings(Page::Hub)), &mut |f| {
@@ -840,39 +857,99 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     match i {
         Island::System => {
             let bar = &st.cfg.bar;
-            let mut first = true;
-            let mut sep = |f: &mut Flow| {
-                if !first {
-                    f.gap(if f.down { 4.0 } else { 10.0 });
+            // A click on one meter opens that meter. Drag still moves the whole island: the spot has no drag key.
+            let mut piece = |f: &mut Flow, label: &str, detail: String, island: Island, draw: &mut dyn FnMut(&mut Flow)| {
+                let from = f.x;
+                let down = f.down;
+                let side = if down { 3.0 } else { 5.0 };
+                f.gap(side);
+                draw(f);
+                f.gap(side);
+                let r = f.since(from, 2.0);
+                let tip = (down || st.cfg.bar.meters != Meters::Full).then(|| format!("{label} · {detail}"));
+                if let Some(ui) = &mut f.ui {
+                    let s = ui.spot(r, label, 16.0, Act::Toggle(What::Widget(island)));
+                    s.alt = Act::Open(What::Menu(Menu::Island(Island::System)));
+                    s.detail = detail;
+                    s.tip = tip;
                 }
-                first = false;
             };
+            let mut any = false;
             if bar.system_cpu {
-                sep(f);
-                short(f, form, g::CPU, st.stats.cpu, &percent(st.stats.cpu), &percent(1.0));
+                any = true;
+                let says = percent(st.stats.cpu);
+                piece(f, tr("Processor"), says.clone(), Island::Cpu, &mut |f| {
+                    short(f, form, g::CPU, st.stats.cpu, &says, &percent(1.0));
+                });
             }
             if bar.system_memory {
-                sep(f);
+                any = true;
                 let v = part(st.stats.mem_used, st.stats.mem_total);
-                short(f, form, g::MEMORY, v, &percent(v), &percent(1.0));
+                let says = percent(v);
+                piece(f, tr("Memory"), says.clone(), Island::Memory, &mut |f| {
+                    short(f, form, g::MEMORY, v, &says, &percent(1.0));
+                });
             }
             if bar.system_disk {
-                sep(f);
+                any = true;
                 let d = disk(st).unwrap_or_default();
                 let v = if d.total > 0 { 1.0 - part(d.free, d.total) } else { 0.0 };
-                match bar.disk {
-                    DiskShows::Free => short(f, form, g::DISK, v, &bytes(d.free), ""),
-                    DiskShows::Activity => short(f, form, g::DISK, d.busy, &percent(d.busy), &percent(1.0)),
-                }
+                let (says, busy) = match bar.disk {
+                    DiskShows::Free => (bytes(d.free), d.busy),
+                    DiskShows::Activity => (percent(d.busy), d.busy),
+                };
+                piece(f, tr("Disks"), says.clone(), Island::Disk, &mut |f| match bar.disk {
+                    DiskShows::Free => short(f, form, g::DISK, v, &says, ""),
+                    DiskShows::Activity => short(f, form, g::DISK, busy, &says, &percent(1.0)),
+                });
             }
             if bar.system_gpu {
                 if let (Some(g), _) = gpu(st) {
-                    sep(f);
-                    short(f, form, g::SPEED, g.load, &percent(g.load), &percent(1.0));
+                    any = true;
+                    let says = percent(g.load);
+                    piece(f, tr("Graphics card"), says.clone(), Island::Gpu, &mut |f| {
+                        short(f, form, g::SPEED, g.load, &says, &percent(1.0));
+                    });
                 }
             }
-            if first {
+            if bar.system_network {
+                any = true;
+                let says = format!("↓ {} ↑ {}", speed(bar, st.stats.down), speed(bar, st.stats.up));
+                piece(f, tr("Network"), says, Island::Network, &mut |f| {
+                    if f.down {
+                        for (way, v) in [('↑', st.stats.up), ('↓', st.stats.down)] {
+                            let says = speed(bar, v);
+                            let (n, unit) = says.rsplit_once(' ').unwrap_or((&says, ""));
+                            let w = f.wide(n, 12.0, 600).ceil() + 1.0;
+                            f.gap(if way == '↓' { 4.0 } else { 1.0 });
+                            f.add(14.0, |ui, r| {
+                                let mut l = r.center(w + 9.0, r.h);
+                                ui.text(&way.to_string(), l.cut_left(9.0), 11.0, 600, c.accent);
+                                ui.text(n, l, 12.0, 600, c.text);
+                            });
+                            f.text(unit, 10.0, 400, c.dim);
+                        }
+                    } else {
+                        let lines = [('↑', st.stats.up, -14.5), ('↓', st.stats.down, 0.5)].map(|(way, v, y)| (way.to_string(), speed(bar, v), y));
+                        let w = lines.iter().map(|l| f.wide(&l.1, 11.5, 400)).fold(f.wide(&wide_speed(bar), 11.5, 400), f32::max).ceil() + 1.0;
+                        f.add(13.0 + w, |ui, r| {
+                            for (way, v, y) in &lines {
+                                let l = rect(r.x, r.cy() + y, r.w, 14.0);
+                                ui.text(way, l, 11.5, 600, c.accent);
+                                ui.text(v, rect(l.x + 13.0, l.y, w, l.h), 11.5, 400, c.text);
+                            }
+                        });
+                    }
+                });
+            }
+            if !any {
+                let from = f.x;
                 f.icon(g::CPU, 15.0, c.dim);
+                let r = f.since(from, 2.0);
+                if let Some(ui) = &mut f.ui {
+                    let s = ui.spot(r, tr("System"), 16.0, Act::Toggle(What::Widget(Island::System)));
+                    s.alt = Act::Open(What::Menu(Menu::Island(Island::System)));
+                }
             }
         }
         Island::Memory => filled(f, form, g::MEMORY, st.stats.mem_used, st.stats.mem_total),

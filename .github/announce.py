@@ -6,8 +6,8 @@ import re
 import sys
 import urllib.request
 
-REPO = "https://github.com/fursonek/bar"
-PICTURE = "https://raw.githubusercontent.com/fursonek/bar/main/docs/images/dark.jpg"
+REPO = "https://github.com/y0MeTeoR/BANGBar"
+PICTURE = "https://raw.githubusercontent.com/y0MeTeoR/BANGBar/main/docs/images/dark.jpg"
 SIGNS = {"In short": "⭐", "New": "✨", "Better": "💫", "Fixed": "🔧"}
 # More than this many points of one kind are a wall of text; the rest is behind a button.
 MOST = 8

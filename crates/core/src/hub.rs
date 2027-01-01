@@ -47,6 +47,50 @@ pub fn every(hid: &[Cell], bluetooth: &[Bluetooth], off: &[String]) -> Vec<Readi
     all
 }
 
+/// One device's level over time. The anchor is the last point a discharge started from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Slope {
+    pub key: String,
+    pub anchor: u8,
+    pub anchor_at: i64,
+    pub percent: u8,
+    pub at: i64,
+    pub charging: bool,
+}
+
+/// Remember a reading. A charge, or a level that went up, starts the count again.
+pub fn note(slopes: &mut Vec<Slope>, key: &str, percent: u8, charging: bool, now: i64) {
+    if let Some(s) = slopes.iter_mut().find(|s| s.key == key) {
+        let reset = s.charging != charging || (!charging && percent > s.percent);
+        if reset {
+            s.anchor = percent;
+            s.anchor_at = now;
+            s.percent = percent;
+            s.at = now;
+        } else if percent != s.percent {
+            s.percent = percent;
+            s.at = now;
+        }
+        s.charging = charging;
+    } else {
+        slopes.push(Slope { key: key.to_string(), anchor: percent, anchor_at: now, percent, at: now, charging });
+    }
+}
+
+/// Seconds until it is empty, once the level has fallen and at least two minutes have passed.
+/// Charging has no discharge time.
+pub fn remaining(s: &Slope) -> Option<i64> {
+    if s.charging || s.percent == 0 || s.percent >= s.anchor {
+        return None;
+    }
+    let dt = s.at.saturating_sub(s.anchor_at);
+    if dt < 120 {
+        return None;
+    }
+    let lost = (s.anchor - s.percent) as i64;
+    Some(dt * s.percent as i64 / lost)
+}
+
 fn gather(hid: &[Cell], bluetooth: &[Bluetooth], off: &[String]) -> Vec<Reading> {
     let hidden = |k: &str| off.iter().any(|x| x == k);
     let mut all: Vec<Reading> = hid
@@ -109,5 +153,22 @@ mod tests {
     fn a_dongle_and_bluetooth_with_the_same_name_are_one_device() {
         let hid = [cell("hid:1", "Buds", 50)];
         assert_eq!(catalog(&hid, &[buds(10)]).len(), 1);
+    }
+
+    #[test]
+    fn a_drop_says_how_long_is_left_and_a_charge_does_not() {
+        let mut s = vec![];
+        note(&mut s, "m", 80, false, 0);
+        assert!(remaining(&s[0]).is_none());
+        note(&mut s, "m", 80, false, 500);
+        assert!(remaining(&s[0]).is_none());
+        note(&mut s, "m", 78, false, 3600);
+        assert_eq!(remaining(&s[0]), Some(3600 * 78 / 2));
+        note(&mut s, "m", 78, false, 9000);
+        assert_eq!(remaining(&s[0]), Some(3600 * 78 / 2));
+        note(&mut s, "m", 79, false, 9100);
+        assert!(remaining(&s[0]).is_none());
+        note(&mut s, "m", 79, true, 9200);
+        assert!(remaining(&s[0]).is_none());
     }
 }

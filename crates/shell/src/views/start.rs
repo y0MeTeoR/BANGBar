@@ -133,6 +133,7 @@ pub fn middle(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
 }
 
 pub fn draw(ui: &mut Ui) {
+    super::widgets::fold(ui);
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
     ui.field(a.cut_top(48.0), Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
@@ -251,6 +252,7 @@ pub fn folder_size(st: &State, ctx: Ctx) -> (f32, f32) {
 }
 
 pub fn folder(ui: &mut Ui) {
+    super::widgets::fold(ui);
     let Some(f) = ui.st.start_folder() else { return };
     let mut a = ui.p.area().inset(PAD, PAD);
     let header = a.cut_top(38.0);

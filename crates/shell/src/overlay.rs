@@ -59,9 +59,18 @@ pub struct Cargo {
     pub to: Option<Landing>,
 }
 
+/// CPU, RAM and the other meters drawn inside System open from that island, until each has its own place.
+pub fn meter_host(st: &State, i: Island) -> Island {
+    let inside = matches!(i, Island::Cpu | Island::Memory | Island::Disk | Island::Gpu | Island::Network);
+    if inside && st.cfg.bar.zone(i).is_none() && st.cfg.bar.zone(Island::System).is_some() {
+        Island::System
+    } else {
+        i
+    }
+}
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
-    panel_owner(w).filter(|_| !floats(st, w))
+    panel_owner(w).map(|i| meter_host(st, i)).filter(|_| !floats(st, w))
 }
 /// Whether a panel that could grow out of an island opens beside the bar instead. Start can do so on its own.
 pub fn floats(st: &State, w: &What) -> bool {
@@ -1610,12 +1619,20 @@ mod tests {
             for what in [What::Quick(Quick::Main), What::Weather] {
                 assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Status));
             }
-            for i in [Island::Memory, Island::Cpu, Island::Gpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper] {
+            for i in [Island::Memory, Island::Cpu, Island::Gpu, Island::Disk, Island::Network] {
+                assert_eq!(grows_from(&st, &What::Widget(i)), (!floating).then_some(Island::System), "{i:?}");
+            }
+            for i in [Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper] {
                 assert_eq!(grows_from(&st, &What::Widget(i)), (!floating).then_some(i), "{i:?}");
             }
             assert_eq!(grows_from(&st, &What::Widget(Island::Apps)), None);
             assert_eq!(grows_from(&st, &What::Windows("app".into())), None);
         }
+        // Once a meter has its own place, its panel grows from that place.
+        st.cfg.bar.floating_panels = false;
+        st.cfg.bar.put(Island::Cpu, Some(bar_core::config::Zone::Left));
+        assert_eq!(grows_from(&st, &What::Widget(Island::Cpu)), Some(Island::Cpu));
+        st.cfg.bar.take_off(Island::Cpu);
         // An upright bar is too narrow to grow into a panel.
         for edge in [Edge::Left, Edge::Right] {
             st.cfg.bar.edge = edge;

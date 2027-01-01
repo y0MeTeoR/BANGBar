@@ -629,6 +629,9 @@ pub struct Bar {
     pub system_disk: bool,
     /// Show GPU inside the unified System island.
     pub system_gpu: bool,
+    /// Show network inside the unified System island.
+    #[serde(default)]
+    pub system_network: bool,
     pub disk: DiskShows,
     /// Which drive the disk island is about, by its letter. Empty is the first one, `all` all of them together.
     pub drive: String,
@@ -669,6 +672,9 @@ pub struct Bar {
     /// Hidden notification icons (`NIS_HIDDEN`) the user put on their own island, by `pin_key`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tray_shelf: Vec<String>,
+    /// Islands taken off the bar. Repair must not put them back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gone: Vec<Island>,
 }
 
 /// Where a screen differs from the others. What is not said here follows the settings for all of them.
@@ -763,6 +769,9 @@ impl Bar {
         for z in Self::ZONES {
             self.row_mut(z).retain(|x| *x != i);
         }
+        if to.is_some() {
+            self.gone.retain(|x| *x != i);
+        }
         let Some(z) = to else { return };
         let row = self.row_mut(z);
         row.insert(if z == Zone::Right && i != Island::ShowDesktop { 0 } else { row.len() }, i);
@@ -807,6 +816,7 @@ impl Bar {
     pub fn reset_layout(&mut self) {
         let new = Bar::default();
         (self.left, self.order, self.right) = (new.left, new.order, new.right);
+        self.gone.clear();
         self.place_tray();
         self.place_shelf();
         for s in self.screens.values_mut() {
@@ -818,7 +828,20 @@ impl Bar {
         self.tray_arrow || !self.tray_pins.is_empty()
     }
     /// What is pinned needs an island. It starts next to the clock, wherever that is.
+    /// Take an island off the bar and keep it off. The settings can put it back.
+    pub fn take_off(&mut self, i: Island) {
+        self.put(i, None);
+        if !self.gone.contains(&i) {
+            self.gone.push(i);
+        }
+        if i == Island::Shelf {
+            self.tray_shelf.clear();
+        }
+    }
     pub fn place_tray(&mut self) {
+        if self.gone.contains(&Island::Tray) {
+            return;
+        }
         if self.zone(Island::Tray).is_none() && self.has_tray() {
             let row = self.row_mut(self.zone(Island::Status).unwrap_or_default());
             let at = row.iter().position(|i| *i == Island::Status).unwrap_or(0);
@@ -834,6 +857,7 @@ impl Bar {
             }
             return;
         }
+        self.gone.retain(|i| *i != Island::Shelf);
         if self.zone(Island::Shelf).is_some() {
             return;
         }
@@ -849,6 +873,7 @@ impl Bar {
             }
             return;
         }
+        self.gone.retain(|i| *i != Island::Batteries);
         if self.zone(Island::Batteries).is_some() {
             return;
         }
@@ -906,7 +931,7 @@ impl Bar {
             self.row_mut(z).retain(|i| seen.insert(*i));
         }
         for (must, at) in [(Island::Pill, self.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
-            if !seen.contains(&must) {
+            if !seen.contains(&must) && !self.gone.contains(&must) {
                 self.order.insert(at.min(self.order.len()), must);
             }
         }
@@ -1344,6 +1369,7 @@ impl Default for Bar {
             system_memory: true,
             system_disk: true,
             system_gpu: false,
+            system_network: false,
             disk: DiskShows::Free,
             drive: String::new(),
             adapter: String::new(),
@@ -1366,6 +1392,7 @@ impl Default for Bar {
             tray_arrow: false,
             tray_shelf: vec![],
             gear: false,
+            gone: vec![],
         }
     }
 }
@@ -2017,6 +2044,16 @@ mod tests {
         for (raw, is) in [("20", 20.0), ("-4.0", 0.0), ("90.0", 24.0), ("7.6", 8.0), ("nan", 8.0), ("'lots'", 8.0)] {
             assert_eq!(Config::parse(&format!("[bar]\ndistance = {raw}")).bar.distance, is, "distance = {raw}");
         }
+    }
+    #[test]
+    fn an_island_taken_off_stays_off() {
+        let mut c = Config::default();
+        c.bar.take_off(Island::Pill);
+        let again = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(again.bar.zone(Island::Pill).is_none() && again.bar.gone.contains(&Island::Pill));
+        let mut b = again.bar;
+        b.put(Island::Pill, Some(Zone::Middle));
+        assert_eq!((b.zone(Island::Pill), b.gone.contains(&Island::Pill)), (Some(Zone::Middle), false));
     }
     #[test]
     fn the_tray_starts_next_to_the_clock() {

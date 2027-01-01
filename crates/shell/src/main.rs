@@ -57,6 +57,11 @@ fn main() {
     };
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     bar_core::i18n::set_language(util::system_look().language);
+    // Bar-Setup.exe is the same program. A double-click installs it instead of taking the taskbar.
+    if first.is_empty() && named_setup() {
+        end(install::install());
+        return;
+    }
     match first {
         "" | "--try" => run(first == "--try"),
         "--render" => {
@@ -85,6 +90,11 @@ fn main() {
             std::process::exit(2);
         }
     }
+}
+
+/// The installer is this program under a name that says so. The copy it writes is `bar.exe`, and that one starts the bar.
+fn named_setup() -> bool {
+    std::env::current_exe().ok().and_then(|p| p.file_stem().map(|s| s.to_string_lossy().to_ascii_lowercase())).is_some_and(|n| n.contains("setup"))
 }
 
 fn run(trial: bool) {

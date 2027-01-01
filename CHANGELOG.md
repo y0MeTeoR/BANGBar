@@ -3,6 +3,18 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Bar: what they will notice, in plain words.
 
+## 0.8.1
+
+### Nouveau
+
+- Catégorie **Performances** dans les paramètres : permet de regrouper les compteurs (CPU, RAM, disques, GPU, réseau) dans un seul îlot ou de les séparer en îlots distincts, et de choisir précisément lesquels afficher.
+
+### Corrigé
+
+- Démarrer s'ouvre en pop-up aligné directement au-dessus du bouton BANG dans son îlot, sans déborder sur la barre ni partir sur le côté.
+- Battery Hub prend désormais en charge les principaux périphériques sans fil (Logitech HID++ 2.0, Razer, SteelSeries Nova/Arctis, Pulsar/Kysona, DualSense/DualShock 4, manettes Xbox, HID Battery standard et Bluetooth).
+- Nettoyage de la page **Îlots** (retrait du préréglage barre épurée et des doublons déplacés dans Performances).
+
 ## 0.8.0
 
 Première version publiée de Bar, par Bang Studio.

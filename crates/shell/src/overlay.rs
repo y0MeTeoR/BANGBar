@@ -72,9 +72,11 @@ pub fn meter_host(st: &State, i: Island) -> Island {
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
     panel_owner(w).map(|i| meter_host(st, i)).filter(|_| !floats(st, w))
 }
-/// Whether a panel that could grow out of an island opens beside the bar instead. Start can do so on its own.
+/// Whether a panel that could grow out of an island opens beside the bar instead. Start can do so on its own,
+/// and also follows its button whenever the pill is off the bar.
 pub fn floats(st: &State, w: &What) -> bool {
-    panel_owner(w).is_some() && (st.cfg.bar.floats() || *w == What::Start && st.cfg.search.start_at != StartAt::Pill)
+    panel_owner(w).is_some()
+        && (st.cfg.bar.floats() || *w == What::Start && (st.cfg.search.start_at != StartAt::Pill || st.cfg.bar.zone(Island::Pill).is_none()))
 }
 
 /// The island that normally expands, even when the panel is set to float.
@@ -1611,6 +1613,7 @@ mod tests {
     fn floating_panels_leave_their_islands_in_place() {
         let look = bar_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
+        st.cfg.search.start_at = StartAt::Pill;
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;
             for what in [What::Start, What::Home, What::Player, What::Clips, What::Code, What::Shot, What::Update] {
@@ -1675,6 +1678,14 @@ mod tests {
                 assert_eq!(floats(&st, &What::Home), floating, "the others do not care");
             }
         }
+        st.cfg.bar.take_off(Island::Pill);
+        st.cfg.bar.edge = Edge::Bottom;
+        st.cfg.bar.floating_panels = false;
+        st.cfg.search.start_at = StartAt::Pill;
+        assert!(floats(&st, &What::Start), "without a pill, Start floats above its button");
+        assert_eq!(grows_from(&st, &What::Start), None);
+        st.cfg.search.start_at = StartAt::Middle;
+        assert!(floats(&st, &What::Start));
     }
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {

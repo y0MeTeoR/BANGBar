@@ -704,7 +704,7 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
             if devices {
                 net.cells = crate::hub::read();
             }
-            if net.bluetooth != Some(true) {
+            if net.bluetooth == Some(false) {
                 net.listed(vec![]);
             } else if devices {
                 net.listed(paired());

@@ -39,6 +39,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
         Page::Icons => (g::HIDE, tr("Island")),
+        Page::Performance => (g::CPU, tr("Performance")),
         Page::Hub => (g::BATTERY[6], tr("Battery Hub")),
         Page::More => (g::MORE, tr("More")),
     }
@@ -432,19 +433,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.order",
             "bar.left",
             "bar.right",
-            "bar.meters",
-            "bar.disk",
-            "bar.drive",
-            "bar.adapter",
-            "bar.bits",
-            "bar.gpu",
-            "bar.card",
             "bar.desktops",
-            "bar.system_cpu",
-            "bar.system_memory",
-            "bar.system_disk",
-            "bar.system_gpu",
-            "bar.system_network",
             "status.seconds",
             "status.date",
             "status.two_lines",
@@ -558,6 +547,20 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         ],
         Page::About => &["general.updates"],
         Page::Icons => &["bar.tray_arrow", "bar.gear"],
+        Page::Performance => &[
+            "bar.meters",
+            "bar.disk",
+            "bar.drive",
+            "bar.adapter",
+            "bar.bits",
+            "bar.gpu",
+            "bar.card",
+            "bar.system_cpu",
+            "bar.system_memory",
+            "bar.system_disk",
+            "bar.system_gpu",
+            "bar.system_network",
+        ],
         Page::Hub => &["status.devices", "status.battery_island"],
         Page::More => &[
             "home.media",
@@ -651,6 +654,7 @@ fn page_rows(l: &mut List, p: Page) {
         Page::Bar => bar(l),
         Page::Islands => islands(l),
         Page::Icons => icons(l),
+        Page::Performance => performance(l),
         Page::Hub => hub(l),
         Page::Apps => apps(l),
         Page::Home => home(l),
@@ -1011,21 +1015,159 @@ fn islands(l: &mut List) {
     };
     let now = cfg.bar.layout();
     l.pick(tr("Islands"), "", &[(tr("Middle"), Layout::Middle), (tr("As in Windows"), Layout::Windows)].map(|(name, to)| (name, now == Some(to), layout(to))));
-    l.button(
-        tr("Clean bar preset"),
-        tr("Group CPU, RAM and disks into one System island and declutter the bar"),
-        tr("Apply"),
-        Act::Set(Rc::new(|c: &mut Config| {
-            c.bar.order = vec![Island::System, Island::Status, Island::Pill, Island::Apps];
-            c.bar.left.clear();
-            c.bar.right.retain(|i| *i == Island::ShowDesktop);
-            c.bar.meters = Meters::Compact;
-            c.bar.place_tray();
-            c.bar.place_shelf();
-            c.bar.place_batteries(c.status.battery_island);
-        })),
-    );
     island_list(l);
+}
+
+fn performance(l: &mut List) {
+    let st = l.ui.st;
+    let cfg = &st.cfg;
+    const SPLIT_ISLANDS: [Island; 5] = [Island::Cpu, Island::Memory, Island::Disk, Island::Gpu, Island::Network];
+    let has_system = cfg.bar.zone(Island::System).is_some();
+    let has_split = SPLIT_ISLANDS.iter().any(|i| cfg.bar.zone(*i).is_some());
+    let grouped = has_system && !has_split;
+    let split = !has_system && has_split;
+
+    l.section(tr("Performance"));
+    let to_off: Change = Rc::new(|c: &mut Config| {
+        c.bar.take_off(Island::System);
+        for i in SPLIT_ISLANDS {
+            c.bar.take_off(i);
+        }
+    });
+    let to_grouped: Change = Rc::new(|c: &mut Config| {
+        let had_split = SPLIT_ISLANDS.iter().any(|i| c.bar.zone(*i).is_some());
+        if had_split {
+            c.bar.system_cpu = c.bar.zone(Island::Cpu).is_some();
+            c.bar.system_memory = c.bar.zone(Island::Memory).is_some();
+            c.bar.system_disk = c.bar.zone(Island::Disk).is_some();
+            c.bar.system_gpu = c.bar.zone(Island::Gpu).is_some();
+            c.bar.system_network = c.bar.zone(Island::Network).is_some();
+        } else if !(c.bar.system_cpu || c.bar.system_memory || c.bar.system_disk || c.bar.system_gpu || c.bar.system_network) {
+            c.bar.system_cpu = true;
+            c.bar.system_memory = true;
+            c.bar.system_disk = true;
+        }
+        for i in SPLIT_ISLANDS {
+            c.bar.take_off(i);
+        }
+        if c.bar.zone(Island::System).is_none() {
+            c.bar.put(Island::System, Some(Zone::Middle));
+        }
+    });
+    let to_split: Change = Rc::new(|c: &mut Config| {
+        let mut chosen = [
+            (Island::Cpu, c.bar.system_cpu || c.bar.zone(Island::Cpu).is_some()),
+            (Island::Memory, c.bar.system_memory || c.bar.zone(Island::Memory).is_some()),
+            (Island::Disk, c.bar.system_disk || c.bar.zone(Island::Disk).is_some()),
+            (Island::Gpu, c.bar.system_gpu || c.bar.zone(Island::Gpu).is_some()),
+            (Island::Network, c.bar.system_network || c.bar.zone(Island::Network).is_some()),
+        ];
+        if !chosen.iter().any(|(_, on)| *on) {
+            chosen[0].1 = true;
+            chosen[1].1 = true;
+            chosen[2].1 = true;
+        }
+        c.bar.take_off(Island::System);
+        for (i, on) in chosen {
+            if on {
+                if c.bar.zone(i).is_none() {
+                    c.bar.put(i, Some(Zone::Middle));
+                }
+            } else {
+                c.bar.take_off(i);
+            }
+        }
+    });
+    l.pick(
+        tr("Display"),
+        tr("Group all meters into one island or split them into separate islands"),
+        &[
+            (tr("Off"), !has_system && !has_split, to_off),
+            (tr("Grouped"), grouped, to_grouped),
+            (tr("Split"), split, to_split),
+        ],
+    );
+
+    if (has_system || has_split) && !cfg.bar.edge.upright() {
+        l.pick(
+            tr("Meters"),
+            tr("Memory, processor and the like"),
+            picks!(cfg.bar.meters, bar.meters; tr("Full") => Meters::Full, tr("Compact") => Meters::Compact, tr("Only the number") => Meters::Number),
+        );
+    }
+
+    l.section(tr("Metrics"));
+    if has_system {
+        l.toggle(tr("Processor"), "", cfg.bar.system_cpu, |c| c.bar.system_cpu ^= true);
+        l.toggle(tr("Memory"), "", cfg.bar.system_memory, |c| c.bar.system_memory ^= true);
+        l.toggle(tr("Disks"), "", cfg.bar.system_disk, |c| c.bar.system_disk ^= true);
+        l.toggle(tr("Graphics card"), "", cfg.bar.system_gpu, |c| c.bar.system_gpu ^= true);
+        l.toggle(tr("Network"), "", cfg.bar.system_network, |c| c.bar.system_network ^= true);
+    } else {
+        for i in SPLIT_ISLANDS {
+            let on = cfg.bar.zone(i).is_some();
+            let sub = l.room(i);
+            l.switch(island_name(i), sub, on, Act::Set(Rc::new(move |c: &mut Config| {
+                if on {
+                    c.bar.take_off(i);
+                } else {
+                    c.bar.put(i, Some(Zone::Middle));
+                }
+            })));
+        }
+    }
+
+    let show_disk = (has_system && cfg.bar.system_disk) || cfg.bar.zone(Island::Disk).is_some();
+    let show_gpu = (has_system && cfg.bar.system_gpu) || cfg.bar.zone(Island::Gpu).is_some();
+    let show_net = (has_system && cfg.bar.system_network) || cfg.bar.zone(Island::Network).is_some();
+
+    if show_disk {
+        l.section(tr("Disks"));
+        l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
+        if st.stats.disks.len() > 1 {
+            let all = [tr("All together").to_string()].into_iter().chain(st.stats.disks.iter().map(|d| d.name())).collect::<Vec<_>>();
+            let widest = all.iter().map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
+            let name = match cfg.bar.drives(&st.stats.disks, |d| d.letter) {
+                [d] => d.name(),
+                _ => all[0].clone(),
+            };
+            l.select(tr("Drive"), "", &name, widest, Menu::Drive);
+        }
+    }
+    if show_gpu {
+        l.section(tr("Graphics card"));
+        let (cards, card) = (st.cards(), cfg.bar.card.as_str());
+        if cards.len() > 1 || !card.is_empty() {
+            let name = match card {
+                "" => tr("Automatic"),
+                _ if cards.contains(&card) || cards.is_empty() => card,
+                _ => tr("Not connected"),
+            };
+            let w = l.ui.p.measure(name, 13.0, 600);
+            l.select(tr("Card to show"), "", name, w, Menu::Card);
+        }
+        l.warn = cfg.bar.gpu == GpuShows::Temperature && card.is_empty() && st.stats.gpus.first().is_some_and(|g| g.celsius.is_none());
+        let sub = if l.warn { tr("This card does not tell its temperature") } else { "" };
+        l.pick(
+            tr("On the graphics card island"),
+            sub,
+            picks!(cfg.bar.gpu, bar.gpu; tr("Load") => GpuShows::Load, tr("Video memory") => GpuShows::Memory, tr("Temperature") => GpuShows::Temperature),
+        );
+    }
+    if show_net {
+        l.section(tr("Network"));
+        let id = &cfg.bar.adapter;
+        let name = match st.adapters.iter().find(|a| a.id == *id) {
+            _ if id.is_empty() => tr("Automatic"),
+            Some(a) => &a.name,
+            None if st.stats.adapter.is_empty() => tr("Not connected"),
+            None => &st.stats.adapter,
+        };
+        let w = l.ui.p.measure(name, 13.0, 600);
+        l.select(tr("Network adapter"), "", name, w, Menu::Adapter);
+        let bytes = format!("{}{}", tr("MB"), tr("/s"));
+        l.pick(tr("Speeds"), "", picks!(cfg.bar.bits, bar.bits; bytes.as_str() => false, tr("Mbps") => true));
+    }
 }
 
 fn island_list(l: &mut List) {
@@ -1036,7 +1178,10 @@ fn island_list(l: &mut List) {
         l.note(tr("Drag islands along the bar to arrange them."));
     }
     for i in Island::ALL.iter().copied() {
-        if matches!(i, Island::Shelf | Island::Batteries) {
+        if matches!(
+            i,
+            Island::Shelf | Island::Batteries | Island::System | Island::Cpu | Island::Memory | Island::Disk | Island::Gpu | Island::Network
+        ) {
             continue;
         }
         let on = cfg.bar.zone(i).is_some();
@@ -1051,74 +1196,9 @@ fn island_list(l: &mut List) {
         if !on {
             continue;
         }
-        if i == Island::System {
-            l.toggle(tr("Processor in System"), "", cfg.bar.system_cpu, |c| c.bar.system_cpu = !c.bar.system_cpu);
-            l.toggle(tr("Memory in System"), "", cfg.bar.system_memory, |c| c.bar.system_memory = !c.bar.system_memory);
-            l.toggle(tr("Disks in System"), "", cfg.bar.system_disk, |c| c.bar.system_disk = !c.bar.system_disk);
-            l.toggle(tr("Graphics card in System"), "", cfg.bar.system_gpu, |c| c.bar.system_gpu = !c.bar.system_gpu);
-            l.toggle(tr("Network"), "", cfg.bar.system_network, |c| c.bar.system_network = !c.bar.system_network);
-            if cfg.bar.system_disk {
-                l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
-            }
-        }
-        if i == Island::Disk {
-            l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
-            // Known since the island measures them.
-            if st.stats.disks.len() > 1 {
-                let all = [tr("All together").to_string()].into_iter().chain(st.stats.disks.iter().map(|d| d.name())).collect::<Vec<_>>();
-                let widest = all.iter().map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
-                let name = match cfg.bar.drives(&st.stats.disks, |d| d.letter) {
-                    [d] => d.name(),
-                    _ => all[0].clone(),
-                };
-                l.select(tr("Drive"), "", &name, widest, Menu::Drive);
-            }
-        }
-        if i == Island::Network {
-            // Its name is known from the menu, and before that from measuring it.
-            let id = &cfg.bar.adapter;
-            let name = match st.adapters.iter().find(|a| a.id == *id) {
-                _ if id.is_empty() => tr("Automatic"),
-                Some(a) => &a.name,
-                None if st.stats.adapter.is_empty() => tr("Not connected"),
-                None => &st.stats.adapter,
-            };
-            let w = l.ui.p.measure(name, 13.0, 600);
-            l.select(tr("Network adapter"), "", name, w, Menu::Adapter);
-            let bytes = format!("{}{}", tr("MB"), tr("/s"));
-            l.pick(tr("Speeds"), "", picks!(cfg.bar.bits, bar.bits; bytes.as_str() => false, tr("Mbps") => true));
-        }
-        if i == Island::Gpu {
-            let (cards, card) = (st.cards(), cfg.bar.card.as_str());
-            if cards.len() > 1 || !card.is_empty() {
-                let name = match card {
-                    "" => tr("Automatic"),
-                    _ if cards.contains(&card) || cards.is_empty() => card,
-                    _ => tr("Not connected"),
-                };
-                let w = l.ui.p.measure(name, 13.0, 600);
-                l.select(tr("Card to show"), "", name, w, Menu::Card);
-            }
-            // One that was chosen may only be asleep.
-            l.warn = cfg.bar.gpu == GpuShows::Temperature && card.is_empty() && st.stats.gpus.first().is_some_and(|g| g.celsius.is_none());
-            let sub = if l.warn { tr("This card does not tell its temperature") } else { "" };
-            l.pick(
-                tr("On the graphics card island"),
-                sub,
-                picks!(cfg.bar.gpu, bar.gpu; tr("Load") => GpuShows::Load, tr("Video memory") => GpuShows::Memory, tr("Temperature") => GpuShows::Temperature),
-            );
-        }
         if i == Island::Desktops {
             l.pick(tr("On the desktops island"), "", picks!(cfg.bar.desktops, bar.desktops; tr("Dots") => Desks::Dots, tr("Numbers") => Desks::Numbers));
         }
-    }
-    // On an upright bar there is only room for the compact form.
-    if Island::ALL.iter().any(|i| i.meter() && cfg.bar.zone(*i).is_some()) && !cfg.bar.edge.upright() {
-        l.pick(
-            tr("Meters"),
-            tr("Memory, processor and the like"),
-            picks!(cfg.bar.meters, bar.meters; tr("Full") => Meters::Full, tr("Compact") => Meters::Compact, tr("Only the number") => Meters::Number),
-        );
     }
     l.section(island_name(Island::Status));
     let symbol = |l: &mut List, name: &str, s: Symbol| {

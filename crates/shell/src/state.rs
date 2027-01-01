@@ -158,15 +158,18 @@ pub enum Page {
     More,
     /// Wireless batteries, read here instead of by another tray program.
     Hub,
+    /// System performance meters: grouped into one island or split into separate ones.
+    Performance,
 }
 impl Page {
     /// What the left side of settings shows, in the order the bar is set up, then the panels, then the rest.
-    pub const ALL: [Page; 16] = [
+    pub const ALL: [Page; 17] = [
         Page::General,
         Page::Look,
         Page::Bar,
         Page::Islands,
         Page::Icons,
+        Page::Performance,
         Page::Hub,
         Page::Apps,
         Page::Alerts,

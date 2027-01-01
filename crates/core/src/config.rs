@@ -1463,7 +1463,7 @@ impl Default for SearchCfg {
             files: true,
             everything: false,
             windows_start: false,
-            start_at: StartAt::Pill,
+            start_at: StartAt::Button,
             start_size: StartSize::Normal,
             pinned: true,
             recent: true,

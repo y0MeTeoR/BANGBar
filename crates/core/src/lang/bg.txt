@@ -1037,3 +1037,7 @@ On the bar, only the icon and the percent. A click lists each one, and how long 
 A new version comes from the GitHub releases of this project. The file is checked before it replaces this one, and the old one comes back if the new one does not start. = A new version comes from the GitHub releases of this project. The file is checked before it replaces this one, and the old one comes back if the new one does not start.
 Not enough use yet = Not enough use yet
 Remove this island = Remove this island
+Grouped = Grouped
+Split = Split
+Metrics = Metrics
+Group all meters into one island or split them into separate islands = Group all meters into one island or split them into separate islands

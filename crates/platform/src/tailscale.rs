@@ -170,10 +170,7 @@ fn read_http(stream: &mut TcpStream) -> Option<Vec<u8>> {
 }
 
 fn respond(stream: &mut TcpStream, status: &str, body: &str) {
-    let resp = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
+    let resp = format!("HTTP/1.1 {status}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
     let _ = stream.write_all(resp.as_bytes());
 }
 
@@ -200,10 +197,7 @@ fn handle_client(mut stream: TcpStream, cfg: &PhoneCfg, post: &Post<Event>) {
         }
         ("POST", "/clipboard") if cfg.clipboard => {
             let text = String::from_utf8_lossy(&req.body);
-            let val = serde_json::from_str::<serde_json::Value>(&text)
-                .ok()
-                .and_then(|v| v.get("text").and_then(|t| t.as_str()).map(str::to_string))
-                .unwrap_or_else(|| text.trim().to_string());
+            let val = serde_json::from_str::<serde_json::Value>(&text).ok().and_then(|v| v.get("text").and_then(|t| t.as_str()).map(str::to_string)).unwrap_or_else(|| text.trim().to_string());
             if !val.is_empty() {
                 crate::clipboard::write(0, &crate::clipboard::Clip::Text(val.clone()));
                 post(Event::Clipboard(val));
@@ -261,8 +255,7 @@ mod tests {
         assert_eq!(req.method, "POST");
         assert_eq!(req.path, "/notify");
         assert_eq!(req.token.as_deref(), Some("secret123"));
-        let mut cfg = PhoneCfg::default();
-        cfg.token = "secret123".into();
+        let mut cfg = PhoneCfg { token: "secret123".into(), ..Default::default() };
         assert!(authorized(&cfg, &req));
         cfg.token = "other".into();
         assert!(!authorized(&cfg, &req));

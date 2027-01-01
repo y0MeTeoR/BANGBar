@@ -247,6 +247,24 @@ impl List<'_, '_, '_> {
         self.ui.text(sub, rect(q.x, q.y + 26.0, w, 16.0), 12.0, 400, c.faint);
         self.ui.toggle(r, ROW_PAD, ROW_RADIUS, on, title, act);
     }
+    /// A device that is there but does not tell its level, so there is nothing to switch.
+    fn hub_silent(&mut self, glyph: char, title: &str) {
+        let sub = tr("Battery not reported");
+        if !self.wanted(title, sub) {
+            return;
+        }
+        let r = self.a.cut_top(50.0).inset(0.0, 3.0);
+        if self.dry {
+            return;
+        }
+        let c = self.ui.c;
+        self.ui.plate(r, ROW_RADIUS, c.card);
+        let mut q = r.inset(ROW_PAD, 0.0);
+        self.ui.p.icon(glyph, q.cut_left(22.0).center(18.0, 18.0), 16.0, c.faint);
+        q.cut_left(10.0);
+        self.ui.text(title, rect(q.x, q.y + 6.0, q.w, 18.0), 13.5, 400, c.dim);
+        self.ui.text(sub, rect(q.x, q.y + 26.0, q.w, 16.0), 12.0, 400, c.faint);
+    }
     fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
         self.choose(title, sub, &items.iter().map(|(l, on, f)| (l.to_string(), *on, Act::Set(f.clone()))).collect::<Vec<_>>());
     }
@@ -533,34 +551,14 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
         Page::Feeds => &["weather.units", "weather.air"],
-        Page::Privacy => &[
-            "feeds.clipboard",
-            "feeds.skip_secrets",
-            "feeds.forget_days",
-            "feeds.remember",
-            "phone.enabled",
-            "phone.bind",
-            "phone.port",
-            "phone.token",
-            "phone.clipboard",
-            "phone.files",
-        ],
+        Page::Privacy => {
+            &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember", "phone.enabled", "phone.bind", "phone.port", "phone.token", "phone.clipboard", "phone.files"]
+        }
         Page::About => &["general.updates"],
         Page::Icons => &["bar.tray_arrow", "bar.gear"],
-        Page::Performance => &[
-            "bar.meters",
-            "bar.disk",
-            "bar.drive",
-            "bar.adapter",
-            "bar.bits",
-            "bar.gpu",
-            "bar.card",
-            "bar.system_cpu",
-            "bar.system_memory",
-            "bar.system_disk",
-            "bar.system_gpu",
-            "bar.system_network",
-        ],
+        Page::Performance => {
+            &["bar.meters", "bar.disk", "bar.drive", "bar.adapter", "bar.bits", "bar.gpu", "bar.card", "bar.system_cpu", "bar.system_memory", "bar.system_disk", "bar.system_gpu", "bar.system_network"]
+        }
         Page::Hub => &["status.devices", "status.battery_island"],
         Page::More => &[
             "home.media",
@@ -684,27 +682,17 @@ fn phone(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     l.section("iPhone & Tailscale");
-    l.toggle(
-        tr("Tailscale iPhone bridge"),
-        tr("Receive iPhone notifications, clipboard and files over Tailscale without Wi-Fi or KDE Connect"),
-        cfg.phone.enabled,
-        |c| {
-            c.phone.enabled ^= true;
-            if c.phone.enabled && c.phone.token.trim().is_empty() {
-                c.phone.token = bar_platform::tailscale::generate_token();
-            }
-        },
-    );
+    l.toggle(tr("Tailscale iPhone bridge"), tr("Receive iPhone notifications, clipboard and files over Tailscale without Wi-Fi or KDE Connect"), cfg.phone.enabled, |c| {
+        c.phone.enabled ^= true;
+        if c.phone.enabled && c.phone.token.trim().is_empty() {
+            c.phone.token = bar_platform::tailscale::generate_token();
+        }
+    });
     if cfg.phone.enabled {
         let host = st.tailscale_ip.as_deref().unwrap_or("<tailscale-ip>");
         let url = format!("http://{}:{}/notify", host, cfg.phone.port);
         l.button(tr("iOS Shortcuts endpoint"), &url, tr("Copy setup"), Act::CopyPhoneSetup);
-        l.button(
-            tr("Bridge token"),
-            if cfg.phone.token.is_empty() { tr("No token") } else { tr("Sent in X-Bar-Token header") },
-            tr("New token"),
-            Act::RegenPhoneToken,
-        );
+        l.button(tr("Bridge token"), if cfg.phone.token.is_empty() { tr("No token") } else { tr("Sent in X-Bar-Token header") }, tr("New token"), Act::RegenPhoneToken);
         l.toggle(tr("Clipboard sync from iPhone"), "POST /clipboard", cfg.phone.clipboard, |c| c.phone.clipboard ^= true);
         l.toggle(tr("Receive files from iPhone"), "POST /file → Downloads\\Bar-iPhone", cfg.phone.files, |c| c.phone.files ^= true);
     }
@@ -782,7 +770,6 @@ fn hub(l: &mut List) {
     let rows = bar_core::hub::catalog(&st.net.cells, &st.net.devices);
     if rows.is_empty() {
         l.note(tr("Nothing has reported a battery."));
-        return;
     }
     for row in rows {
         let on = !cfg.status.hub_off.iter().any(|k| k == &row.key);
@@ -793,6 +780,10 @@ fn hub(l: &mut List) {
         let key = row.key.clone();
         l.hub_switch(device_glyph(row.kind), &row.name, &sub, on, Act::Set(Rc::new(move |c: &mut Config| c.status.toggle_hub(&key))));
     }
+    for (kind, name) in bar_core::hub::silent(&st.net.cells, &st.net.devices) {
+        l.hub_silent(device_glyph(kind), &name);
+    }
+    l.button(tr("A device is missing?"), tr("Copies the numbers of what is connected, so that it can be added."), tr("Copy"), Act::CopyDevices);
 }
 
 fn general(l: &mut List) {
@@ -969,10 +960,15 @@ fn bar(l: &mut List) {
         picks!(cfg.bar.backing, bar.backing; tr("Off") => Backing::Off, tr("When maximised") => Backing::Filled, tr("Always") => Backing::Always),
     );
     l.toggle(tr("Lock the layout"), tr("Islands and apps stay where they are"), cfg.bar.locked, |c| c.bar.locked ^= true);
-    l.button(tr("Reset the layout"), tr("The islands you see at the start come back to their places"), tr("Reset"), Act::Set(Rc::new(|c| {
-        c.bar.reset_layout();
-        c.bar.place_batteries(c.status.battery_island);
-    })));
+    l.button(
+        tr("Reset the layout"),
+        tr("The islands you see at the start come back to their places"),
+        tr("Reset"),
+        Act::Set(Rc::new(|c| {
+            c.bar.reset_layout();
+            c.bar.place_batteries(c.status.battery_island);
+        })),
+    );
     if !cfg.bar.edge.upright() {
         l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
     }
@@ -1081,11 +1077,7 @@ fn performance(l: &mut List) {
     l.pick(
         tr("Display"),
         tr("Group all meters into one island or split them into separate islands"),
-        &[
-            (tr("Off"), !has_system && !has_split, to_off),
-            (tr("Grouped"), grouped, to_grouped),
-            (tr("Split"), split, to_split),
-        ],
+        &[(tr("Off"), !has_system && !has_split, to_off), (tr("Grouped"), grouped, to_grouped), (tr("Split"), split, to_split)],
     );
 
     if (has_system || has_split) && !cfg.bar.edge.upright() {
@@ -1107,13 +1099,18 @@ fn performance(l: &mut List) {
         for i in SPLIT_ISLANDS {
             let on = cfg.bar.zone(i).is_some();
             let sub = l.room(i);
-            l.switch(island_name(i), sub, on, Act::Set(Rc::new(move |c: &mut Config| {
-                if on {
-                    c.bar.take_off(i);
-                } else {
-                    c.bar.put(i, Some(Zone::Middle));
-                }
-            })));
+            l.switch(
+                island_name(i),
+                sub,
+                on,
+                Act::Set(Rc::new(move |c: &mut Config| {
+                    if on {
+                        c.bar.take_off(i);
+                    } else {
+                        c.bar.put(i, Some(Zone::Middle));
+                    }
+                })),
+            );
         }
     }
 
@@ -1148,11 +1145,7 @@ fn performance(l: &mut List) {
         }
         l.warn = cfg.bar.gpu == GpuShows::Temperature && card.is_empty() && st.stats.gpus.first().is_some_and(|g| g.celsius.is_none());
         let sub = if l.warn { tr("This card does not tell its temperature") } else { "" };
-        l.pick(
-            tr("On the graphics card island"),
-            sub,
-            picks!(cfg.bar.gpu, bar.gpu; tr("Load") => GpuShows::Load, tr("Video memory") => GpuShows::Memory, tr("Temperature") => GpuShows::Temperature),
-        );
+        l.pick(tr("On the graphics card island"), sub, picks!(cfg.bar.gpu, bar.gpu; tr("Load") => GpuShows::Load, tr("Video memory") => GpuShows::Memory, tr("Temperature") => GpuShows::Temperature));
     }
     if show_net {
         l.section(tr("Network"));
@@ -1178,21 +1171,23 @@ fn island_list(l: &mut List) {
         l.note(tr("Drag islands along the bar to arrange them."));
     }
     for i in Island::ALL.iter().copied() {
-        if matches!(
-            i,
-            Island::Shelf | Island::Batteries | Island::System | Island::Cpu | Island::Memory | Island::Disk | Island::Gpu | Island::Network
-        ) {
+        if matches!(i, Island::Shelf | Island::Batteries | Island::System | Island::Cpu | Island::Memory | Island::Disk | Island::Gpu | Island::Network) {
             continue;
         }
         let on = cfg.bar.zone(i).is_some();
         let sub = l.room(i);
-        l.switch(island_name(i), sub, on, Act::Set(Rc::new(move |c: &mut Config| {
-            if on {
-                c.bar.take_off(i);
-            } else {
-                c.bar.put(i, Some(Zone::Middle));
-            }
-        })));
+        l.switch(
+            island_name(i),
+            sub,
+            on,
+            Act::Set(Rc::new(move |c: &mut Config| {
+                if on {
+                    c.bar.take_off(i);
+                } else {
+                    c.bar.put(i, Some(Zone::Middle));
+                }
+            })),
+        );
         if !on {
             continue;
         }
@@ -1364,7 +1359,11 @@ fn switcher(l: &mut List) {
     );
     l.pick(tr("Size"), "", picks!(cfg.switcher.size, switcher.size; tr("Small") => SwitcherSize::Small, tr("Normal") => SwitcherSize::Normal, tr("Large") => SwitcherSize::Large));
     l.pick(tr("Place on the screen"), "", picks!(cfg.switcher.place, switcher.place; tr("Middle") => SwitcherAt::Middle, tr("At the bar") => SwitcherAt::Bar));
-    l.pick(tr("Virtual desktops"), "", picks!(cfg.switcher.desktops, switcher.desktops; tr("Like Windows") => SwitcherDesktops::Windows, tr("This desktop") => SwitcherDesktops::Current, tr("All") => SwitcherDesktops::All));
+    l.pick(
+        tr("Virtual desktops"),
+        "",
+        picks!(cfg.switcher.desktops, switcher.desktops; tr("Like Windows") => SwitcherDesktops::Windows, tr("This desktop") => SwitcherDesktops::Current, tr("All") => SwitcherDesktops::All),
+    );
     l.toggle(tr("Only windows of this screen"), tr("The one the pointer is on"), cfg.switcher.this_screen, |c| c.switcher.this_screen ^= true);
     l.toggle(tr("Show live previews"), "", cfg.switcher.show_previews, |c| c.switcher.show_previews ^= true);
     l.toggle(tr("Show quick numbers (1–9)"), "", cfg.switcher.show_numbers, |c| c.switcher.show_numbers ^= true);

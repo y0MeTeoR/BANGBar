@@ -1035,3 +1035,6 @@ Grouped = Grouped
 Split = Split
 Metrics = Metrics
 Group all meters into one island or split them into separate islands = Group all meters into one island or split them into separate islands
+Battery not reported = Az akkumulátor nem jelzett
+A device is missing? = Hiányzik egy eszköz?
+Copies the numbers of what is connected, so that it can be added. = Kimásolja a csatlakoztatott eszközök számait, hogy fel lehessen venni.

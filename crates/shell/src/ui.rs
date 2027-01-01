@@ -622,10 +622,10 @@ fn tint_logo(col: Color) -> Rc<Bitmap> {
         return Bitmap::new(1, 1, vec![0, 0, 0, 0]);
     };
     let mut out = Vec::with_capacity(p.bgra.len());
-    for px in p.bgra.chunks_exact(4) {
+    for px in p.bgra.as_chunks::<4>().0 {
         let a = px[3] as f32 / 255.0 * col.a;
         let k = a * 255.0;
-        out.extend([ (col.b * k).round() as u8, (col.g * k).round() as u8, (col.r * k).round() as u8, k.round() as u8 ]);
+        out.extend([(col.b * k).round() as u8, (col.g * k).round() as u8, (col.r * k).round() as u8, k.round() as u8]);
     }
     Bitmap::new(p.w, p.h, out)
 }

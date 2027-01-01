@@ -92,7 +92,7 @@ pub fn topics(w: &What) -> u32 {
     use topic::*;
     match w {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS | KEYBOARD | WEATHER,
-        What::Island(I::Status) => CLOCK | SECOND | NET | SOUND | POWER | WEATHER | PRIVACY | KEYBOARD,
+        What::Island(I::Status) => UPDATE | CLOCK | SECOND | NET | SOUND | POWER | WEATHER | PRIVACY | KEYBOARD,
         What::Island(I::Tray) | What::Widget(I::Tray) | What::Island(I::Shelf) => TRAY | ICONS,
         What::Island(I::Batteries) | What::Widget(I::Batteries) => NET,
         What::Island(I::ShowDesktop) => 0,

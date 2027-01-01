@@ -33,7 +33,7 @@ Le programme est `target\fast\bar.exe`. Pour la version que l'on publie :
 cargo build --release -p bar-shell
 ```
 
-Le programme est alors `target\release\bar.exe`. La publication le copie aussi sous le nom `Bar-Setup.exe` : un double-clic installe, au lieu de prendre la barre tout de suite.
+Le programme est alors `target\release\bar.exe`. La publication le met en ligne sous le nom `Bar-Setup.exe` : un double-clic installe, au lieu de prendre la barre tout de suite.
 
 ## Lancer
 
@@ -58,11 +58,15 @@ Une publication que Bar accepte :
 
 - n'est ni un brouillon ni une préversion ;
 - a une étiquette `vX.Y.Z`, le même numéro que `version` dans `Cargo.toml`, et une section de ce numéro dans `CHANGELOG.md` ;
-- contient le fichier `bar.exe` (ou `bar-arm64.exe` sur ARM64).
+- contient le fichier `Bar-Setup.exe`, le seul d'une publication.
 
 Le fichier n'est pris que depuis `https://github.com/y0MeTeoR/BANGBar/releases/download/`. Bar compare la taille et l'empreinte SHA-256 que GitHub publie avec le fichier reçu. Le nouveau programme doit répondre `Bar X.Y.Z` à `--version` avant de prendre la place de l'ancien. L'ancien reste à côté (`bar.old.exe`) et revient si le nouveau ne démarre pas.
 
-Pousser une étiquette `vX.Y.Z` lance ce contrôle et publie `bar.exe`, `Bar-Setup.exe` et les empreintes. Le dépôt doit être public : Bar interroge GitHub sans jeton, et un dépôt privé répond comme s'il n'y avait rien.
+Pousser une étiquette `vX.Y.Z` lance ce contrôle et publie `Bar-Setup.exe`. Le dépôt doit être public : Bar interroge GitHub sans jeton, et un dépôt privé répond comme s'il n'y avait rien.
+
+## Batteries
+
+Les pilotes des appareils sans fil viennent de [BatteryHub](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor) (GPL v3), dans `crates/batteries/native`. Ils tournent dans un processus à part.
 
 ## Licence
 

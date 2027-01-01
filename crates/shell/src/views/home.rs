@@ -21,11 +21,7 @@ const EVENTS: usize = 4;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
-    [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes), (h.quick_notes, Tab::Memo), (h.calculator, Tab::Calc)]
-        .into_iter()
-        .filter(|t| t.0)
-        .map(|t| t.1)
-        .collect()
+    [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes), (h.quick_notes, Tab::Memo), (h.calculator, Tab::Calc)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
 }
 fn has_lyrics(st: &State) -> bool {
     st.cfg.pill.lyrics && st.music().is_some()
@@ -208,13 +204,7 @@ pub fn draw(ui: &mut Ui) {
         let rows = rows(st, on);
         if on == Tab::Notes && rows > 0 {
             if let Some(target) = st.replying.and_then(|id| st.notes.iter().find(|n| n.id == id)) {
-                let hint = target
-                    .reply
-                    .as_ref()
-                    .map(|r| r.placeholder.as_str())
-                    .filter(|s| !s.is_empty())
-                    .map(|s| s.to_string())
-                    .unwrap_or_else(|| format!("{} {}…", tr("Reply to"), target.title));
+                let hint = target.reply.as_ref().map(|r| r.placeholder.as_str()).filter(|s| !s.is_empty()).map(|s| s.to_string()).unwrap_or_else(|| format!("{} {}…", tr("Reply to"), target.title));
                 ui.field(list.cut_bottom(36.0), Field::Reply, &hint, Some(g::RIGHT), 13.0);
                 list.cut_bottom(6.0);
             }
@@ -403,14 +393,7 @@ fn loudness(ui: &mut Ui, mut r: Rect, source: &str) {
     spot.tip = Some(format!("{name}{}{}", bar_core::i18n::comma(), super::bar::percent(v)));
 }
 
-pub(super) fn transport_keys(
-    ui: &mut Ui,
-    keys: Rect,
-    playing: bool,
-    prev: Option<bar_platform::media::Cmd>,
-    toggle: Option<bar_platform::media::Cmd>,
-    next: Option<bar_platform::media::Cmd>,
-) {
+pub(super) fn transport_keys(ui: &mut Ui, keys: Rect, playing: bool, prev: Option<bar_platform::media::Cmd>, toggle: Option<bar_platform::media::Cmd>, next: Option<bar_platform::media::Cmd>) {
     let c = ui.c;
     let m = keys.center(128.0, 32.0);
     // They point along the song, so they stay in their order.
@@ -780,7 +763,20 @@ mod tests {
 
     fn notes(n: u32) -> Vec<Note> {
         (1..=n)
-            .map(|id| Note { id, app: "Mail".into(), aumid: String::new(), title: "Hi".into(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false, reply: None })
+            .map(|id| Note {
+                id,
+                app: "Mail".into(),
+                aumid: String::new(),
+                title: "Hi".into(),
+                body: String::new(),
+                at: 0,
+                face: None,
+                click: None,
+                source: None,
+                tray: None,
+                asks: false,
+                reply: None,
+            })
             .collect()
     }
 

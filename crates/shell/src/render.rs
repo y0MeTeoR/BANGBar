@@ -494,6 +494,23 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.toast = Some(over(st));
             What::Note
         }
+        "note-upgrade" => {
+            st.update = new_version(true);
+            let (title, body) = (tr("Bar {} is here").replace("{}", "0.9.0"), tr("Click to see what is new").to_string());
+            let note = st.notes.first().map(|n| os::notify::Note { app: bar_core::APP.into(), aumid: String::new(), title, body, face: None, source: None, ..n.clone() })?;
+            st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Upgrade });
+            What::Note
+        }
+        "bar-upgrade" => {
+            st.update = new_version(true);
+            What::Island(Island::Status)
+        }
+        "hub" => {
+            let cell = |name: &str, kind, percent, charging| bar_core::hub::Cell { key: name.into(), name: name.into(), kind, percent, charging, container: 0 };
+            use bar_core::bluetooth::DeviceKind::*;
+            st.net.cells = vec![cell("Pulsar X2", Mouse, Some(55), true), cell("Arctis Nova 3", Headphones, Some(85), false), cell("Keychron K8", Keyboard, None, false)];
+            What::Settings(Page::Hub)
+        }
         "note" => {
             st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: Instant::now() + Duration::from_secs(60), to: To::Sender });
             What::Note

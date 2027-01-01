@@ -1,18 +1,43 @@
 //! Which wireless batteries are worth a place next to the clock.
 //!
-//! The dongle readings and the Bluetooth ones Windows already knows are one list. A device the user
+//! What the drivers read and the Bluetooth batteries Windows already knows are one list. A device the user
 //! switched off stays in the settings and leaves the bar.
 
 use crate::bluetooth::{Bluetooth, DeviceKind};
 
-/// One battery a dongle reported. The key stays the same when it is unplugged and put back.
+/// A wireless device the drivers know. The key stays the same when it is unplugged and put back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cell {
     pub key: String,
     pub name: String,
     pub kind: DeviceKind,
-    pub percent: u8,
+    /// `None`: it is there, but does not say.
+    pub percent: Option<u8>,
     pub charging: bool,
+    /// Its number in Windows, if it is connected by Bluetooth; otherwise 0.
+    pub container: u128,
+}
+
+/// The answer of the drivers: a list in JSON.
+pub fn read(json: &str) -> Option<Vec<Cell>> {
+    let all: serde_json::Value = serde_json::from_str(json).ok()?;
+    let one = |v: &serde_json::Value| {
+        let text = |k: &str| v[k].as_str().unwrap_or_default();
+        let hex: String = text("container").chars().filter(char::is_ascii_hexdigit).collect();
+        let kind = match v["kind"].as_i64()? {
+            1 | 8 => DeviceKind::Mouse,
+            2 => DeviceKind::Headphones,
+            3 => DeviceKind::Keyboard,
+            4 => DeviceKind::Gamepad,
+            5 => DeviceKind::Phone,
+            7 => DeviceKind::Speaker,
+            _ => DeviceKind::Other,
+        };
+        let percent = v["percent"].as_i64().and_then(|p| u8::try_from(p).ok()).filter(|p| *p <= 100);
+        let container = u128::from_str_radix(&hex, 16).unwrap_or(0);
+        (!text("key").is_empty()).then(|| Cell { key: text("key").into(), name: text("name").into(), kind, percent, charging: v["charging"] == true, container })
+    };
+    Some(all.as_array()?.iter().filter_map(one).collect())
 }
 
 /// One row in settings, or one mark on the bar.
@@ -28,7 +53,7 @@ pub struct Reading {
 /// Everything that has reported a battery, in name order, including what was switched off.
 pub fn catalog(hid: &[Cell], bluetooth: &[Bluetooth]) -> Vec<Reading> {
     let mut all = gather(hid, bluetooth, &[]);
-    all.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    all.sort_by_key(|r| r.name.to_lowercase());
     all
 }
 
@@ -93,19 +118,29 @@ pub fn remaining(s: &Slope) -> Option<i64> {
 
 fn gather(hid: &[Cell], bluetooth: &[Bluetooth], off: &[String]) -> Vec<Reading> {
     let hidden = |k: &str| off.iter().any(|x| x == k);
-    let mut all: Vec<Reading> = hid
-        .iter()
-        .filter(|c| !hidden(&c.key) && c.percent <= 100)
-        .map(|c| Reading { key: c.key.clone(), name: c.name.clone(), kind: c.kind, percent: c.percent, charging: c.charging })
-        .collect();
+    let mut all: Vec<Reading> =
+        hid.iter().filter(|c| !hidden(&c.key)).filter_map(|c| Some(Reading { key: c.key.clone(), name: c.name.clone(), kind: c.kind, percent: c.percent?, charging: c.charging })).collect();
     for d in bluetooth.iter().filter(|d| d.connected) {
         let Some(percent) = d.battery else { continue };
         let key = bluetooth_key(d);
-        if hidden(&key) || all.iter().any(|r| r.name.eq_ignore_ascii_case(&d.name)) {
+        // Also where the drivers have it and it was switched off.
+        if hidden(&key) || hid.iter().any(|c| c.percent.is_some() && same(c, d)) {
             continue;
         }
         all.push(Reading { key, name: d.name.clone(), kind: d.kind, percent, charging: false });
     }
+    all
+}
+
+fn same(c: &Cell, d: &Bluetooth) -> bool {
+    c.container != 0 && c.container == d.container || c.name.eq_ignore_ascii_case(&d.name)
+}
+
+/// What is connected but does not tell how full it is, in name order.
+pub fn silent(hid: &[Cell], bluetooth: &[Bluetooth]) -> Vec<(DeviceKind, String)> {
+    let mut all: Vec<_> = hid.iter().filter(|c| c.percent.is_none() && !bluetooth.iter().any(|d| d.connected && same(c, d))).map(|c| (c.kind, c.name.clone())).collect();
+    all.extend(bluetooth.iter().filter(|d| d.connected && d.battery.is_none() && !hid.iter().any(|c| c.percent.is_some() && same(c, d))).map(|d| (d.kind, d.name.clone())));
+    all.sort_by_key(|d| d.1.to_lowercase());
     all
 }
 
@@ -123,7 +158,7 @@ mod tests {
     use super::*;
 
     fn cell(key: &str, name: &str, percent: u8) -> Cell {
-        Cell { key: key.into(), name: name.into(), kind: DeviceKind::Mouse, percent, charging: false }
+        Cell { key: key.into(), name: name.into(), kind: DeviceKind::Mouse, percent: Some(percent), charging: false, container: 0 }
     }
     fn buds(percent: u8) -> Bluetooth {
         Bluetooth { name: "Buds".into(), connected: true, battery: Some(percent), kind: DeviceKind::Headphones, container: 7, audio: true }
@@ -141,6 +176,24 @@ mod tests {
         assert_eq!(every(&many, &[], &[]).iter().map(|r| r.percent).collect::<Vec<_>>(), [10, 20, 30, 40, 90]);
     }
 
+    #[test]
+    fn reads_what_the_drivers_say() {
+        let all = read(r#"[{"key":"a","name":"Pad","kind":4,"percent":70,"charging":true,"container":"{0000000A-0000-0000-0000-000000000001}"},{"key":"b","name":"Board","kind":3,"percent":-1,"charging":false,"container":""}]"#).unwrap();
+        assert_eq!((all[0].percent, all[0].charging, all[0].kind), (Some(70), true, DeviceKind::Gamepad));
+        assert_eq!(all[0].container, 0xA_0000_0000_0000_0000_0000_0001);
+        assert_eq!((all[1].percent, all[1].container), (None, 0));
+        assert_eq!(read(""), None);
+    }
+    #[test]
+    fn a_device_is_listed_once_and_says_when_it_has_no_level() {
+        let known = Cell { container: 7, ..cell("sony", "WH-1000XM5", 60) };
+        // The drivers and Windows both have it, under two names.
+        assert_eq!(catalog(std::slice::from_ref(&known), &[buds(50)]).len(), 1);
+        let quiet = Bluetooth { battery: None, ..buds(0) };
+        assert_eq!(silent(&[], std::slice::from_ref(&quiet)), [(DeviceKind::Headphones, "Buds".to_string())]);
+        assert!(silent(&[known], std::slice::from_ref(&quiet)).is_empty());
+        assert!(catalog(&[], &[quiet]).is_empty());
+    }
     #[test]
     fn settings_still_list_a_device_that_left_the_bar() {
         let hid = [cell("hid:3710:5406", "Pulsar", 30)];

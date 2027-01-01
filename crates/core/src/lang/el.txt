@@ -1038,3 +1038,6 @@ Grouped = Grouped
 Split = Split
 Metrics = Metrics
 Group all meters into one island or split them into separate islands = Group all meters into one island or split them into separate islands
+Battery not reported = Η μπαταρία δεν αναφέρεται
+A device is missing? = Λείπει κάποια συσκευή;
+Copies the numbers of what is connected, so that it can be added. = Αντιγράφει τους αριθμούς των συνδεδεμένων συσκευών, ώστε να μπορεί να προστεθεί.

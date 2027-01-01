@@ -1038,3 +1038,6 @@ Grouped = Grouped
 Split = Split
 Metrics = Metrics
 Group all meters into one island or split them into separate islands = Group all meters into one island or split them into separate islands
+Battery not reported = Batteri rapporteras inte
+A device is missing? = Saknas en enhet?
+Copies the numbers of what is connected, so that it can be added. = Kopierar numren på det som är anslutet, så att den kan läggas till.

@@ -67,7 +67,7 @@ pub struct Net {
     /// The network that could not be joined last time.
     pub failed: Option<String>,
     pub devices: Vec<Bluetooth>,
-    /// Batteries read from a dongle, which Windows does not report on its own.
+    /// Every wireless device the drivers know, see `hub`.
     pub cells: Vec<bar_core::hub::Cell>,
     /// What they have not done yet, or not at all.
     pub asked: Vec<Asked>,
@@ -150,8 +150,10 @@ pub enum Cmd {
     /// Look around for Wi-Fi networks.
     Scan,
     Scanned(Instant),
-    /// List paired Bluetooth devices.
+    /// List paired Bluetooth devices, and have the batteries read.
     Devices,
+    /// What came of that.
+    Cells(Vec<bar_core::hub::Cell>),
     /// Say when one of them connects or leaves.
     WatchDevices(bool),
     WifiPower(bool),
@@ -544,6 +546,10 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
             std::mem::forget(r);
         }
         watch_airplane(own.clone());
+        let batteries = {
+            let own = own.clone();
+            crate::hub::start(move |cells| drop(own.send(Cmd::Cells(cells))))
+        };
         let mut hush = Hush::default();
         let mut flight = false;
         let mut watch = Watch::default();
@@ -593,6 +599,7 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                     }
                 }
                 Cmd::Watch(w) => watch = w,
+                Cmd::Cells(cells) => net.cells = cells,
                 Cmd::Airplane(on) => {
                     flight = on;
                     let list = hush.set(&resting(&radios()), on);
@@ -702,7 +709,8 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
             }
             net.scanning = pending.is_some();
             if devices {
-                net.cells = crate::hub::read();
+                // Some take their time. Nothing here waits for them.
+                let _ = batteries.send(());
             }
             if net.bluetooth == Some(false) {
                 net.listed(vec![]);

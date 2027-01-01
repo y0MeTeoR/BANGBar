@@ -1040,3 +1040,6 @@ Grouped = Grouped
 Split = Split
 Metrics = Metrics
 Group all meters into one island or split them into separate islands = Group all meters into one island or split them into separate islands
+Battery not reported = Baterija ni sporočena
+A device is missing? = Manjka naprava?
+Copies the numbers of what is connected, so that it can be added. = Kopira številke povezanih naprav, da jo je mogoče dodati.

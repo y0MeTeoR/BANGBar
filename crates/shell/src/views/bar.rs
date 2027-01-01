@@ -5,11 +5,11 @@ use bar_compose::painter::Shared;
 use bar_compose::Align;
 use bar_core::agents::{Maker, Phase};
 use bar_core::bluetooth::DeviceKind;
-use bar_core::hub::{every, on_the_bar};
 use bar_core::color::{Color, Palette};
 use bar_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
 use bar_core::date::{countdown, minutes, Date};
 use bar_core::feeds::Sky;
+use bar_core::hub::{every, on_the_bar};
 use bar_core::i18n::{comma, pair, plural, span, tr};
 use bar_core::stash::StashKind;
 use bar_core::usage::{seats, Plan, Window};
@@ -750,11 +750,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 });
             }
             // The battery island is the one you drag. The clock does not draw the same devices beside it.
-            let cells = if st.cfg.status.devices && st.cfg.bar.zone(Island::Batteries).is_none() {
-                on_the_bar(&st.net.cells, &st.net.devices, &st.cfg.status.hub_off)
-            } else {
-                vec![]
-            };
+            let cells = if st.cfg.status.devices && st.cfg.bar.zone(Island::Batteries).is_none() { on_the_bar(&st.net.cells, &st.net.devices, &st.cfg.status.hub_off) } else { vec![] };
             if !cells.is_empty() {
                 let words: Vec<_> = cells.iter().map(|d| format!("{} {}", d.name, bar_core::i18n::percent(d.percent))).collect();
                 chunk(f, tr("Battery Hub"), words.join(comma()), Some(words.join(" · ")), Act::Open(What::Settings(Page::Hub)), &mut |f| {
@@ -771,6 +767,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         }
                     }
                 });
+            }
+            // Stays until it is installed, for whoever missed the notification.
+            if let Some(r) = st.update.newer() {
+                let says = tr("Update to {}").replace("{}", &r.version.to_string());
+                chunk(f, tr("Update now"), says.clone(), Some(says), Act::Toggle(What::Update), &mut |f| f.icon(g::DOWNLOAD, 15.0, c.accent));
             }
             let shown = symbols(st);
             if !shown.is_empty() {

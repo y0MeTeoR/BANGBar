@@ -1038,3 +1038,6 @@ Grouped = Grouped
 Split = Split
 Metrics = Metrics
 Group all meters into one island or split them into separate islands = Group all meters into one island or split them into separate islands
+Battery not reported = Bateria não informada
+A device is missing? = Falta um dispositivo?
+Copies the numbers of what is connected, so that it can be added. = Copia os números do que está conectado, para que possa ser adicionado.

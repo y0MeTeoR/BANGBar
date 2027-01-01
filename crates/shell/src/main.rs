@@ -40,6 +40,8 @@ const HELP: &str = "bar [option]
 
 /// How long to wait for Explorer where there is nothing else to do.
 const PATIENCE: Duration = Duration::from_secs(2);
+/// How long it may take to put up its taskbar after signing in.
+const EXPLORER: Duration = Duration::from_secs(20);
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -73,6 +75,7 @@ fn main() {
         "--guard" => guard::detach(arg(1).parse().unwrap_or(0)),
         "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
         "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &args[3.min(args.len())..]),
+        bar_platform::hub::ARG => bar_platform::hub::serve(),
         "--restore" => guard::give_back(),
         "--quit" => {
             // Come back only when it is gone, so that whatever follows can start a new one.
@@ -110,11 +113,15 @@ fn run(trial: bool) {
     let screens = var("BAR_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
     let how = app::Run { trial, hands_off: var("BAR_TEST").is_some(), screens };
     if !trial {
+        // Right after signing in this can be quicker than Explorer. Everything here goes by its taskbar.
+        while taskbar::main_bar() == 0 && since.elapsed() < EXPLORER {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         // A copy that did not end properly may have left the taskbar hidden.
         taskbar::give_back(PATIENCE);
         guard::start();
         if !how.hands_off {
-            install::mend_autostart();
+            util::thread("autostart", install::mend_autostart);
         }
     }
     let before = std::panic::take_hook();

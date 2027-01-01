@@ -1039,3 +1039,6 @@ Grouped = Grouped
 Split = Split
 Metrics = Metrics
 Group all meters into one island or split them into separate islands = Group all meters into one island or split them into separate islands
+Battery not reported = Akkua ei ilmoiteta
+A device is missing? = Puuttuuko laite?
+Copies the numbers of what is connected, so that it can be added. = Kopioi liitettyjen laitteiden numerot, jotta se voidaan lisätä.

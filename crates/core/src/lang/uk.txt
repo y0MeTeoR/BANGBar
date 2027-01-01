@@ -1039,3 +1039,6 @@ Grouped = Grouped
 Split = Split
 Metrics = Metrics
 Group all meters into one island or split them into separate islands = Group all meters into one island or split them into separate islands
+Battery not reported = Заряд не повідомляється
+A device is missing? = Немає потрібного пристрою?
+Copies the numbers of what is connected, so that it can be added. = Копіює номери під'єднаних пристроїв, щоб його можна було додати.

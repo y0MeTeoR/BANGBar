@@ -1039,3 +1039,6 @@ Grouped = Grouped
 Split = Split
 Metrics = Metrics
 Group all meters into one island or split them into separate islands = Group all meters into one island or split them into separate islands
+Battery not reported = Батарея деңгейі хабарланбады
+A device is missing? = Құрылғы жоқ па?
+Copies the numbers of what is connected, so that it can be added. = Қосуға болатындай етіп, жалғанған құрылғылардың нөмірлерін көшіреді.

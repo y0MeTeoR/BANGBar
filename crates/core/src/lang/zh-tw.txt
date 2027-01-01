@@ -1037,3 +1037,6 @@ Grouped = Grouped
 Split = Split
 Metrics = Metrics
 Group all meters into one island or split them into separate islands = Group all meters into one island or split them into separate islands
+Battery not reported = 未回報電量
+A device is missing? = 缺少裝置？
+Copies the numbers of what is connected, so that it can be added. = 複製已連接裝置的編號，以便加入支援。

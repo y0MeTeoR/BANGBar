@@ -1040,3 +1040,6 @@ Grouped = Grouped
 Split = Split
 Metrics = Metrics
 Group all meters into one island or split them into separate islands = Group all meters into one island or split them into separate islands
+Battery not reported = Batéria nie je hlásená
+A device is missing? = Chýba zariadenie?
+Copies the numbers of what is connected, so that it can be added. = Skopíruje čísla pripojených zariadení, aby ho bolo možné pridať.

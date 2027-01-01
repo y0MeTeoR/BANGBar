@@ -1034,3 +1034,6 @@ Grouped = Grouped
 Split = Split
 Metrics = Metrics
 Group all meters into one island or split them into separate islands = Group all meters into one island or split them into separate islands
+Battery not reported = बैटरी की जानकारी नहीं
+A device is missing? = कोई डिवाइस नहीं दिख रहा?
+Copies the numbers of what is connected, so that it can be added. = जुड़े हुए डिवाइसों के नंबर कॉपी करता है, ताकि उसे जोड़ा जा सके।

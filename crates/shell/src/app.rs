@@ -161,7 +161,7 @@ const CODE: Duration = Duration::from_secs(45);
 /// How long the pill of an upright bar lies there for what has just begun.
 const TOLD: Duration = Duration::from_millis(3500);
 /// How often to look for a new version, in milliseconds.
-const LOOK: u64 = 6 * 60 * 60_000;
+const LOOK: u64 = 60 * 60_000;
 
 const CONFIG: &str = "config.toml";
 const TODOS: &str = "todos.json";
@@ -455,7 +455,8 @@ impl App {
         st.contrast = util::contrast();
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
-        st.autostart = crate::install::autostart();
+        // The settings look for themselves when they open.
+        st.autostart = !st.cfg.general.welcomed && crate::install::autostart();
         st.installed = crate::install::installed();
         media::quiet(&st.cfg.pill.quiet);
         let to = Services {
@@ -949,14 +950,8 @@ impl App {
                 };
                 let sys_on = self.shows(|i| i == Island::System);
                 let sys_open = widget == Some(Island::System);
-                let (disk, gpu) = (
-                    self.shows(|i| i == Island::Disk) || (sys_on && self.st.cfg.bar.system_disk),
-                    self.shows(|i| i == Island::Gpu) || (sys_on && self.st.cfg.bar.system_gpu),
-                );
-                let (disks, card) = (
-                    widget == Some(Island::Disk) || (sys_open && self.st.cfg.bar.system_disk),
-                    widget == Some(Island::Gpu) || (sys_open && self.st.cfg.bar.system_gpu),
-                );
+                let (disk, gpu) = (self.shows(|i| i == Island::Disk) || (sys_on && self.st.cfg.bar.system_disk), self.shows(|i| i == Island::Gpu) || (sys_on && self.st.cfg.bar.system_gpu));
+                let (disks, card) = (widget == Some(Island::Disk) || (sys_open && self.st.cfg.bar.system_disk), widget == Some(Island::Gpu) || (sys_open && self.st.cfg.bar.system_gpu));
                 let ask = stats::Ask {
                     disks: disks || disk,
                     disk_activity: disks || disk && self.st.cfg.bar.disk == DiskShows::Activity,
@@ -1664,8 +1659,7 @@ impl App {
                 }
                 if st.net != n {
                     // Settings is not a network island, so a battery that arrives after the page was drawn has to ask for a redraw.
-                    let hub = matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Settings(Page::Hub)))
-                        && (st.net.cells != n.cells || st.net.devices != n.devices);
+                    let hub = matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Settings(Page::Hub))) && (st.net.cells != n.cells || st.net.devices != n.devices);
                     st.net = n;
                     let now = st.now;
                     let rows = bar_core::hub::every(&st.net.cells, &st.net.devices, &st.cfg.status.hub_off);
@@ -3451,7 +3445,7 @@ impl App {
             let _ = store::save(&crate::update::memory_file(), &self.memory);
         }
         // Whoever has just updated may ask at once what is new. Otherwise there is no hurry, and maybe no network yet.
-        self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 40_000 });
+        self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 15_000 });
         // By then the old copy has seen that this one is well.
         self.after(Tick::Clean, 40_000);
         let own = own.to_string();
@@ -3494,19 +3488,23 @@ impl App {
                 if asked {
                     u.stage = Stage::Failed(tr("GitHub does not answer").into());
                 }
-                self.later(Tick::Update, 30 * 60_000);
+                self.later(Tick::Update, 5 * 60_000);
             }
         }
         self.dirty |= topic::UPDATE;
-        // Told once for each version, and not while somebody wants quiet. A later look tells it then.
+        // Told once a day until it is installed, and not while somebody wants quiet. A later look tells it then.
         let Some(v) = self.st.update.newer().map(|r| r.version) else { return };
         let looking = asked || matches!(self.panel(), Some(What::Update));
-        if (looking || !self.quiet() && !self.game) && self.memory.tell(v) {
+        if (looking || !self.quiet() && !self.game) && self.memory.tell(v, util::now()) {
             let _ = store::save(&crate::update::memory_file(), &self.memory);
             if looking {
                 return;
             }
             self.say_update(&tr("Bar {} is here").replace("{}", &v.to_string()), tr("Click to see what is new"));
+            if let Some(t) = &mut self.st.toast {
+                t.to = To::Upgrade;
+                t.until += Duration::from_secs(15);
+            }
         }
     }
     /// Written down at once, so that it goes on after an update, a restart of Windows or a crash.
@@ -3702,10 +3700,8 @@ impl App {
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.growth != now.bar.growth || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);
         }
-        if was.cursor != now.cursor || (now.cursor.style != bar_core::config::CursorStyle::Default && was.look.accent != now.look.accent) {
-            if !self.run.hands_off {
-                os::cursor::apply(&now.cursor, self.st.pal.accent);
-            }
+        if !self.run.hands_off && (was.cursor != now.cursor || (now.cursor.style != bar_core::config::CursorStyle::Default && was.look.accent != now.look.accent)) {
+            os::cursor::apply(&now.cursor, self.st.pal.accent);
         }
         if was.phone != now.phone && !self.run.hands_off {
             self.to.phone = os::tailscale::start(now.phone.clone(), self.link.post(Msg::Phone));

@@ -1040,3 +1040,6 @@ Grouped = Grouped
 Split = Split
 Metrics = Metrics
 Group all meters into one island or split them into separate islands = Group all meters into one island or split them into separate islands
+Battery not reported = Akumulators netiek ziņots
+A device is missing? = Trūkst ierīces?
+Copies the numbers of what is connected, so that it can be added. = Kopē pievienoto ierīču numurus, lai to varētu pievienot.

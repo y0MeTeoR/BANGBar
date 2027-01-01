@@ -5,10 +5,11 @@ use std::fmt;
 
 /// Where releases come from.
 pub const REPO: &str = "y0MeTeoR/BANGBar";
-/// The file of a release that is the program, for this processor. Older copies know the first name only.
-const FILE: &str = if cfg!(target_arch = "aarch64") { "bar-arm64.exe" } else { "bar.exe" };
+/// The one file of a release. It is the program; by this name it installs itself.
+const FILE: &str = "Bar-Setup.exe";
 /// Nothing this program has a reason to be bigger than.
 pub const LARGEST: u64 = 64 << 20;
+const DAY: i64 = 24 * 60 * 60;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version(pub u32, pub u32, pub u32);
@@ -118,6 +119,8 @@ pub struct Memory {
     pub ran: String,
     /// The newest one the user was told about.
     pub told: String,
+    /// When that was, in seconds.
+    pub told_at: i64,
     /// One that did not start and was taken back.
     pub failed: String,
 }
@@ -135,11 +138,12 @@ impl Memory {
             _ => was.filter(|w| *w < own).map(|_| News::Updated),
         }
     }
-    /// Whether this version is still news. It is only once.
-    pub fn tell(&mut self, v: Version) -> bool {
-        let new = Version::parse(&self.told).is_none_or(|t| t < v);
+    /// Whether to speak of this version: when it is new, and once a day for whoever has not installed it yet.
+    pub fn tell(&mut self, v: Version, now: i64) -> bool {
+        let told = Version::parse(&self.told);
+        let new = told.is_none_or(|t| t < v) || told == Some(v) && !(0..DAY).contains(&(now - self.told_at));
         if new {
-            self.told = v.to_string();
+            (self.told, self.told_at) = (v.to_string(), now);
         }
         new
     }
@@ -163,8 +167,7 @@ mod tests {
         read(&v.to_string())
     }
 
-    /// The program for the other kind of processor.
-    const OTHER: &str = if cfg!(target_arch = "aarch64") { "bar.exe" } else { "bar-arm64.exe" };
+    const OTHER: &str = "something-else.exe";
 
     #[test]
     fn versions() {
@@ -184,7 +187,7 @@ mod tests {
         assert_eq!(r.notes, [Note::Head("New".into()), Note::Item("Updates from the program itself, with notes".into()), Note::Item("Second".into()), Note::Text("Thanks!".into())]);
     }
     #[test]
-    fn each_processor_gets_its_own_file() {
+    fn only_the_installer_is_taken() {
         let r = answer(|v| {
             let mut other = v["assets"][0].clone();
             (other["name"], other["size"]) = (OTHER.into(), 1.into());
@@ -205,9 +208,11 @@ mod tests {
         assert_eq!(read(r#"{"message": "Not Found"}"#), None);
     }
     #[test]
-    fn told_once() {
-        let mut m = Memory::default();
-        assert!(m.tell(Version(0, 3, 0)) && !m.tell(Version(0, 3, 0)) && !m.tell(Version(0, 2, 9)) && m.tell(Version(0, 3, 1)));
+    fn told_once_a_day() {
+        let (mut m, t) = (Memory::default(), 1_800_000_000);
+        assert!(m.tell(Version(0, 3, 0), t) && !m.tell(Version(0, 3, 0), t + 60) && !m.tell(Version(0, 2, 9), t + 2 * DAY));
+        assert!(m.tell(Version(0, 3, 1), t + 120), "a hotfix does not wait for the next day");
+        assert!(!m.tell(Version(0, 3, 1), t + DAY) && m.tell(Version(0, 3, 1), t + 120 + DAY));
     }
     #[test]
     fn after_an_update() {

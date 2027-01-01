@@ -4,7 +4,7 @@ use crate::win::{call, Call};
 use bar_core::i18n::{pair, tr};
 use bar_core::store::write_atomic;
 use bar_core::APP;
-use bar_platform::{apps, taskbar, util};
+use bar_platform::{apps, logon, taskbar, util};
 use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -36,25 +36,52 @@ fn starts(entry: &str) -> bool {
     let there = |p: &str| Path::new(p).is_file();
     there(&bar_core::removal::split(entry, there).0)
 }
-pub fn autostart() -> bool {
+/// What the `Run` key starts, unless it was switched off in Task Manager.
+fn in_run_key() -> Option<String> {
     let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
-    !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some_and(|e| starts(&e))
+    util::reg_text(HKEY_CURRENT_USER, RUN, APP).filter(|_| !off)
+}
+fn leave_run_key() {
+    util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
+    util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
+}
+/// Needs COM.
+pub fn autostart() -> bool {
+    logon::get().is_some_and(|(exe, on)| on && Path::new(&exe).is_file()) || in_run_key().is_some_and(|e| starts(&e))
 }
 /// The copy that was to start with Windows is gone or lies elsewhere now: then it is this one. Another copy that is
-/// still there was chosen, and stays.
+/// still there was chosen, and stays. Whoever still waits for their turn in the `Run` key gets the task instead.
 pub fn mend_autostart() {
-    if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some_and(|e| !starts(&e)) {
-        let _ = util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()));
+    if let Some((there, _)) = logon::get() {
+        if !Path::new(&there).is_file() {
+            let _ = logon::set(&exe().to_string_lossy());
+        }
+        // Two entries would start it twice, and the second start opens the settings.
+        return leave_run_key();
+    }
+    let Some(entry) = in_run_key() else { return };
+    let there = bar_core::removal::split(&entry, |p: &str| Path::new(p).is_file()).0.to_string();
+    let to = if starts(&entry) { PathBuf::from(there) } else { exe() };
+    if start_with_windows(&to).is_err() {
+        let _ = util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", to.display()));
     }
 }
-pub fn set_autostart(on: bool) -> Done {
-    util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
-    if on {
-        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()))
-    } else {
-        util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
-        Ok(())
+/// By the task, or in the `Run` key where a company does not allow tasks.
+fn start_with_windows(exe: &Path) -> Done {
+    if logon::set(&exe.to_string_lossy()).is_ok() {
+        leave_run_key();
+        return Ok(());
     }
+    util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
+    util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe.display()))
+}
+pub fn set_autostart(on: bool) -> Done {
+    if on {
+        return start_with_windows(&exe());
+    }
+    logon::remove();
+    leave_run_key();
+    Ok(())
 }
 
 fn folder(var: &str, rest: &str) -> PathBuf {
@@ -115,8 +142,8 @@ pub fn install() -> Done {
     }
     if from != to {
         // From now on Windows starts the installed copy, not the downloaded one.
-        if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
-            util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""))?;
+        if autostart() {
+            start_with_windows(&to)?;
         }
         let spawn = |flags: u32| Command::new(&to).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(flags).spawn();
         let base = CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0;
@@ -142,6 +169,7 @@ pub fn uninstall() -> Done {
     if ask(tr("Remove Bar from this computer?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
         return Ok(());
     }
+    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     let to = home().join("bar.exe");
     call(Call::Quit);
     std::thread::sleep(Duration::from_millis(1500));

@@ -1040,3 +1040,6 @@ Grouped = Groupé
 Split = Séparé
 Metrics = Compteurs
 Group all meters into one island or split them into separate islands = Regrouper les compteurs dans un seul îlot ou les séparer en îlots distincts
+Battery not reported = Batterie non communiquée
+A device is missing? = Un appareil manque ?
+Copies the numbers of what is connected, so that it can be added. = Copie les numéros de ce qui est connecté, pour qu'il puisse être ajouté.

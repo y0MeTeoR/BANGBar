@@ -22,7 +22,7 @@ pub fn whole(t: &Toast) -> (String, Act) {
         To::Thread(id) => Act::Agent(id.clone()),
         To::File(p) if bar_core::downloads::starts_something(p) => Act::Reveal(p.clone()),
         To::File(p) => Act::Url(p.clone()),
-        To::Update => Act::Open(What::Update),
+        To::Update | To::Upgrade => Act::Open(What::Update),
     };
     (pair(t.note.whole_sender(), format!("{}. {}", t.note.title, t.note.body)), act)
 }
@@ -34,6 +34,7 @@ pub fn about(st: &State, n: &bar_platform::notify::Note, flash: bool) -> Option<
 pub fn extra(sh: &Shared, t: &Toast) -> Option<(String, &'static str, Act, f32)> {
     let (label, name, act) = match &t.to {
         To::Timer(_) => (format!("+5 {}", tr("min")), tr("Five more minutes"), Act::Snooze),
+        To::Upgrade => (tr("Update now").into(), tr("Update now"), Act::Update),
         To::Event(Some(link)) => (tr("Join").into(), tr("Join"), Act::Join(link.clone())),
         _ => return None,
     };
@@ -57,7 +58,9 @@ pub fn face(ui: &mut Ui, t: &Toast, r: Rect) {
 pub fn size(st: &State, sh: &Shared) -> (f32, f32) {
     let body = st.toast.as_ref().map_or("", |t| &t.note.body);
     let h = if body.is_empty() { 0.0 } else { sh.measure(body, 12.5, 400, Some(WORDS)).1.min(MOST).ceil() + 1.0 };
-    (W, TOP + h + 14.0)
+    // The words and the button do not fit next to each other in every language.
+    let button = if st.toast.as_ref().is_some_and(|t| t.to == To::Upgrade) { 36.0 } else { 0.0 };
+    (W, TOP + h + 14.0 + button)
 }
 pub fn draw(ui: &mut Ui) {
     let (st, c, a) = (ui.st, ui.c, ui.p.area());
@@ -72,7 +75,7 @@ pub fn draw(ui: &mut Ui) {
     ui.headline(if n.title.is_empty() { &n.app } else { &n.title }, n.source.as_deref(), rect(X, 31.0, WORDS, 20.0), 13.5);
     ui.p.text(&n.body, rect(X, TOP, WORDS, a.h - TOP - 14.0), TextStyle { size: 12.5, weight: 400, align: Align::Left, color: c.dim, wrap: true });
     if let Some((label, name, act, w)) = extra(ui.p.shared(), t) {
-        ui.button(rect(a.w - w - 14.0, a.h - 42.0, w, 28.0), None, &label, Kind::Normal, act).label = name.into();
+        ui.button(rect(a.w - w - 14.0, a.h - 42.0, w, 28.0), None, &label, if t.to == To::Upgrade { Kind::Primary } else { Kind::Normal }, act).label = name.into();
     }
     ui.icon_button(rect(a.w - 38.0, 8.0, 28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
     if let To::File(p) = &t.to {

@@ -487,9 +487,7 @@ impl App {
                 let host = self.st.tailscale_ip.as_deref().unwrap_or("<tailscale-ip>");
                 let port = self.st.cfg.phone.port;
                 let token = &self.st.cfg.phone.token;
-                let text = format!(
-                    "URL: http://{host}:{port}/notify\nHeader: X-Bar-Token: {token}\nBody JSON: {{\"app\":\"iPhone\",\"title\":\"Test\",\"body\":\"Hello from Tailscale\"}}"
-                );
+                let text = format!("URL: http://{host}:{port}/notify\nHeader: X-Bar-Token: {token}\nBody JSON: {{\"app\":\"iPhone\",\"title\":\"Test\",\"body\":\"Hello from Tailscale\"}}");
                 clipboard::write(self.link_host(), &clipboard::Clip::Text(text));
                 self.say(tr("iPhone & Tailscale"), tr("Setup copied to clipboard"));
             }
@@ -743,6 +741,11 @@ impl App {
                     }
                 });
             }
+            Act::CopyDevices => {
+                if self.copy(&bar_platform::hub::list()) {
+                    self.say(tr("Copied"), "");
+                }
+            }
             Act::Copy(t) => {
                 if self.copy(&t) {
                     self.close(true);
@@ -804,6 +807,10 @@ impl App {
                     self.st.update.stage = Stage::Fetching(0.0);
                     self.dirty |= topic::UPDATE;
                     crate::update::fetch(&self.link, r, self.run.trial);
+                    // It was asked for on the notification: here one sees how far it is.
+                    if self.panel() != Some(&What::Update) {
+                        self.open(What::Update, None, None);
+                    }
                 }
             }
             Act::ColorPicker => {

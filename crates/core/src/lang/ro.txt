@@ -1036,3 +1036,6 @@ Grouped = Grouped
 Split = Split
 Metrics = Metrics
 Group all meters into one island or split them into separate islands = Group all meters into one island or split them into separate islands
+Battery not reported = Bateria nu este raportată
+A device is missing? = Lipsește un dispozitiv?
+Copies the numbers of what is connected, so that it can be added. = Copiază numerele dispozitivelor conectate, ca să poată fi adăugat.

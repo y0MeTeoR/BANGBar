@@ -11,14 +11,8 @@ env:
 jobs:
   # Everything that runs code of others, such as the build scripts of libraries, happens here and may only read.
   build:
-    strategy:
-      matrix:
-        include:
-          - { os: windows-latest, file: bar.exe }
-          - { os: windows-11-arm, file: bar-arm64.exe }
-    runs-on: ${{ matrix.os }}
-    # Nobody waits for a version because the one for ARM64 did not work out.
-    continue-on-error: ${{ matrix.file != 'bar.exe' }}
+    # Windows on ARM runs this one as well.
+    runs-on: windows-latest
     permissions:
       contents: read
     defaults:
@@ -41,17 +35,11 @@ jobs:
         run: test "$(target/release/bar.exe --version | tr -d '\r')" = "Bar ${TAG#v}"
       - name: It starts on a fresh Windows, without the Visual C++ runtime
         run: "! grep -aqi vcruntime140 target/release/bar.exe"
-      - run: mkdir out && cp target/release/bar.exe "out/$FILE" && cd out && sha256sum -t "$FILE" > "$FILE.sha256"
-        env:
-          FILE: ${{ matrix.file }}
-      # Same bytes as bar.exe. A double-click installs; the updater still fetches bar.exe only.
-      - if: matrix.file == 'bar.exe'
-        run: cp target/release/bar.exe out/Bar-Setup.exe && cd out && sha256sum -t Bar-Setup.exe >> bar.exe.sha256
-      - if: matrix.file == 'bar.exe'
-        run: cp notes.md out
+      # The program by the name that makes a double-click install it. Running copies fetch the same file.
+      - run: mkdir out && cp target/release/bar.exe out/Bar-Setup.exe && cp notes.md out
       - uses: actions/upload-artifact@v4
         with:
-          name: release-${{ matrix.file }}
+          name: release
           path: out
           if-no-files-found: error
 
@@ -72,20 +60,26 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          pattern: release-*
-          merge-multiple: true
+          name: release
           path: out
-      - run: cat bar*.sha256 > SHA256SUMS.txt && sha256sum --check --strict SHA256SUMS.txt
-        working-directory: out
-      # Running copies look for the file with the name for their processor, and compare it with the sum GitHub keeps.
-      # When a build that failed is run again, the version is out already and only gets the missing file.
+      # Running copies compare the file with the sum GitHub keeps of it, so the installer is all a release needs.
       - id: release
         run: |
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" out/*.exe out/SHA256SUMS.txt --clobber
+            gh release upload "$TAG" out/Bar-Setup.exe --clobber
           else
-            gh release create "$TAG" out/*.exe out/SHA256SUMS.txt --title "Bar ${TAG#v}" --notes-file out/notes.md
+            gh release create "$TAG" out/Bar-Setup.exe --title "Bar ${TAG#v}" --notes-file out/notes.md
             echo new=true >> "$GITHUB_OUTPUT"
+          fi
+      # Once only: 0.8.2 takes the place of 0.8.1, and not before it is out with its one file.
+      - name: Retire 0.8.1
+        if: github.ref_name == 'v0.8.2'
+        run: |
+          test "$(gh release view "$TAG" --json assets,isDraft --jq '[.assets[].name, (.isDraft|tostring)] | join(",")')" = "Bar-Setup.exe,false"
+          if gh release view v0.8.1 > /dev/null 2>&1; then
+            gh release delete v0.8.1 --cleanup-tag --yes
+          else
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/v0.8.1"
           fi
       # GitHub refuses attestations on a private user repository. The release is already out, and the
       # program checks the file against the digest GitHub stores with it.

@@ -1038,3 +1038,6 @@ Grouped = Grouped
 Split = Split
 Metrics = Metrics
 Group all meters into one island or split them into separate islands = Group all meters into one island or split them into separate islands
+Battery not reported = Pil bildirilmiyor
+A device is missing? = Bir aygıt mı eksik?
+Copies the numbers of what is connected, so that it can be added. = Eklenebilmesi için bağlı aygıtların numaralarını kopyalar.

@@ -2,12 +2,9 @@
 use bar_core::color::Color;
 use bar_core::config::{CursorCfg, CursorStyle};
 use windows::core::{HSTRING, PCWSTR};
-use windows::Win32::Graphics::Gdi::{
-    CreateBitmap, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
-};
+use windows::Win32::Graphics::Gdi::{CreateBitmap, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateIconIndirect, DestroyIcon, LoadImageW, SetSystemCursor, SystemParametersInfoW, HCURSOR, HICON, ICONINFO, IMAGE_CURSOR, LR_LOADFROMFILE,
-    OCR_NORMAL, SPIF_SENDCHANGE, SPI_SETCURSORS,
+    CreateIconIndirect, DestroyIcon, LoadImageW, SetSystemCursor, SystemParametersInfoW, HCURSOR, HICON, ICONINFO, IMAGE_CURSOR, LR_LOADFROMFILE, OCR_NORMAL, SPIF_SENDCHANGE, SPI_SETCURSORS,
 };
 
 /// Apply the configured cursor style, or restore the default Windows cursor when `Default`.
@@ -87,13 +84,7 @@ fn apply_rgba(size: u32, bgra: &[u8], hx: u32, hy: u32) -> bool {
         }
         std::ptr::copy_nonoverlapping(bgra.as_ptr(), bits as *mut u8, bgra.len());
         let mask_bmp = CreateBitmap(size as i32, size as i32, 1, 1, None);
-        let info = ICONINFO {
-            fIcon: false.into(),
-            xHotspot: hx,
-            yHotspot: hy,
-            hbmMask: mask_bmp,
-            hbmColor: color_bmp,
-        };
+        let info = ICONINFO { fIcon: false.into(), xHotspot: hx, yHotspot: hy, hbmMask: mask_bmp, hbmColor: color_bmp };
         let icon = CreateIconIndirect(&info);
         let _ = DeleteObject(color_bmp.into());
         let _ = DeleteObject(mask_bmp.into());
@@ -148,21 +139,8 @@ pub fn render_cursor(style: CursorStyle, size: u32, accent: Color) -> (Vec<u8>, 
         _ => {
             // Sharp pointer polygon normalized to [0..1]
             let poly: &[(f32, f32)] = match style {
-                CursorStyle::Mac => &[
-                    (0.12, 0.06),
-                    (0.12, 0.78),
-                    (0.30, 0.62),
-                    (0.44, 0.88),
-                    (0.55, 0.83),
-                    (0.41, 0.57),
-                    (0.66, 0.57),
-                ],
-                CursorStyle::Glass => &[
-                    (0.10, 0.06),
-                    (0.10, 0.80),
-                    (0.34, 0.62),
-                    (0.70, 0.62),
-                ],
+                CursorStyle::Mac => &[(0.12, 0.06), (0.12, 0.78), (0.30, 0.62), (0.44, 0.88), (0.55, 0.83), (0.41, 0.57), (0.66, 0.57)],
+                CursorStyle::Glass => &[(0.10, 0.06), (0.10, 0.80), (0.34, 0.62), (0.70, 0.62)],
                 _ => &[
                     // Minimal / sleek Refract-like arrow
                     (0.10, 0.06),
@@ -215,7 +193,11 @@ fn signed_dist_poly(p: (f32, f32), pts: &[(f32, f32)]) -> f32 {
             inside = !inside;
         }
     }
-    if inside { -min_d } else { min_d }
+    if inside {
+        -min_d
+    } else {
+        min_d
+    }
 }
 
 fn dist_seg(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {

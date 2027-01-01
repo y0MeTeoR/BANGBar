@@ -1039,3 +1039,6 @@ Grouped = Grouped
 Split = Split
 Metrics = Metrics
 Group all meters into one island or split them into separate islands = Group all meters into one island or split them into separate islands
+Battery not reported = Không báo mức pin
+A device is missing? = Thiếu thiết bị?
+Copies the numbers of what is connected, so that it can be added. = Sao chép số hiệu của các thiết bị đang kết nối để có thể thêm vào.

@@ -3,6 +3,19 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Bar: what they will notice, in plain words.
 
+## 0.8.2
+
+### Nouveau
+
+- **Battery Hub** reprend tous les pilotes de BatteryHub : souris, claviers, casques, écouteurs, manettes et enceintes, sur dongle, en Bluetooth ou sur câble.
+- Un appareil connecté qui ne donne pas sa batterie est listé quand même, avec « Batterie non communiquée ». Un bouton copie les numéros des appareils pour faire ajouter celui qui manque.
+- Une alerte prévient quand une version est disponible, avec un bouton **Mettre à jour**. Une icône reste à côté de l'horloge tant que ce n'est pas fait.
+
+### Corrigé
+
+- Bar démarre dès l'ouverture de session, sans attendre que les autres programmes se soient lancés un par un.
+- Un appareil lent à répondre ne retarde plus le Wi-Fi ni le Bluetooth.
+
 ## 0.8.1
 
 ### Nouveau

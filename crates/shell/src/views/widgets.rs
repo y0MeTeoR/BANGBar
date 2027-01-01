@@ -120,7 +120,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
             let up = if s.uptime > 0 { tr("Up for {}").replace("{}", &span(s.uptime)) } else { String::new() };
             meter_title(ui, &mut a, tr("System"), &up);
             let bar = &st.cfg.bar;
-            let switches: [(&str, bool, fn(&mut Config)); 5] = [
+            type Switch = (&'static str, bool, fn(&mut Config));
+            let switches: [Switch; 5] = [
                 (tr("Processor in System"), bar.system_cpu, |c| c.bar.system_cpu = !c.bar.system_cpu),
                 (tr("Memory in System"), bar.system_memory, |c| c.bar.system_memory = !c.bar.system_memory),
                 (tr("Disks in System"), bar.system_disk, |c| c.bar.system_disk = !c.bar.system_disk),
@@ -247,14 +248,8 @@ fn batteries(ui: &mut Ui, mut a: Rect) {
             ui.p.icon(g::BOLT, bolt, 12.0, c.good);
             ui.text(tr("Charging"), q.offset(16.0, 0.0), 12.0, 400, c.good);
         } else {
-            let line = ui
-                .st
-                .drains
-                .iter()
-                .find(|s| s.key == d.key)
-                .and_then(bar_core::hub::remaining)
-                .map(|s| tr("{} left").replace("{}", &span(s)))
-                .unwrap_or_else(|| tr("Not enough use yet").to_string());
+            let line =
+                ui.st.drains.iter().find(|s| s.key == d.key).and_then(bar_core::hub::remaining).map(|s| tr("{} left").replace("{}", &span(s))).unwrap_or_else(|| tr("Not enough use yet").to_string());
             ui.text(&line, q, 12.0, 400, c.dim);
         }
     }

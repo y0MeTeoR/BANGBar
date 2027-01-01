@@ -1906,13 +1906,7 @@ impl App {
             bar_core::config::SwitcherDesktops::Current => false,
             bar_core::config::SwitcherDesktops::All => true,
         };
-        let stacked: Vec<isize> = st
-            .wins
-            .iter()
-            .filter(|w| st.cfg.switcher.show_minimized || !w.minimized)
-            .map(|w| w.hwnd)
-            .filter(|h| everywhere || !wins::elsewhere(*h))
-            .collect();
+        let stacked: Vec<isize> = st.wins.iter().filter(|w| st.cfg.switcher.show_minimized || !w.minimized).map(|w| w.hwnd).filter(|h| everywhere || !wins::elsewhere(*h)).collect();
         let mut list = by_use(&stacked, &self.recent);
         if same {
             let app = self.recent.first().and_then(|h| st.owner.get(h));

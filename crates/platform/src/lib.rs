@@ -25,6 +25,7 @@ pub mod indicator;
 pub mod jumps;
 pub mod keyboard;
 pub mod keys;
+pub mod logon;
 pub mod media;
 pub mod net;
 pub mod night;

@@ -1637,7 +1637,8 @@ fn agents(l: &mut List) {
     let found: Vec<Maker> = [Maker::OpenBot, Maker::T3, Maker::OpenCode, Maker::Copilot].into_iter().filter(|m| here(*m)).collect();
     for by in found.iter().copied() {
         let on = cfg.ai.with(by);
-        let all = || st.agents.iter().flatten().filter(|a| a.by == by);
+        let crew = st.crew();
+        let all = || crew.iter().filter(|a| a.by == by);
         let (n, busy) = (all().count(), all().filter(|a| a.phase == Phase::Working).count() as u64);
         let sub = match (on, n) {
             (false, _) => tr("Nothing is read").to_string(),

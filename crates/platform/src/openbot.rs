@@ -26,9 +26,9 @@ SELECT a.agent_id, json_extract(a.agent_json, '$.name'), json_extract(a.agent_js
       AND NOT EXISTS (SELECT 1 FROM projection_thread_activities q WHERE q.thread_id = t.thread AND q.activity_type = 'prompt.resolved'
         AND json_extract(q.payload_json, '$.requestId') = json_extract(p.payload_json, '$.requestId'))) END
 FROM projection_agents a LEFT JOIN turns t ON t.agent = a.agent_id AND t.nth = 1 ORDER BY a.sort_order";
-/// Since midnight here, which the database keeps in UTC.
+/// Since `?1`. The SQLite of Windows does not know local time.
 const TODAY: &CStr = c"
-WITH day AS (SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', 'localtime', 'start of day', 'utc') AS began)
+WITH day AS (SELECT strftime('%Y-%m-%dT%H:%M:%fZ', ?1, 'unixepoch') AS began)
 SELECT (SELECT COUNT(*) FROM projection_turns, day WHERE status = 'completed' AND completed_at >= began),
   (SELECT SUM(COALESCE(json_extract(tokens_json, '$.uncachedInput'), 0) + COALESCE(json_extract(tokens_json, '$.output'), 0))
     FROM agent_usage_records, day WHERE occurred_at >= began)";
@@ -42,7 +42,9 @@ pub fn read(root: &Path) -> Option<(Vec<Agent>, Today)> {
     let marker = crate::util::read(root.join("openbot-run-marker-v1.json"));
     let agents = agents(&db, "", marker.is_none_or(|m| bar_core::agents::beats(&m, crate::util::now())))?;
     // These are extras: without them the agents are still worth showing.
-    let sums = db.rows(TODAY, 0).and_then(|r| r.into_iter().next()).unwrap_or_default();
+    let now = crate::util::now();
+    let midnight = now - crate::util::to_local(now).rem_euclid(86400);
+    let sums = db.rows(TODAY, midnight).and_then(|r| r.into_iter().next()).unwrap_or_default();
     let sum = |i: usize| sums.get(i).and_then(|s| s.parse().ok()).unwrap_or(0);
     let next = db.rows(ROUTINE, 0).and_then(|r| r.into_iter().next()).and_then(|r| Some((r[0].parse().ok()?, r[1].clone())));
     Some((agents, Today { done: sum(0), tokens: sum(1), next }))

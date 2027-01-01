@@ -176,13 +176,16 @@ mod tests {
             agent("idle", Phase::Idle, Maker::OpenBot),
             agent("works", Phase::Working, Maker::OpenBot),
             agent("asks", Phase::Question, Maker::OpenBot),
-            agent("stopped", Phase::Idle, Maker::Copilot),
+            agent("over", Phase::Done, Maker::Copilot),
+            agent("goes on", Phase::Working, Maker::Copilot),
+            Agent { project: "openbot-profile-a1".into(), ..agent("helper", Phase::Working, Maker::Copilot) },
             agent("left behind", Phase::Done, Maker::T3),
         ]);
         let names = |v: Vec<&Agent>| v.iter().map(|a| a.title.clone()).collect::<Vec<_>>().join(" ");
-        assert_eq!(names(st.crew()), "asks works done idle");
+        assert_eq!(names(st.crew()), "asks works goes on done idle");
         st.cfg.ai.busy = true;
-        assert_eq!(names(on_bar(&st)), "asks works");
+        assert_eq!(names(on_bar(&st)), "asks works goes on");
+        st.cfg.ai.toggle(Maker::Copilot);
         // The pill and the icons of apps stay quiet unless they are to tell.
         assert!(st.busy_agents().is_empty());
         st.cfg.ai.toggle(Maker::OpenBot);

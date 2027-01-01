@@ -1532,8 +1532,10 @@ impl State {
     /// Of T3 Code something can be left on a PC that it is gone from.
     pub fn crew(&self) -> Vec<&Agent> {
         let here = |by: Maker| self.cfg.ai.with(by) && (by != Maker::T3 || self.t3().is_some());
-        // A thread that was stopped is no news, but somebody in OpenBot stays even while idle.
-        let mut all: Vec<_> = self.agents.iter().flatten().filter(|a| here(a.by) && (a.phase != Phase::Idle || a.by == Maker::OpenBot)).collect();
+        // An agent of OpenBot is somebody who stays. Elsewhere it is a thread, and there are many that were over long ago.
+        // OpenBot lets GitHub Copilot and OpenCode work in folders of its own, and then speaks for them itself.
+        let goes_on = |a: &Agent| (a.phase == Phase::Working || a.phase.waits()) && !a.project.starts_with("openbot-profile");
+        let mut all: Vec<_> = self.agents.iter().flatten().filter(|a| here(a.by) && (a.by == Maker::OpenBot || goes_on(a))).collect();
         all.sort_by_key(|a| match a.phase {
             p if p.waits() => 0,
             Phase::Working => 1,

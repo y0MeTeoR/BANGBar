@@ -24,6 +24,8 @@ those who use Bar: what they will notice, in plain words.
 ### Corrigé
 
 - Les notifications dans un coin de l'écran s'affichent aussi quand la pilule n'est pas sur la barre, et se ferment quand on clique dessus.
+- La barre ne revient plus par-dessus Chrome en plein écran quand un panneau de Bar s'ouvre au-dessus.
+- Un panneau ouvert au clavier reçoit toujours ce que vous tapez, même si vous tapez tout de suite.
 
 ## 0.8.3
 

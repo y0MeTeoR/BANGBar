@@ -19,6 +19,7 @@ pub mod files;
 mod gpu;
 mod headset;
 pub mod hotspot;
+pub mod hub;
 pub mod image;
 pub mod indicator;
 pub mod jumps;

@@ -1,7 +1,7 @@
 # Changes
 
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
-those who use Smooth: what they will notice, in plain words.
+those who use Bar: what they will notice, in plain words.
 
 ## 0.7.1
 
@@ -14,12 +14,12 @@ those who use Smooth: what they will notice, in plain words.
 ## 0.7.0
 
 Nearly all of this was proposed, sent in or reported by you: 773 pull requests and 563 issues were gone through for it. Most of what is new
-is off until you switch it on, so Smooth looks as before, and the settings have a search field to find it.
+is off until you switch it on, so Bar looks as before, and the settings have a search field to find it.
 
 ### In short
 
 - The bar can stand upright at the left or the right edge, has a left and a right end next to its middle, and can be one strip of glass.
-- Smooth speaks 40 languages. Arabic and Persian are laid out from right to left.
+- Bar speaks 40 languages. Arabic and Persian are laid out from right to left.
 - The battery in percent, the batteries of Bluetooth devices, an island for the graphics card, and a compact form of everything that is
   measured.
 - The pill can show the words of the song, a finished download, Caps Lock and a reminder before an event.
@@ -28,7 +28,7 @@ is off until you switch it on, so Smooth looks as before, and the settings have 
 - Virtual desktops on the bar, touch everywhere, and more ways to use Alt+Tab.
 - Text from a picture, QR codes for links, and a clipboard list that is encrypted on the disk.
 - A calendar panel, a second calendar such as the lunar one, a stopwatch, and the weather hour by hour.
-- Settings can go into a file for another PC, there is a version for ARM, and Smooth calms down while Windows saves energy.
+- Settings can go into a file for another PC, there is a version for ARM, and Bar calms down while Windows saves energy.
 - The taskbar of Windows should no longer flash on a second screen, and maximized windows follow when the bar moves.
 - It is still one file of 4 MB, and does next to nothing while nothing happens.
 
@@ -37,8 +37,8 @@ is off until you switch it on, so Smooth looks as before, and the settings have 
 - The settings have a search field, and what stood on long pages has pages of its own.
 - Settings can be kept in a file and loaded from one, under Settings → Privacy. A change you make to `config.toml` yourself is taken over at
   once.
-- Smooth can be installed from Settings → General, so that it is in Start and under Installed apps.
-- There is a version for PCs with an ARM processor, `smooth-arm64.exe`. It updates itself like the other one.
+- Bar can be installed from Settings → General, so that it is in Start and under Installed apps.
+- There is a version for PCs with an ARM processor, `bar-arm64.exe`. It updates itself like the other one.
 - Pointing at the preview of a window can show the window whole. Switch it on under Settings → Apps and windows → "Peek at windows".
 - Drag a file onto an app and rest there: its window comes forward, or its windows to choose from, so that you can drop the file.
 - The pill can show every new song for a moment, also while the bar is hidden. Switch it on under Settings → Home panel → Music.
@@ -109,19 +109,19 @@ is off until you switch it on, so Smooth looks as before, and the settings have 
 - Count with days in the search: "today + 90" or "24.12. - today".
 - Buttons for your documents, downloads and pictures beside the power button of Start (off).
 - An app you never use can be hidden from Start. The search still finds it.
-- If you prefer them, the Start menu of Windows and its search can stay in use while Smooth does the rest (off).
+- If you prefer them, the Start menu of Windows and its search can stay in use while Bar does the rest (off).
 - Copy the text in a picture: from the card of a screenshot, or from the menu of a picture in the clipboard list. Windows reads it on your
   computer.
 - A copied link can be shown as a QR code for your phone, and a copied colour can be copied as rgb or hsl from its menu.
 - Forget copied things after a day, a week or a month, and choose how many are remembered: 50, 150 or 500 (Settings → Privacy).
 - New notifications can show on a card in a corner of the screen instead of in the pill, and with several screens you choose which one tells
   (Settings → Notifications).
-- Smooth can hide the banners of Windows, so that nothing shows twice. Calls, alarms and reminders keep theirs. Off by default.
+- Bar can hide the banners of Windows, so that nothing shows twice. Calls, alarms and reminders keep theirs. Off by default.
 - Notifications and login codes can also show over a video or a game in full screen. Off by default.
 - The pill can say so when a window flashes, for messengers that do nothing else when somebody writes. Off by default.
 - A stopwatch, next to the timer in Home.
 - A timer can ring when the time is up, and offers five more minutes. Choose which quick timers Home has, and whether a break follows focus.
-- Smooth can remind you 5 to 60 minutes before an event. When the event has a video call, the pill has a button to join it.
+- Bar can remind you 5 to 60 minutes before an event. When the event has a video call, the pill has a button to join it.
 - A click on the clock can open a calendar of its own, with the whole month and the events of the day (Settings → Islands).
 - The weather shows seven days with the chance of rain, the hours of the day you click, the UV index and the next sunrise or sunset. Air
   quality can be switched on.
@@ -153,8 +153,8 @@ is off until you switch it on, so Smooth looks as before, and the settings have 
 - A small arrow on the bar can open the other icons in the background, instead of quick settings (Settings → Islands, off).
 - A slider for the shadows under Settings → Appearance, from as they were down to none at all.
 - A slider for the corners, from round to square, and a choice for the border of the glass: off, normal or clearer.
-- Animations can be on or off in Smooth, whatever Windows is set to.
-- While Windows saves energy, Smooth does too: the glass is made from the wallpaper, movements are calmer, and nothing keeps moving. Can be
+- Animations can be on or off in Bar, whatever Windows is set to.
+- While Windows saves energy, Bar does too: the glass is made from the wallpaper, movements are calmer, and nothing keeps moving. Can be
   switched to always or never.
 - Contrast themes of Windows are followed: their colours, plain backgrounds, and outlines around cards, buttons and fields.
 - A window that is minimised goes to its icon on the bar, and comes back out of it.
@@ -175,14 +175,14 @@ is off until you switch it on, so Smooth looks as before, and the settings have 
   limits, off by default).
 - On the bar, choose between one ring, a ring for each account, numbers, numbers with the symbol of the service, or its name. A right click
   on the island changes it too.
-- Smooth can ask Claude Code and Codex themselves how much is left, so the numbers stay right without a terminal. It starts them hidden, for
+- Bar can ask Claude Code and Codex themselves how much is left, so the numbers stay right without a terminal. It starts them hidden, for
   a moment, now and then, and never touches your sign-in (off by default).
 - Several accounts of Claude Code each show their own limits, named after the folder they are kept in.
 - The spending limit of Claude Enterprise shows with the sum that is left.
 - Services you pay by use can show what is left in money, such as "$12.40 left". The answers of DeepSeek and OpenRouter to a question for
   the balance work as they are; the key stays with your own script.
 - Limits that Orca keeps on this PC can be shown (off by default).
-- What `agy usage --json` of Antigravity prints can be saved to a file and shown. Smooth does not start it, because Google does not want
+- What `agy usage --json` of Antigravity prints can be saved to a file and shown. Bar does not start it, because Google does not want
   other programs to.
 - With many accounts, the panel can put those of one service together in short lines (off by default).
 - The pill can tell when a session of GitHub Copilot or OpenCode is done or has a question, and a click opens it. OpenChamber is included
@@ -209,7 +209,7 @@ is off until you switch it on, so Smooth looks as before, and the settings have 
 - 22 more languages: Bahasa Indonesia, Català, Dansk, Eesti, Hrvatski, Latviešu, Lietuvių, Nederlands, Norsk bokmål, Română, Slovenčina,
   Slovenščina, Srpski, Suomi, Svenska, Ελληνικά, Български, Қазақша, Українська, हिन्दी, বাংলা and ไทย. Appointments and timers are
   understood in each of them.
-- Smooth speaks Arabic and Persian, which makes 40 languages. In both, everything is laid out from right to left: the bar, all panels, menus
+- Bar speaks Arabic and Persian, which makes 40 languages. In both, everything is laid out from right to left: the bar, all panels, menus
   and fields. Clocks, codes, pictures and the keys of the player stay as they are.
 - Numbers are written with the digits that Windows uses in your region.
 - Quick entries, timers and sums understand Arabic and Persian words, digits and signs.
@@ -244,8 +244,8 @@ is off until you switch it on, so Smooth looks as before, and the settings have 
 - The town search takes a state or a country after the name.
 - A calendar can be up to 32 MB. One that is larger says so instead of staying empty.
 - A calendar can also be a file on this PC, such as one exported from Outlook.
-- Smooth does less while nothing changes, during a game and while the screen is off.
-- Smooth starts on a fresh Windows, without anything else to install. In the Xbox mode of Windows the bar stays off the screen.
+- Bar does less while nothing changes, during a game and while the screen is off.
+- Bar starts on a fresh Windows, without anything else to install. In the Xbox mode of Windows the bar stays off the screen.
 - The size is a slider now, from 70 to 150 %, instead of four steps.
 - The settings say so when an island finds no room on your screen.
 - Islands can be dragged while the settings are open.
@@ -261,7 +261,7 @@ is off until you switch it on, so Smooth looks as before, and the settings have 
   lasts.
 - The search in the settings says in which section a result is.
 - With floating panels switched off, the panels of the islands grow out of them, too.
-- Win+E and the folders in Smooth open with the file manager you use, if it has registered itself for folders.
+- Win+E and the folders in Bar open with the file manager you use, if it has registered itself for folders.
 - A right click on another app goes straight to its menu, without a click to close the first one.
 - The highlight glides over the gaps between two rows instead of going out and coming back.
 - The pill keeps its width while it shows the volume, so the islands beside it stay where they are.
@@ -274,10 +274,10 @@ is off until you switch it on, so Smooth looks as before, and the settings have 
 - Text that looks like an access key or a private key is no longer remembered when you copy it. Can be switched off under Settings →
   Privacy.
 - The space key, or a click on the picture, shows a copied thing with all the room there is.
-- Smooth stays quiet while your screen is shared, recorded or shown by a projector. Can be switched off under Settings → Notifications.
+- Bar stays quiet while your screen is shared, recorded or shown by a projector. Can be switched off under Settings → Notifications.
 - The notifications of one app are together in Home: the newest shows, and a click on the number lists the rest.
 - An app that wants your attention is much easier to spot on the bar.
-- When focus ends, Smooth says who wrote in the meantime.
+- When focus ends, Bar says who wrote in the meantime.
 - A file can be taken off the recent ones with a right click. The file itself stays.
 - The settings say how to add holidays to the calendar.
 - A click beside Alt+Tab closes it without switching.
@@ -305,9 +305,9 @@ is off until you switch it on, so Smooth looks as before, and the settings have 
 - Updates are fetched only from the address of the release; no other program is asked for them any more.
 - A click on a notification can no longer open a search on another computer or a troubleshooter of Windows.
 - The clipboard list and every picture that is copied from now on are encrypted on the disk for your Windows account. What is there already is
-  kept, but an older version of Smooth would start with an empty list.
+  kept, but an older version of Bar would start with an empty list.
 - A picture dragged from a web page onto the pill is kept as a picture, not only as its address.
-- The README says what Smooth can see of keys, sound, the screen and the files of other programs.
+- The README says what Bar can see of keys, sound, the screen and the files of other programs.
 - Better words in Spanish, Italian, French, Russian, Czech, Japanese, Korean, Chinese and Vietnamese, closer to the ones Windows uses.
 - French sets a colon apart, writes "1er" for the first of a month and sizes in Ko, Mo and Go. Percent signs stand apart where a language
   wants it.
@@ -318,8 +318,8 @@ is off until you switch it on, so Smooth looks as before, and the settings have 
 
 ### Fixed
 
-- Smooth no longer keeps Windows writing to the disk while there are notifications. That could be gigabytes within minutes.
-- The taskbar of Windows should no longer flash on a second screen, and it comes back in full, whatever happened to Smooth. If it still flashes
+- Bar no longer keeps Windows writing to the disk while there are notifications. That could be gigabytes within minutes.
+- The taskbar of Windows should no longer flash on a second screen, and it comes back in full, whatever happened to Bar. If it still flashes
   for you, tell us how your screens are set up.
 - Pressing Win over a game or a program that runs as administrator opens our Start instead of the one of Windows, or both.
 - Games that take the whole screen for themselves no longer minimize right after they start.
@@ -328,7 +328,7 @@ is off until you switch it on, so Smooth looks as before, and the settings have 
 - Two apps with the same launcher no longer share a button, and a pinned app no longer gets a second one when it is opened.
 - With a hidden bar at the top, the close button of a maximized window can be clicked again.
 - Maximized windows no longer end up below the bar after Explorer was restarted.
-- Windows that are maximized already always follow when Smooth starts or ends and when the bar moves to another edge. At times Windows left them
+- Windows that are maximized already always follow when Bar starts or ends and when the bar moves to another edge. At times Windows left them
   as they were: with a gap at the edge, or under the bar.
 - Panels and menus open where their island is going to be, not where it was a moment ago.
 - After a menu of the bar closes you can go on typing in the window you were in, and a click on an app brings its window back also when it was
@@ -337,7 +337,7 @@ is off until you switch it on, so Smooth looks as before, and the settings have 
   backwards every time.
 - The power mode in quick settings is the one Windows uses, and changing it works.
 - "Sleep" works on computers with Modern Standby. We could not try this one ourselves, so tell us if it still does nothing.
-- Smooth looks at the microphones far less often, so security programs should stop asking about it. The camera icon works again on newer
+- Bar looks at the microphones far less often, so security programs should stop asking about it. The camera icon works again on newer
   versions of Windows.
 - Covers that were missing, such as those of Amazon Music, are shown, and a click on a song opens its player also when that only sits in the
   tray.
@@ -349,7 +349,7 @@ is off until you switch it on, so Smooth looks as before, and the settings have 
   Codes that look like a year are found, and a phone number is not taken for one.
 - Notifications you cleared stay away after the next start. Those that showed "{title}" show their words, and a click no longer opens a
   different one.
-- Events that repeat are on the right days, also around the change to summer or winter time, and a very full calendar no longer makes Smooth
+- Events that repeat are on the right days, also around the change to summer or winter time, and a very full calendar no longer makes Bar
   slow.
 - A timer of ".5h" takes half an hour and not five.
 - "1h 30" and "1:30:00" work as timers too, and a button starts what you typed.
@@ -360,14 +360,14 @@ is off until you switch it on, so Smooth looks as before, and the settings have 
 - The calculator takes capital letters and `ln(e)`, and gives no answer to sums that divide by zero on the way.
 - The colours and the wallpaper in the pill follow at once when the wallpaper changes.
 - The last two icons missing on Windows 10 are there.
-- Smooth goes on looking for updates after you switched that on. It looked only once.
+- Bar goes on looking for updates after you switched that on. It looked only once.
 - The date and the clock stand on one line. At 100 % the clock could be a pixel lower.
 - Wi-Fi networks with other than plain English letters in their name can be joined.
 - The switches for Wi-Fi and Bluetooth no longer jump back for a moment after a click.
 - Headphones count as connected only when sound can reach them.
 - The glass of the bar no longer flashes when something opens above it.
 - Windows' question whether a program may make changes comes to the front, instead of waiting behind other windows.
-- Smooth starts with Windows again after its file was moved.
+- Bar starts with Windows again after its file was moved.
 - White tray icons turn dark on light glass, so that they can be seen.
 - When the picture you chose as the icon of an app is gone, the app has its own icon again, and shortcuts to programs without an icon show
   that of their window.
@@ -383,7 +383,7 @@ is off until you switch it on, so Smooth looks as before, and the settings have 
 - An app that is hidden from the bar shows again when you pin it from Start or the search.
 - File Explorer can be pinned and started also where Windows leaves it out of its list of apps.
 - On versions of Windows before 24H2 the load of the processor was a few percent below what the Task Manager shows.
-- A timer goes on after you sign out, restart Windows or Smooth ends in another way.
+- A timer goes on after you sign out, restart Windows or Bar ends in another way.
 - The words next to the pointer follow what they tell about, such as the speed in the tray icon of a VPN.
 - Pinned, hidden and sorted tray icons are known again after a restart, also those of programs that number their icon anew at every start.
 - Programs whose tray icon is missing are asked for it again when you open quick settings or the tray panel.
@@ -415,14 +415,14 @@ is off until you switch it on, so Smooth looks as before, and the settings have 
 
 ### New
 
-- Smooth speaks 16 languages: English, Czech, German, Spanish, French, Italian, Hungarian, Polish, Portuguese, Vietnamese, Turkish,
+- Bar speaks 16 languages: English, Czech, German, Spanish, French, Italian, Hungarian, Polish, Portuguese, Vietnamese, Turkish,
   Russian, Japanese, Korean, and Chinese in both ways of writing. It follows the language of Windows, or the one you choose under
   Settings → General.
-- "Dentist tomorrow 3pm" works in all of them, and so does a timer. Smooth also understands the languages of the keyboards you have
+- "Dentist tomorrow 3pm" works in all of them, and so does a timer. Bar also understands the languages of the keyboards you have
   installed.
 - A button in the corner shows the desktop, and a second click brings your windows back. Turn on "Show desktop" under Settings → Bar →
   Islands. It can be dragged along the bar like the others.
-- Win and Alt+Tab can open Smooth in full-screen games too. They follow what you chose under Settings → Shortcuts.
+- Win and Alt+Tab can open Bar in full-screen games too. They follow what you chose under Settings → Shortcuts.
 - Win+N opens the notifications, Win+Ctrl+V the volume of each app, and Ctrl+Esc opens Start.
 - The clipboard list has a button that clears everything you did not keep, and buttons to copy, keep and delete on the chosen row.
 - The limits of Claude can come from the Claude app, without Claude Code. Choose it under Settings → AI limits.
@@ -442,20 +442,20 @@ is off until you switch it on, so Smooth looks as before, and the settings have 
 - Panels leave the disks and the power settings alone until something shows them, so they open faster.
 - Search finds names with more accents without typing them, and knows more kinds of web addresses.
 - Chinese, Japanese and Korean text is drawn inside the field while you compose it.
-- Removing Smooth leaves nothing behind that it added elsewhere.
-- The language no longer depends on your region. With Windows in English, Smooth is in English.
+- Removing Bar leaves nothing behind that it added elsewhere.
+- The language no longer depends on your region. With Windows in English, Bar is in English.
 
 ### Fixed
 
 - The Start menu of Windows should no longer open together with ours. That happened with games like Counter-Strike 2, on a busy PC, and
   next to PowerToys. If it still does for you, tell us in which game.
 - Start opens only when Win was pressed alone, not after a longer shortcut.
-- The taskbar of Windows hides also when Smooth starts before it. A restart of Explorer is no longer held up, and icons in the background
+- The taskbar of Windows hides also when Bar starts before it. A restart of Explorer is no longer held up, and icons in the background
   come back after it.
 - With space reserved for the bar, windows end where it begins again.
 - The bar stays while the menu of an icon in the background is open. Their menus open next to them, and a double click reaches them.
 - Notifications of Windows make their sound again.
-- Smooth joins WPA3 and older WPA networks, and keeps a saved network when joining fails.
+- Bar joins WPA3 and older WPA networks, and keeps a saved network when joining fails.
 - The brightness of a laptop screen is right on battery, and quick settings notice the charger and waking up.
 - Previews of windows come back after the graphics driver was reset.
 - A window closed in Alt+Tab no longer leaves a gap, and a last row that is not full stands in the middle.
@@ -504,7 +504,7 @@ More than fifty people made this version. For the languages, thank you @AlexBrin
 - Another tab or another page of the settings changes only what is new, and the rest no longer blinks. Changing a colour or a size no
   longer takes you back to the top of the page.
 - Icons in the notification area are sharp.
-- A picture of the wallpaper stands in for the glass on Windows 10, and the icons there are no longer empty boxes. Smooth is still made
+- A picture of the wallpaper stands in for the glass on Windows 10, and the icons there are no longer empty boxes. Bar is still made
   for Windows 11.
 
 ### Fixed
@@ -515,7 +515,7 @@ More than fifty people made this version. For the languages, thank you @AlexBrin
 - The bar comes back over maximized windows that draw their own title bar.
 - Programs that dim the screen or draw on it no longer make the bar go away.
 - Alt+Tab goes to the previous window even when the pointer lies over another one.
-- Turning off the bar on other screens no longer crashes Smooth when the settings are open on one of them.
+- Turning off the bar on other screens no longer crashes Bar when the settings are open on one of them.
 - A laptop beside a bigger screen has its brightness back, and a screen that cannot be dimmed no longer dims another one.
 - Events made in other time zones show at the right time. Events on weekdays stay away from the weekend, and those that give their length
   have one.
@@ -536,7 +536,7 @@ Most of this was made by people who joined in since the last version. Thank you 
 - Icons of programs in the background stay in the list. Some of them, Proton VPN for one, were gone after a moment.
 - Windows of programs that run as administrator come back when you click them on the bar.
 - Pins keep the order they have on the Windows taskbar, also when some of the programs are open already.
-- Smooth no longer closes right after its start on some versions of Windows when there are a few notifications.
+- Bar no longer closes right after its start on some versions of Windows when there are a few notifications.
 - The bar no longer waits for the Windows taskbar to answer. That could make it hang, most of all on older versions of Windows 11.
 - Events that repeat every month show all their dates, and "the second Tuesday" or "the last working day" are understood.
 
@@ -588,7 +588,7 @@ The first version to download, and the first that can replace itself with the ne
 
 ### New
 
-- Smooth looks for new versions. The pill says when there is one, a click shows what is new, and one more click brings it. If the
+- Bar looks for new versions. The pill says when there is one, a click shows what is new, and one more click brings it. If the
   new version does not start, the old one takes its place again.
 - Windows can be moved by dragging their preview out of the bar, also to another screen.
 - The agents of T3 Code can speak up in the pill when they need an answer. It is off until you switch it on under Notifications.

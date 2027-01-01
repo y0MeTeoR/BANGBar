@@ -4,11 +4,11 @@ use super::home::ago;
 use crate::icons::BIG;
 use crate::state::*;
 use crate::ui::*;
-use smooth_compose::{Align, TextStyle};
-use smooth_core::i18n::{pair, plural, tr};
-use smooth_core::qr::Code;
-use smooth_core::stash::{Sort, StashItem, StashKind};
-use smooth_core::{rect, Rect};
+use bar_compose::{Align, TextStyle};
+use bar_core::i18n::{pair, plural, tr};
+use bar_core::qr::Code;
+use bar_core::stash::{Sort, StashItem, StashKind};
+use bar_core::{rect, Rect};
 
 const PAD: f32 = 18.0;
 const TOP: f32 = 44.0;
@@ -240,7 +240,7 @@ pub fn title(i: &StashItem) -> String {
 /// A few words more.
 pub fn about(i: &StashItem) -> String {
     match &i.kind {
-        StashKind::Image(_) => i.picture.map_or(String::new(), |p| smooth_core::i18n::together(format!("{} × {}", p.w, p.h))),
+        StashKind::Image(_) => i.picture.map_or(String::new(), |p| bar_core::i18n::together(format!("{} × {}", p.w, p.h))),
         StashKind::Code { from, .. } => tr("Code from {}").replace("{}", from),
         StashKind::Text(t) => match t.chars().filter(|c| !c.is_whitespace()).count() {
             n if n > 60 && i.link().is_none() => plural(n as u64, "character", "characters"),
@@ -340,12 +340,12 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
         StashKind::Text(t) => match i.color() {
             Some(col) => {
                 ui.p.fill(a, 12.0, col);
-                let ink = if col.luminance() > 0.4 { smooth_core::color::Color::BLACK } else { smooth_core::color::Color::WHITE };
+                let ink = if col.luminance() > 0.4 { bar_core::color::Color::BLACK } else { bar_core::color::Color::WHITE };
                 ui.p.verbatim(|| ui.center(t.trim(), a, 22.0, 600, ink));
             }
             None if i.link().is_some() => {
                 let (t, w) = (t.trim(), a.w - 24.0);
-                let code = smooth_core::qr::code(t).filter(|_| st.peek);
+                let code = bar_core::qr::code(t).filter(|_| st.peek);
                 let h = ui.p.height(t, 12.5, 400, w).min(if code.is_some() { 36.0 } else { 120.0 });
                 // For the camera of a phone, so as large as there is room for.
                 let mark = if code.is_some() { (a.h - 16.0 - 24.0 - 4.0 - h).clamp(72.0, 300.0) } else { 72.0 };
@@ -393,7 +393,7 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
 }
 /// A QR code, dark on light in every look: some cameras want it that way.
 fn squares(ui: &Ui, q: &Code, a: Rect) {
-    use smooth_core::color::Color;
+    use bar_core::color::Color;
     // With the empty edge that belongs to it.
     let k = a.w / (q.size + 8) as f32;
     ui.p.fill(a, 14.0, Color::WHITE);
@@ -411,7 +411,7 @@ fn squares(ui: &Ui, q: &Code, a: Rect) {
     }
 }
 /// A picture as large as fits, but a small one is not blown up much.
-fn framed(ui: &Ui, b: &smooth_compose::Bitmap, a: Rect) {
+fn framed(ui: &Ui, b: &bar_compose::Bitmap, a: Rect) {
     let (w, h) = (b.w as f32, b.h as f32);
     let k = (a.w / w).min(a.h / h).min(2.0);
     let r = a.center((w * k).round(), (h * k).round());

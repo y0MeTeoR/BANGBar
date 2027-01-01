@@ -138,7 +138,7 @@ mod tests {
             &link,
             "https://a.example/reset?password=1&next=token",
             "550e8400-e29b-41d4-a716-446655440000",
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  smooth.exe",
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  bar.exe",
             "DE89 3704 0044 0532 0130 00",
             "someone@mail.example",
             r"C:\Users\Someone\Documents\password manager.docx",

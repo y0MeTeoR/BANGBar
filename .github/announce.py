@@ -6,8 +6,8 @@ import re
 import sys
 import urllib.request
 
-REPO = "https://github.com/fursonek/smooth"
-PICTURE = "https://raw.githubusercontent.com/fursonek/smooth/main/docs/images/dark.jpg"
+REPO = "https://github.com/fursonek/bar"
+PICTURE = "https://raw.githubusercontent.com/fursonek/bar/main/docs/images/dark.jpg"
 SIGNS = {"In short": "⭐", "New": "✨", "Better": "💫", "Fixed": "🔧"}
 # More than this many points of one kind are a wall of text; the rest is behind a button.
 MOST = 8
@@ -41,7 +41,7 @@ def message(tag, notes):
     line = {"type": 14, "divider": True, "spacing": 1}
     parts = [
         {"type": 12, "items": [{"media": {"url": PICTURE}, "description": "The bar, the home panel, quick settings and Start"}]},
-        text(f"# 🎉 Smooth {version}\nAlready using it? The pill offers the new version by itself."),
+        text(f"# 🎉 Bar {version}\nAlready using it? The pill offers the new version by itself."),
     ]
     room = 3300
     all = sections(notes)

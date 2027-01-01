@@ -1,6 +1,6 @@
 //! Where pictures come from. A key is an app id, a path, or one of these prefixes.
-use smooth_platform::image::Pixels;
-use smooth_platform::{apps, image, vault, wins};
+use bar_platform::image::Pixels;
+use bar_platform::{apps, image, vault, wins};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 
 /// Pixels of an app icon; depends on how fine the screens are.

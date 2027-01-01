@@ -6,18 +6,18 @@ use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
 use crate::win;
-use smooth_core::agents::Maker;
-use smooth_core::config::{Island, Several, Tool, Tools};
-use smooth_core::edit::TextBox;
-use smooth_core::i18n::tr;
-use smooth_core::layout::Seat;
-use smooth_core::removal::Remove;
-use smooth_core::start::{StartPins, Tile};
-use smooth_core::stash::StashKind;
-use smooth_core::store::{OwnEvent, Todo};
-use smooth_core::toast::Click;
-use smooth_core::{feeds, quickadd, rect, Rect};
-use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
+use bar_core::agents::Maker;
+use bar_core::config::{Island, Several, Tool, Tools};
+use bar_core::edit::TextBox;
+use bar_core::i18n::tr;
+use bar_core::layout::Seat;
+use bar_core::removal::Remove;
+use bar_core::start::{StartPins, Tile};
+use bar_core::stash::StashKind;
+use bar_core::store::{OwnEvent, Todo};
+use bar_core::toast::Click;
+use bar_core::{feeds, quickadd, rect, Rect};
+use bar_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 
@@ -139,7 +139,7 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (floats(&self.st, &w) || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from = (floats(&self.st, &w) || matches!(w, What::Widget(bar_core::config::Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -170,7 +170,7 @@ impl App {
             Act::Playing(id) => {
                 let own: Vec<(isize, &str)> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| (w.hwnd, w.title.as_str())).collect();
                 let song = self.st.track.as_ref().map_or("", |t| &t.title);
-                self.bring(&id, smooth_core::tasks::playing(song, &own, self.st.active));
+                self.bring(&id, bar_core::tasks::playing(song, &own, self.st.active));
             }
             Act::One(id, w) => self.turn_to(&self.st.icon_of(&id, w), &[w]),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
@@ -415,14 +415,14 @@ impl App {
                 let session = self.st.agents.iter().flatten().find(|a| a.id == id && a.by != Maker::T3);
                 let shows = self.st.app_by(Maker::OpenCode).filter(|_| session.is_some_and(|a| a.by == Maker::OpenCode));
                 if let Some(app) = shows {
-                    self.act(Act::Url(smooth_platform::opencode::link(&app.name, &id)), at);
+                    self.act(Act::Url(bar_platform::opencode::link(&app.name, &id)), at);
                 } else if let Some(a) = session {
                     let (window, title) = (self.st.window(a).map(|w| w.hwnd), a.title.clone());
                     match window {
                         Some(h) => self.act(Act::Window(h), at),
                         None => self.say(tr("Its window was not found"), &title),
                     }
-                } else if let Some(link) = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::link(&r, &id)) {
+                } else if let Some(link) = bar_platform::agents::root().and_then(|r| bar_platform::agents::link(&r, &id)) {
                     self.act(Act::Url(link), at);
                 }
             }
@@ -488,13 +488,13 @@ impl App {
                 let port = self.st.cfg.phone.port;
                 let token = &self.st.cfg.phone.token;
                 let text = format!(
-                    "URL: http://{host}:{port}/notify\nHeader: X-Smooth-Token: {token}\nBody JSON: {{\"app\":\"iPhone\",\"title\":\"Test\",\"body\":\"Hello from Tailscale\"}}"
+                    "URL: http://{host}:{port}/notify\nHeader: X-Bar-Token: {token}\nBody JSON: {{\"app\":\"iPhone\",\"title\":\"Test\",\"body\":\"Hello from Tailscale\"}}"
                 );
                 clipboard::write(self.link_host(), &clipboard::Clip::Text(text));
                 self.say(tr("iPhone & Tailscale"), tr("Setup copied to clipboard"));
             }
             Act::RegenPhoneToken => {
-                let tok = smooth_platform::tailscale::generate_token();
+                let tok = bar_platform::tailscale::generate_token();
                 self.set(|c| c.phone.token = tok);
                 self.say(tr("iPhone & Tailscale"), tr("New token generated"));
             }
@@ -895,7 +895,7 @@ impl App {
     }
     /// The window of it that comes first, or a new one.
     pub fn bring_any(&mut self, id: &str) {
-        self.bring(id, smooth_core::tasks::to_show(&self.windows_behind(id), self.st.active));
+        self.bring(id, bar_core::tasks::to_show(&self.windows_behind(id), self.st.active));
     }
     /// Bring back a program that runs without a window: a click on its icon in the notification area. If nothing comes of
     /// it, it is started like any other.
@@ -916,7 +916,7 @@ impl App {
         let all = of(&|o| o == id);
         if all.is_empty() {
             // A browser does not say which of its profiles it was.
-            return of(&|o| smooth_core::tasks::is_profile(o, id));
+            return of(&|o| bar_core::tasks::is_profile(o, id));
         }
         all
     }
@@ -951,7 +951,7 @@ impl App {
         let (link, name, profile) = (self.link.clone(), self.st.app_name(&id), self.st.profile(&id).cloned());
         util::thread("open", move || {
             let opened =
-                if let Some((program, own)) = profile.map(|p| p.start()) { util::run(&program, &smooth_core::tasks::arguments(&own, &files), false) } else { apps::open_files(&id, &exe, &files) };
+                if let Some((program, own)) = profile.map(|p| p.start()) { util::run(&program, &bar_core::tasks::arguments(&own, &files), false) } else { apps::open_files(&id, &exe, &files) };
             if !opened {
                 link.send(crate::jobs::Msg::NotOpened(name));
             }
@@ -1081,7 +1081,7 @@ impl App {
                 clear(self);
             }
             Field::Calc => {
-                if let Some(val) = smooth_core::calc::eval(&text, false, false) {
+                if let Some(val) = bar_core::calc::eval(&text, false, false) {
                     let formatted = if (val - val.round()).abs() < 1e-9 && val.abs() < 1e15 {
                         format!("{}", val.round() as i64)
                     } else {
@@ -1142,7 +1142,7 @@ impl App {
             }
             Field::Calendar => {
                 let from = text.trim().trim_matches('"').to_string();
-                if let Some(url) = smooth_core::feeds::calendar(&from).or_else(|| smooth_core::feeds::calendar_file(&from)) {
+                if let Some(url) = bar_core::feeds::calendar(&from).or_else(|| bar_core::feeds::calendar_file(&from)) {
                     clear(self);
                     self.set_field(None);
                     self.set(|c| {
@@ -1200,7 +1200,7 @@ impl App {
     }
 
     /// The colour under the pointer, and the click that takes it.
-    pub fn picked(&mut self, p: Option<(smooth_core::color::Color, i32, i32, bool)>) {
+    pub fn picked(&mut self, p: Option<(bar_core::color::Color, i32, i32, bool)>) {
         self.shown.picker = None;
         self.dirty |= topic::VIEW;
         let Some((c, x, y, taken)) = p else { return };

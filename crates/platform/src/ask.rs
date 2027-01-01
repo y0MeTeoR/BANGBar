@@ -103,7 +103,7 @@ mod tests {
         Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32").join(name)
     }
     fn folder(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("smooth-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bar-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }

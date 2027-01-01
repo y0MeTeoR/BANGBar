@@ -200,7 +200,7 @@ mod tests {
     #[test]
     fn reads_titles() {
         let two = |a: &str, b: &str| (a.to_string(), b.to_string());
-        assert_eq!(about("id: 1\ncwd: C:\\work\\notes\nname: Dark theme\nrepository: me/smooth\n"), two("Dark theme", "smooth"));
+        assert_eq!(about("id: 1\ncwd: C:\\work\\notes\nname: Dark theme\nrepository: me/bar\n"), two("Dark theme", "bar"));
         assert_eq!(about("cwd: C:\\work\\notes\\\nuser_named: false\n"), two("notes", ""));
         assert_eq!(about("name: |-\n  Fix the bar\n  and more\ncwd: /a/b"), two("Fix the bar", "b"));
         assert_eq!(about("name: \"a: \\\"b\\\"\""), two("a: \"b\"", ""));

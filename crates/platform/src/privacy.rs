@@ -102,7 +102,7 @@ impl Eyes {
         let seen = Watched::default();
         let report: IMFSensorActivitiesReportCallback = Report { seen: seen.clone(), changed: Box::new(changed) }.into();
         unsafe {
-            // Not a part of every Windows, and Smooth has to start without it.
+            // Not a part of every Windows, and Bar has to start without it.
             let find = |lib: PCWSTR, name: PCSTR| GetProcAddress(LoadLibraryExW(lib, None, LOAD_LIBRARY_SEARCH_SYSTEM32)?, name).ok_or_else(Error::from_thread);
             let startup: Startup = std::mem::transmute(find(w!("mfplat.dll"), s!("MFStartup"))?);
             let create: Create = std::mem::transmute(find(w!("mfsensorgroup.dll"), s!("MFCreateSensorActivityMonitor"))?);

@@ -2,7 +2,7 @@
 //! own until the button is let go. That happens on another thread, so that ours goes on living and
 //! can move the picture: Windows itself draws one only over programs that ask for it.
 use crate::jobs::{Link, Msg};
-use smooth_platform::util::{cursor, thread};
+use bar_platform::util::{cursor, thread};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Duration;
 use windows::core::*;
@@ -52,7 +52,7 @@ pub fn start(link: &Link, load: Load) -> bool {
     let eyes = link.clone();
     let run = move || unsafe {
         if let Load::Files(all) = &load {
-            all.iter().for_each(|f| smooth_platform::vault::lend(f));
+            all.iter().for_each(|f| bar_platform::vault::lend(f));
         }
         let ole = OleInitialize(None);
         let me = GetCurrentThreadId();

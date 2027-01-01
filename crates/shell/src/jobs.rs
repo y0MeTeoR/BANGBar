@@ -1,20 +1,20 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
 use crate::ask::{self, Audience, Outcome, Who};
-use smooth_core::agents::{Agent, Maker};
-use smooth_core::color::Color;
-use smooth_core::config::{Ai, Config, Tool};
-use smooth_core::date::{self, Date};
-use smooth_core::feeds::{self, Town, Weather};
-use smooth_core::i18n::tr;
-use smooth_core::ics::{self, Event};
-use smooth_core::lyrics::{self, Song};
-use smooth_core::removal::Remove;
-use smooth_core::stash::{is_shot, read_text, Picture, StashKind};
-use smooth_core::usage::{self, Plan};
-use smooth_platform as os;
-use smooth_platform::image::Pixels;
-use smooth_platform::util::{data_dir, hwnd, thread, to_local};
-use smooth_platform::Post;
+use bar_core::agents::{Agent, Maker};
+use bar_core::color::Color;
+use bar_core::config::{Ai, Config, Tool};
+use bar_core::date::{self, Date};
+use bar_core::feeds::{self, Town, Weather};
+use bar_core::i18n::tr;
+use bar_core::ics::{self, Event};
+use bar_core::lyrics::{self, Song};
+use bar_core::removal::Remove;
+use bar_core::stash::{is_shot, read_text, Picture, StashKind};
+use bar_core::usage::{self, Plan};
+use bar_platform as os;
+use bar_platform::image::Pixels;
+use bar_platform::util::{data_dir, hwnd, thread, to_local};
+use bar_platform::Post;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -44,7 +44,7 @@ pub static DOCUMENTS: Turn = Turn(AtomicU64::new(0));
 /// Everything that arrives from other threads. A number in front is the turn it belongs to.
 pub enum Msg {
     /// What is pinned in the Start menu of Windows, if it tells.
-    StartPins(Option<Vec<smooth_core::tasks::Shortcut>>),
+    StartPins(Option<Vec<bar_core::tasks::Shortcut>>),
     Key(os::keys::Key),
     Track(Option<os::media::Track>),
     Players(Vec<os::media::Player>),
@@ -88,7 +88,7 @@ pub enum Msg {
     /// An app with that name could not open what was dropped on it.
     NotOpened(String),
     /// To be pinned to the bar behind that app, or first of all.
-    Dropped(Vec<smooth_core::tasks::Shortcut>, Option<String>),
+    Dropped(Vec<bar_core::tasks::Shortcut>, Option<String>),
     /// A file that could not be written.
     NotSaved(PathBuf),
     Icon(String, Option<Pixels>),
@@ -100,7 +100,7 @@ pub enum Msg {
     /// Something was written in our own folder, by us or by somebody else.
     DataChanged,
     /// What is pinned to the Windows taskbar.
-    Pins(Vec<smooth_core::tasks::Shortcut>),
+    Pins(Vec<bar_core::tasks::Shortcut>),
     Name(String, String),
     Recent(Vec<(String, String)>),
     /// The last files of the app whose menu was opened.
@@ -269,7 +269,7 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, shot: bool) -> Option<Copied> {
         Err(_) => {
             let b = png.map_or_else(|| os::image::png(p), |b| Ok(b.to_vec())).ok()?;
             let n = b.len();
-            smooth_core::store::write_atomic(&path, &os::vault::seal(b)).ok()?;
+            bar_core::store::write_atomic(&path, &os::vault::seal(b)).ok()?;
             n
         }
     };
@@ -334,7 +334,7 @@ pub fn apps(link: &Link, folders: bool) {
         fn key(a: &os::apps::App) -> (&str, &str) {
             (&a.id, &a.name)
         }
-        let shortcuts = smooth_core::tasks::steam_shortcuts(v.iter().map(key), games.iter().map(key));
+        let shortcuts = bar_core::tasks::steam_shortcuts(v.iter().map(key), games.iter().map(key));
         for (g, shortcut) in games.into_iter().zip(shortcuts) {
             // Keep the Start shortcut and let the manifest supply the game folder.
             if let Some(i) = shortcut {
@@ -346,7 +346,7 @@ pub fn apps(link: &Link, folders: bool) {
                 v.push(g);
             }
         }
-        v.sort_by_cached_key(|a| smooth_core::search::plain(&a.name));
+        v.sort_by_cached_key(|a| bar_core::search::plain(&a.name));
         // A newer scan has started in the meantime.
         if APPS.load(SeqCst) == turn {
             link.send(Msg::Apps(v));
@@ -482,11 +482,11 @@ pub fn songs(link: &Link, key: String, url: String) {
 }
 pub fn towns(link: &Link, name: &str) {
     // It knows `zh`, but not `zh-tw`.
-    let lang = smooth_core::i18n::language_code().split('-').next().unwrap_or("en");
+    let lang = bar_core::i18n::language_code().split('-').next().unwrap_or("en");
     let (link, turn, names) = (link.clone(), TOWNS.next(), feeds::town_names(name));
     thread("towns", move || {
         let ask = |name: &String| {
-            let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=50&language={lang}&name={}", smooth_core::search::encode(name));
+            let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=50&language={lang}&name={}", bar_core::search::encode(name));
             Some(feeds::towns(&os::web::get(&url).ok()?, name)).filter(|t| !t.is_empty())
         };
         link.send(Msg::Towns(turn, names.iter().find_map(ask).unwrap_or_default()));
@@ -514,7 +514,7 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
             } else {
                 match os::web::get_up_to(u, LARGEST) {
                     Ok(t) if ics::whole(&t) => {
-                        let _ = smooth_core::store::write_atomic(&copy, t.as_bytes());
+                        let _ = bar_core::store::write_atomic(&copy, t.as_bytes());
                         t
                     }
                     _ => std::fs::read_to_string(&copy).unwrap_or_default(),
@@ -573,8 +573,8 @@ pub fn agents(link: &Link, by: Maker) {
     let link = link.clone();
     thread("agents", move || {
         let (all, files) = match by {
-            Maker::T3 => (os::agents::root().and_then(|r| os::agents::read(&r)).map(|r| smooth_core::agents::agents(&r, by)), vec![]),
-            Maker::OpenCode => (os::opencode::database().and_then(|f| os::opencode::read(&f)).map(|r| smooth_core::agents::agents(&r, by)), vec![]),
+            Maker::T3 => (os::agents::root().and_then(|r| os::agents::read(&r)).map(|r| bar_core::agents::agents(&r, by)), vec![]),
+            Maker::OpenCode => (os::opencode::database().and_then(|f| os::opencode::read(&f)).map(|r| bar_core::agents::agents(&r, by)), vec![]),
             Maker::Copilot => os::copilot::root().map(|r| os::copilot::read(&r)).map_or((None, vec![]), |(all, files)| (Some(all), files)),
         };
         link.send(Msg::Agents(by, all, files));
@@ -610,7 +610,7 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
     if cfg.claude {
         // An account nobody has used for a month is probably gone.
         let recent = os::util::now() - 30 * 86400;
-        let told = smooth_core::store::claude_files(&data_dir()).into_iter().filter_map(|(account, f)| usage::claude_of(&account, &os::util::read(&f)?, age(&f)?));
+        let told = bar_core::store::claude_files(&data_dir()).into_iter().filter_map(|(account, f)| usage::claude_of(&account, &os::util::read(&f)?, age(&f)?));
         all.extend(told.filter(|p| p.id == "claude" || p.seen > recent));
         all.extend(app.and_then(claude_app));
         all.extend(ask::known(Who::Claude).0.filter(|_| cfg.ask_claude));
@@ -794,7 +794,7 @@ pub fn wallpaper(link: &Link, screens: Vec<(isize, i32, i32, i32, i32)>, blur: b
             let k = SMALL / w.max(h).max(1) as f32;
             let p = os::wallpaper::pixels(&now, ((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1));
             if small.is_empty() {
-                accent = smooth_core::color::accent(&p.rgba());
+                accent = bar_core::color::accent(&p.rgba());
             }
             small.push((id, p));
             if blur {
@@ -855,7 +855,7 @@ mod tests {
 
     #[test]
     fn claude_app_file_finds_msix_and_picks_newest() {
-        let base = std::env::temp_dir().join(format!("smooth-claude-test-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("bar-claude-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let local = base.join("Local");
         let roaming = base.join("Roaming");
@@ -880,7 +880,7 @@ mod tests {
     }
     #[test]
     fn looks_at_orca_again_when_it_wrote_something() {
-        let f = std::env::temp_dir().join(format!("smooth-orca-{}.json", std::process::id()));
+        let f = std::env::temp_dir().join(format!("bar-orca-{}.json", std::process::id()));
         let used = |used: i64, secs: u64| {
             std::fs::write(&f, format!(r#"{{"series":{{"local|codex|default|weekly":{{"points":[[100,{used},500]]}}}}}}"#)).unwrap();
             orca((std::time::UNIX_EPOCH + Duration::from_secs(secs), f.clone()))[0].windows[0].used

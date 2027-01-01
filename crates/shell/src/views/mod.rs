@@ -15,7 +15,7 @@ pub mod widgets;
 
 use crate::state::*;
 use crate::ui::{Ctx, Ui};
-use smooth_compose::painter::Shared;
+use bar_compose::painter::Shared;
 
 /// Parts of the state. A view is painted again only when one of its parts changed.
 pub mod topic {
@@ -57,7 +57,7 @@ pub mod topic {
 
 /// What a surface is called, for those who cannot see it.
 pub fn title(st: &State, w: &What) -> String {
-    use smooth_core::i18n::tr;
+    use bar_core::i18n::tr;
     match w {
         What::Home => tr("Home").into(),
         What::Player => tr("Music").into(),
@@ -73,7 +73,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Windows(id) => st.app_name(id),
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
         What::Settings(_) => tr("Settings").into(),
-        What::Welcome(_) => smooth_core::APP.into(),
+        What::Welcome(_) => bar_core::APP.into(),
         What::Switcher => tr("Switch windows").into(),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
         What::Menu(Menu::End(p)) => menu::ending(st, p),
@@ -88,12 +88,13 @@ pub fn title(st: &State, w: &What) -> String {
 }
 
 pub fn topics(w: &What) -> u32 {
-    use smooth_core::config::Island as I;
+    use bar_core::config::Island as I;
     use topic::*;
     match w {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS | KEYBOARD | WEATHER,
         What::Island(I::Status) => CLOCK | SECOND | NET | SOUND | POWER | WEATHER | PRIVACY | KEYBOARD,
-        What::Island(I::Tray) | What::Widget(I::Tray) => TRAY | ICONS,
+        What::Island(I::Tray) | What::Widget(I::Tray) | What::Island(I::Shelf) => TRAY | ICONS,
+        What::Island(I::Batteries) => NET,
         What::Island(I::ShowDesktop) => 0,
         What::Island(I::Desktops) => APPS,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
@@ -161,7 +162,7 @@ pub fn change(old: &Key, new: &Key) -> Change {
 }
 
 pub fn key(st: &State, w: &What, monitor: isize) -> Key {
-    use smooth_core::config::Island as I;
+    use bar_core::config::Island as I;
     let (shell, content) = match w {
         What::Island(I::Pill) => (
             match st.pill(monitor) {
@@ -230,15 +231,15 @@ pub fn flows(a: &What, b: &What) -> bool {
     matches!((a, b), (What::Tip(a), What::Tip(b)) if swatch(a).is_some() && swatch(b).is_some())
 }
 /// A tip that names a colour shows it too.
-fn swatch(t: &str) -> Option<smooth_core::color::Color> {
-    t.starts_with('#').then(|| smooth_core::color::Color::parse(t)).flatten()
+fn swatch(t: &str) -> Option<bar_core::color::Color> {
+    t.starts_with('#').then(|| bar_core::color::Color::parse(t)).flatten()
 }
 
 /// Corner radius of glass of that size.
 pub fn radius(st: &State, what: &What, (w, h): (f32, f32)) -> f32 {
     let round = match what {
         What::Island(_) => (w.min(h) / 2.0).min(24.0),
-        What::Menu(_) | What::Widget(smooth_core::config::Island::Tray) => 18.0,
+        What::Menu(_) | What::Widget(bar_core::config::Island::Tray) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
         What::Widget(_) | What::Weather | What::Calendar | What::Windows(_) | What::Note => 24.0,
@@ -300,7 +301,7 @@ mod tests {
     use super::*;
     #[test]
     fn only_the_list_changes_under_the_same_chrome() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let look = bar_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         let home = key(&st, &What::Home, 0);
         st.tab = Tab::Todo;
@@ -310,7 +311,7 @@ mod tests {
         assert_eq!(change(&todo, &key(&st, &What::Home, 0)), Change::InPlace);
         assert_eq!(change(&key(&st, &What::Settings(Page::General), 0), &key(&st, &What::Settings(Page::Look), 0)), Change::Content);
         let clips = key(&st, &What::Clips, 0);
-        st.sort = smooth_core::stash::Sort::Pictures;
+        st.sort = bar_core::stash::Sort::Pictures;
         assert_eq!(change(&clips, &key(&st, &What::Clips, 0)), Change::Content);
         let start = key(&st, &What::Start, 0);
         st.start_folder = Some(1);
@@ -321,13 +322,13 @@ mod tests {
         let tip = |t: &str| What::Tip(t.into());
         assert_eq!(change(&key(&st, &tip("12 MB/s"), 0), &key(&st, &tip("13 MB/s"), 0)), Change::InPlace);
         assert!(flows(&tip("#ff0000"), &tip("#ff0011")) && !flows(&tip("One icon"), &tip("Another")));
-        let pill = |st: &State, monitor| key(st, &What::Island(smooth_core::config::Island::Pill), monitor);
+        let pill = |st: &State, monitor| key(st, &What::Island(bar_core::config::Island::Pill), monitor);
         st.track = Some(crate::state::tests::track("player", true));
         let plain = pill(&st, 1);
         st.keys = Some(Keys { monitor: 1, width: 200.0, hold: false });
         assert_eq!((change(&plain, &pill(&st, 1)), change(&plain, &pill(&st, 2))), (Change::Content, Change::InPlace));
         // The words take the place of the title, and that of the next line is no news.
-        let line = |at| smooth_core::lyrics::Line { at, text: "La".into() };
+        let line = |at| bar_core::lyrics::Line { at, text: "La".into() };
         st.lyrics = Some([line(0.0), line(1.0)].into());
         let words = pill(&st, 2);
         assert_eq!((change(&plain, &words), change(&words, &pill(&st, 1))), (Change::Content, Change::Content));

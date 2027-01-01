@@ -1,7 +1,7 @@
 # The film
 
-Half a minute about Smooth, and a short silent loop for the top of a page. Everything you see is drawn by code:
-the program paints its own views (`smooth --render layers`), and `src/stage.py` puts them on glass.
+Half a minute about Bar, and a short silent loop for the top of a page. Everything you see is drawn by code:
+the program paints its own views (`bar --render layers`), and `src/stage.py` puts them on glass.
 
 ## Building it
 

@@ -61,7 +61,7 @@ pub struct Finger {
     doing: Doing,
     y: f32,
     at: Instant,
-    /// Units per second, smoothed.
+    /// Units per second, averaged.
     speed: f32,
 }
 impl Finger {

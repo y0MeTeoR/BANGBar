@@ -1,6 +1,6 @@
 //! The graphics cards, by the counters Windows keeps for those of every maker.
 use crate::counters::Counters;
-use smooth_core::gpu::{engine, memory_of, Choice, Engines, Load};
+use bar_core::gpu::{engine, memory_of, Choice, Engines, Load};
 use windows::core::GUID;
 use windows::Wdk::Graphics::Direct3D::*;
 use windows::Win32::Foundation::LUID;

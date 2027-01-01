@@ -31,7 +31,7 @@ for q in range(4):
     ST_ += [
         (a, 'pill-music'),
         (a + STEP, 'pill-toast'),
-        (a + 2 * STEP, (lambda a: lambda t: 'pill-volume:0.%d' % (30 + 3 * round(smooth(clamp((t - a - 2 * STEP - 0.35) / 1.3)) * 14)))(a)),
+        (a + 2 * STEP, (lambda a: lambda t: 'pill-volume:0.%d' % (30 + 3 * round(bar(clamp((t - a - 2 * STEP - 0.35) / 1.3)) * 14)))(a)),
     ]
     pw_.to(a, 200).to(a + STEP, 395).to(a + 2 * STEP, 238)
     ph_.to(a, 46).to(a + STEP, 62).to(a + 2 * STEP, 46)
@@ -63,7 +63,7 @@ def draw(s, t, k):
     B_.content(s, m, t, th)
     s.shade(FLAT, 960, 425, 760, 230, 0.42)
     f = font(118, 600)
-    w_ = f.getlength('Smooth')
+    w_ = f.getlength('Bar')
     q = 132.0
     x = 960 - (q + 34 + w_) / 2
     g = 10.0
@@ -81,7 +81,7 @@ def draw(s, t, k):
             shade=0.8,
             fill=(*TILE[i], 1.0),
         )
-    s.say(FLAT, 'Smooth', x + q + 34, 430 + 41, 118, WHITE, shadow=0.3)
+    s.say(FLAT, 'Bar', x + q + 34, 430 + 41, 118, WHITE, shadow=0.3)
 
 
 def both(s, t):

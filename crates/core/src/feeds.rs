@@ -282,7 +282,7 @@ mod tests {
     }
     #[test]
     fn reads_local_calendar_files() {
-        let path = std::env::temp_dir().join(format!("smooth-calendar-{}.ics", std::process::id()));
+        let path = std::env::temp_dir().join(format!("bar-calendar-{}.ics", std::process::id()));
         std::fs::write(&path, "BEGIN:VCALENDAR\nEND:VCALENDAR\n").unwrap();
         let text = path.to_str().unwrap();
         let absolute = std::path::absolute(&path).unwrap();
@@ -295,7 +295,7 @@ mod tests {
     }
     #[test]
     fn links_to_calendar_files_may_be_escaped() {
-        let dir = std::env::temp_dir().join(format!("smooth-calendar-links-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bar-calendar-links-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let link = |name: &str| format!("file:///{}/{name}", dir.to_str().unwrap().replace('\\', "/"));
         for (name, written) in [("Đà Nẵng #100%.ics", "%C4%90%C3%A0%20N%E1%BA%B5ng%20%23100%25.ics"), ("Work #1.ics", "Work #1.ics"), ("100%.ics", "100%.ics"), ("a%20b.ics", "a%20b.ics")] {

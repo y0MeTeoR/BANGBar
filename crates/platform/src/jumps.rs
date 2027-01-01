@@ -1,6 +1,6 @@
 //! Reads the lists that programs hand to the taskbar for the menu of their button.
 use crate::util::{reg_u32, take};
-use smooth_core::jumps::{file_name, Group, Jump};
+use bar_core::jumps::{file_name, Group, Jump};
 use std::path::Path;
 use windows::core::*;
 use windows::Win32::Foundation::PROPERTYKEY;

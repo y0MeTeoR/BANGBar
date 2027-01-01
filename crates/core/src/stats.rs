@@ -91,7 +91,7 @@ fn launcher(exe: &str) -> bool {
         "dllhost.exe",
         "taskhostw.exe",
         "system",
-        "smooth.exe",
+        "bar.exe",
     ];
     ALL.iter().any(|l| name(exe).eq_ignore_ascii_case(l))
 }
@@ -180,7 +180,7 @@ mod tests {
     }
     #[test]
     fn what_a_launcher_starts_is_an_app_of_its_own() {
-        for launcher in [r"C:\Windows\Explorer.EXE", "svchost.exe", r"C:\Programs\Smooth\smooth.exe"] {
+        for launcher in [r"C:\Windows\Explorer.EXE", "svchost.exe", r"C:\Programs\Bar\bar.exe"] {
             assert_eq!(list([sample(10, 1, launcher, 0.0, 10), sample(20, 10, "app.exe", 0.5, 20)], &[]), [is("app.exe", 0.5, 20), is(launcher, 0.0, 10)]);
         }
         // So is whatever has a window.
@@ -214,12 +214,12 @@ mod tests {
     }
     #[test]
     fn nothing_windows_or_the_bar_need_can_be_ended() {
-        let may = |exe: &str, window| may_end(&Process { exe: exe.into(), window, ..Default::default() }, r"C:\Windows", r"D:\Smooth\smooth.exe");
+        let may = |exe: &str, window| may_end(&Process { exe: exe.into(), window, ..Default::default() }, r"C:\Windows", r"D:\Bar\bar.exe");
         assert!(may(r"C:\Programs\Editor.exe", false) && may(r"c:\windows\System32\mspaint.exe", true));
         for no in [r"C:\WINDOWS\System32\audiodg.exe", "MsMpEng.exe", "System"] {
             assert!(!may(no, false), "{no}");
         }
-        for never in [r"C:\Windows\explorer.exe", r"C:\Windows\System32\ApplicationFrameHost.exe", r"C:\Old\Smooth.exe"] {
+        for never in [r"C:\Windows\explorer.exe", r"C:\Windows\System32\ApplicationFrameHost.exe", r"C:\Old\Bar.exe"] {
             assert!(!may(never, true), "{never}");
         }
     }

@@ -1,4 +1,4 @@
-# How Smooth works
+# How Bar works
 
 This is the map: what the parts are, which rules hold them together, and the reasons that cannot be read from the code.
 
@@ -266,9 +266,9 @@ goes, and a screenshot that nobody took flies back into the pill.
    one, programs that change the keyboard layout stop working. A property on each window says what was done and what it was like before.
 2. The guard process waits for the main one to end, for whatever reason, and puts it back. It is started by an intermediate process that ends at once,
    so it does not belong to the process tree of the main one and “End process tree” does not reach it.
-   If Explorer is down at that moment, the guard keeps trying for ten minutes. After a crash it starts Smooth again, but not when it
+   If Explorer is down at that moment, the guard keeps trying for ten minutes. After a crash it starts Bar again, but not when it
    crashed within a minute, and not after the third crash in a row with less than an hour between them. Then the taskbar stays with Windows.
-3. If both die, the next start (or `smooth --restore`) finds the file.
+3. If both die, the next start (or `bar --restore`) finds the file.
 4. The release does not go back up the stack after a panic, because the code for that made up a third of the program. A thread of ours ends where it
    stands, so one feature stops and the rest goes on; each thread needs a name for that. After a panic on the main one the files are still written and
    the taskbar is given back, then the program ends and the guard does its part (`panicked` in `shell/main.rs`).
@@ -339,7 +339,7 @@ reaches it), whether the pointer called it back, whether something of it is open
   leaving and coming back for every screenshot.
 - The space between an island and the edge belongs to the island. The pointer that called the bar is right there, so it already points at something,
   and the edge is easy to hit.
-- To notice windows that come close, Smooth listens to the end of every move, and to changes of place only from the thread of the window in
+- To notice windows that come close, Bar listens to the end of every move, and to changes of place only from the thread of the window in
   front: listened to globally, they are reported for everything that moves, the pointer included. A look every two seconds catches the rest,
   or every 30 seconds while the screen is off or locked.
 
@@ -416,12 +416,12 @@ wheel is a step there, and so is a whole swipe on a touchpad (`core/wheel.rs`).
 
 ## Notification-area icons
 
-Programs send their icons to the window of class `Shell_TrayWnd`. Smooth has one of the same name in front of Explorer's, reads each request, and
-passes it on unchanged, so Explorer stays up to date and takes over without a gap when Smooth ends. The layout of those requests is
+Programs send their icons to the window of class `Shell_TrayWnd`. Bar has one of the same name in front of Explorer's, reads each request, and
+passes it on unchanged, so Explorer stays up to date and takes over without a gap when Bar ends. The layout of those requests is
 not documented by Microsoft; the notes of the [ManagedShell](https://github.com/cairoshell/ManagedShell) project (Apache-2.0) were the source.
 The parser accepts any bytes without panicking.
 
-What was running before Smooth has sent its icon to Explorer already. Smooth asks for it as Explorer does after a restart, with `TaskbarCreated`: everybody
+What was running before Bar has sent its icon to Explorer already. Bar asks for it as Explorer does after a restart, with `TaskbarCreated`: everybody
 at the start, then those without an icon after 3, 12 and 40 seconds, again whenever Explorer's window was in front of ours for a moment, and when somebody opens the
 panel with the icons. No window is asked more than eight times, so all of this comes to an end. A change to an icon we never heard of, which Explorer accepts, brings the icon too if it says enough.
 
@@ -437,9 +437,9 @@ that screen go right below it. A window the taskbar would show does not have tha
 ## Badges
 
 `ITaskbarList3` in a program looks for the property `TaskbandHWND` on the taskbar and sends what it is told to the window in it, Explorer's list
-of tasks. Ours carries a small window of our own there, `SmoothTasks`, which looks at the badges and passes everything on, so Explorer has them too. Explorer's
-taskbar gets the same property, since some versions of Windows keep it in front of ours. What was there is noted next to it and comes back when Smooth
-ends, and with `taskbar::restore` after a crash; without the noted window nothing is touched. A program that asked before Smooth was there keeps
+of tasks. Ours carries a small window of our own there, `BarTasks`, which looks at the badges and passes everything on, so Explorer has them too. Explorer's
+taskbar gets the same property, since some versions of Windows keep it in front of ours. What was there is noted next to it and comes back when Bar
+ends, and with `taskbar::restore` after a crash; without the noted window nothing is touched. A program that asked before Bar was there keeps
 talking to Explorer until it is started again. How far a program is with something, such as Explorer with a copy, comes the same way.
 
 The numbers of apps from the Store are not sent to any window. They are in the database that notifications are read from, and `badges.rs` waits for
@@ -484,9 +484,9 @@ colour of the text. A service without one has its first letter. Where its progra
 
 Claude Code and Codex can be asked for the numbers of right now (`shell/ask.rs`, two switches, both off at first). Codex is asked through the server it brings
 for editors, `codex app-server`. Claude Code is asked `/usage`, which it answers by itself, with `--safe-mode` so that hooks and plugins stay out of it; if the
-answer ever says that it cost something, it is not asked again until Smooth starts anew. Both only while somebody can see the numbers: at most every ten minutes while the panel is open, every
+answer ever says that it cost something, it is not asked again until Bar starts anew. Both only while somebody can see the numbers: at most every ten minutes while the panel is open, every
 thirty while they are only on the bar, and not when a file has newer ones. `platform/ask.rs` starts them without a window and gives them thirty seconds. They
-live in a job that ends them with everything they started. Neither the keys they sign in with nor the addresses they call are any business of Smooth: a service that has no such
+live in a job that ends them with everything they started. Neither the keys they sign in with nor the addresses they call are any business of Bar: a service that has no such
 command, or whose terms do not allow another program to start it, is left out.
 
 The agents of T3 Code come from its database, `userdata/statev2.sqlite`. It is opened read-only and only for the length of one query (3 ms on a
@@ -520,7 +520,7 @@ screen is only asked when there is something to tell (`platform/privacy.rs`): Wi
 take the picture through it. Those that take it from the graphics card go unnoticed.
 
 All banners of Windows share one window. To hide them, it is moved below the screens each time it shows (`platform/wins.rs`). Windows gives it a new
-place for the next one, so there is nothing to undo, however Smooth ends. A banner with something to answer keeps its place, and so does one that no
+place for the next one, so there is nothing to undo, however Bar ends. A banner with something to answer keeps its place, and so does one that no
 new notification explains.
 
 ## Calendars
@@ -563,10 +563,10 @@ the network island nothing, as the numbers of another connection would only misl
 
 The list of programs in a panel comes from one answer of Windows about all processes, also those that nobody may open, such as the virus scanner.
 `core/stats.rs` counts each to the app it works for, going from parent to parent. A window of its own makes it an app, and so does being started by the
-desktop, by a service or by Smooth. The number of a process that ended is given to a new one, so a parent has to be older than its child.
+desktop, by a service or by Bar. The number of a process that ended is given to a new one, so a parent has to be older than its child.
 
 A click on one of them offers to end it, after a question. By then the list may be old, so a process is ended only if its number still belongs to the one
-that was started at that moment, and never if Windows cannot go on without it. Neither the desktop nor Smooth can be ended there, nor what belongs to
+that was started at that moment, and never if Windows cannot go on without it. Neither the desktop nor Bar can be ended there, nor what belongs to
 Windows, unless it has a window.
 
 ## Uninstalling
@@ -575,34 +575,34 @@ Windows has a list of apps and a list of uninstallers, and nothing that ties one
 version, the program the entry shows as its icon, and the folder. A folder that holds several entries proves nothing, and two entries that fit equally
 well are none. Then, and for everything without an entry, the menu leads to *Installed apps* in the settings of Windows.
 
-Packages are removed by Windows directly, games by Steam, and the rest by their own uninstaller. Quite a few of those ask nothing, so Smooth does, and
+Packages are removed by Windows directly, games by Steam, and the rest by their own uninstaller. Quite a few of those ask nothing, so Bar does, and
 names what the entry says: “Git”, not the “Git Bash” that was clicked. As uninstallers copy themselves elsewhere and end at once, the end of the
 process means nothing. An app counts as gone when its entry is, and only then do its pins go.
 
 ## Updating
 
-`shell/update.rs` does it, `core/release.rs` reads what GitHub says. Smooth looks for a new version 40 seconds after it starts and every six hours, and tells about each
+`shell/update.rs` does it, `core/release.rs` reads what GitHub says. Bar looks for a new version 40 seconds after it starts and every six hours, and tells about each
 version once. It never installs anything by itself.
 
-A release counts if it is neither a draft nor a preview, its number is higher, and it has a file `smooth.exe` in this repository with a
-SHA-256 sum. A program built for ARM64 looks for `smooth-arm64.exe` instead, so neither takes the file of the other. The sum is the one GitHub works
+A release counts if it is neither a draft nor a preview, its number is higher, and it has a file `bar.exe` in this repository with a
+SHA-256 sum. A program built for ARM64 looks for `bar-arm64.exe` instead, so neither takes the file of the other. The sum is the one GitHub works
 out for every uploaded file, and nothing is run before it matches. It guards against a broken download, not against somebody who can publish releases
 here; that would take a signature.
 
 A running program cannot be overwritten, but it can be renamed. So:
 
-1. The download goes next to the program as `smooth.new.exe`, and has to answer `--version` with `Smooth x.y.z`, the version it was announced as.
+1. The download goes next to the program as `bar.new.exe`, and has to answer `--version` with `Bar x.y.z`, the version it was announced as.
    A file for another processor, or one that a virus scanner took away, fails here, while nothing has changed yet.
-2. The program is renamed to `smooth.old.exe`, the new one to `smooth.exe`.
-3. `smooth.old.exe --handover` waits for the running copy to end, starts the new one and watches it for 20 seconds. If it ends badly or has no
+2. The program is renamed to `bar.old.exe`, the new one to `bar.exe`.
+3. `bar.old.exe --handover` waits for the running copy to end, starts the new one and watches it for 20 seconds. If it ends badly or has no
    windows by then, the names are changed back, the old version starts, and says what happened.
-4. The new copy deletes `smooth.old.exe` once that is over.
+4. The new copy deletes `bar.old.exe` once that is over.
 
 So two things have to stay as they are, because older versions rely on them: the name of the file in a release, and the answer to `--version`.
 
 ## Files
 
-In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
+In `%LOCALAPPDATA%\Bar` (or the folder in `BAR_HOME`):
 
 | | |
 |---|---|
@@ -620,14 +620,14 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 ## Trying things
 
-- `smooth --try` starts beside the taskbar and takes no keys.
-- `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
+- `bar --try` starts beside the taskbar and takes no keys.
+- `bar --render <view> out.png [light] [pl|ru] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
   `month`, `calendar`, `notes`, `notes-many`, `note`, `start`, `start-insert`, `start-new-folder`, `start-folders`, `start-folder`, `start-rename`, `search`, `clips`, `clips-pictures`, `clips-large`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `pill-weather`, `pill-music-lyrics`, `lyrics`, `bar-quiet`, `update`, `updating`…
-- `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
+- `bar --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
-- `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.
-- `SMOOTH_SCREEN=1` uses that monitor only, counted from 0; `1,2` uses both. `SMOOTH_TEST=1` is for automatic checks: the program takes neither the focus nor the clipboard.
-- `cargo run -p smooth-platform --example probe -- <part>` prints what the platform layer sees.
+- `BAR_HOME` is the data folder. Two copies with different folders can run at once.
+- `BAR_SCREEN=1` uses that monitor only, counted from 0; `1,2` uses both. `BAR_TEST=1` is for automatic checks: the program takes neither the focus nor the clipboard.
+- `cargo run -p bar-platform --example probe -- <part>` prints what the platform layer sees.
 
 ## Left out on purpose
 

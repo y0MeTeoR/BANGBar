@@ -1,6 +1,6 @@
 //! Custom system cursor support with automatic restoration to the Windows default.
-use smooth_core::color::Color;
-use smooth_core::config::{CursorCfg, CursorStyle};
+use bar_core::color::Color;
+use bar_core::config::{CursorCfg, CursorStyle};
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Graphics::Gdi::{
     CreateBitmap, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,

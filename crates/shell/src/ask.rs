@@ -1,8 +1,8 @@
 //! Asks Claude Code and Codex how much of their limits is used. What they write down by themselves only changes while they are used in a
-//! terminal. They sign in by themselves; Smooth sees percentages and times.
-use smooth_core::usage::{self, Plan, Report};
-use smooth_platform::ask::{talk, Next};
-use smooth_platform::util;
+//! terminal. They sign in by themselves; Bar sees percentages and times.
+use bar_core::usage::{self, Plan, Report};
+use bar_platform::ask::{talk, Next};
+use bar_platform::util;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -131,7 +131,7 @@ fn claude(exe: &Path, dir: &Path, time: Duration) -> Result<Report, Outcome> {
 }
 /// Codex brings a server for programs like editors, which talks through its input and output, one JSON object per line.
 fn codex(exe: &Path, dir: &Path, time: Duration) -> Result<Report, Outcome> {
-    let hello = format!(r#"{{"id":1,"method":"initialize","params":{{"clientInfo":{{"name":"smooth","title":"Smooth","version":"{}"}},"capabilities":null}}}}"#, env!("CARGO_PKG_VERSION"));
+    let hello = format!(r#"{{"id":1,"method":"initialize","params":{{"clientInfo":{{"name":"bar","title":"Bar","version":"{}"}},"capabilities":null}}}}"#, env!("CARGO_PKG_VERSION"));
     let mut answer = None;
     let done = talk(exe, &["app-server"], dir, time, Some(&hello), |line| {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { return Next::Listen };
@@ -151,7 +151,7 @@ fn codex(exe: &Path, dir: &Path, time: Duration) -> Result<Report, Outcome> {
 /// The newest Claude Code on this computer.
 fn find_claude() -> Result<PathBuf, Outcome> {
     newest(claude_places(), |p| {
-        let says = |what| smooth_platform::wins::says(&p.to_string_lossy(), what);
+        let says = |what| bar_platform::wins::says(&p.to_string_lossy(), what);
         // The Claude app is called `claude.exe` too, and would open a window.
         says("ProductName").filter(|n| n == "Claude Code").and_then(|_| version(&says("ProductVersion")?))
     })
@@ -257,7 +257,7 @@ mod tests {
     }
     /// A program that does this, in a folder of its own.
     fn fake(name: &str, script: &str) -> (PathBuf, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("smooth-ask-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bar-ask-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("fake.cmd");

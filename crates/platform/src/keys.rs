@@ -1136,10 +1136,10 @@ mod tests {
     #[derive(Clone, Copy, Debug)]
     enum Order {
         NoRemap,
-        SmoothFirst,
+        BarFirst,
         ToolFirst,
     }
-    const BOTH: [Order; 2] = [Order::SmoothFirst, Order::ToolFirst];
+    const BOTH: [Order; 2] = [Order::BarFirst, Order::ToolFirst];
     /// Types the keys; what the shell was told, and how often the Start menu of Windows would open.
     fn type_keys(order: Order, keys: &[(u16, bool)]) -> (Vec<Key>, usize) {
         let [left, same] = SWAPPED.map(|table| type_on(&table, order, keys));
@@ -1165,7 +1165,7 @@ mod tests {
                 }
                 v
             };
-            if matches!(order, Order::SmoothFirst) && sent != typed {
+            if matches!(order, Order::BarFirst) && sent != typed {
                 assert!(!see(&mut m, typed, false, &system, &mut on).swallow);
             }
             let v = see(&mut m, sent, sent != typed, &system, &mut on);
@@ -1266,7 +1266,7 @@ mod tests {
     #[test]
     fn real_win_and_alt_together_open_nothing() {
         // Also when both are remapped: what one key types, the tool sends for the other.
-        for order in [Order::NoRemap, Order::SmoothFirst, Order::ToolFirst] {
+        for order in [Order::NoRemap, Order::BarFirst, Order::ToolFirst] {
             for keys in [[ALT, LWIN], [LWIN, ALT]] {
                 let [a, b] = keys;
                 assert_eq!(type_keys(order, &chord(&keys)), (vec![], 0), "{order:?} {keys:?}");

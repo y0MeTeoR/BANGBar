@@ -1,9 +1,9 @@
 //! Alt+Tab: live pictures of every window, numbered, filtered by typing.
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::{SwitcherSize, SwitcherStyle};
-use smooth_core::i18n::tr;
-use smooth_core::rect;
+use bar_core::config::{SwitcherSize, SwitcherStyle};
+use bar_core::i18n::tr;
+use bar_core::rect;
 
 const PAD: f32 = 16.0;
 const HEAD: f32 = 32.0;
@@ -397,7 +397,7 @@ mod tests {
         let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
         let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
         for &(hwnd, id, minimized) in windows {
-            st.wins.push(smooth_platform::wins::Win { hwnd, title: "Files".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized, monitor: 0 });
+            st.wins.push(bar_platform::wins::Win { hwnd, title: "Files".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized, monitor: 0 });
             st.owner.insert(hwnd, id.into());
             st.switch.push(hwnd);
         }
@@ -405,7 +405,7 @@ mod tests {
         let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
         let (w, h) = size(st, ctx);
         let mut out = Out::default();
-        let gfx = smooth_compose::Gfx::new().unwrap();
+        let gfx = bar_compose::Gfx::new().unwrap();
         gfx.offscreen(w.ceil() as u32, h.ceil() as u32, 1.0, |p| {
             p.inner(rect(0.0, 0.0, w, h), |p| {
                 let mut ui = Ui::new(p, st, ctx);
@@ -417,7 +417,7 @@ mod tests {
         out
     }
     fn state() -> State {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let look = bar_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         State::new(Default::default(), look)
     }
     #[test]

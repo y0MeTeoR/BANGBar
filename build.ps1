@@ -9,7 +9,7 @@ $ErrorActionPreference = "Stop"
 # Keep all Rust/Cargo/build caches and temp files strictly on B:
 $env:RUSTUP_HOME = "B:\ASH_OUTILS\rust\rustup"
 $env:CARGO_HOME = "B:\ASH_OUTILS\rust\cargo"
-$env:CARGO_TARGET_DIR = "B:\ASH_OUTILS\rust\target\smooth-fork"
+$env:CARGO_TARGET_DIR = "B:\ASH_OUTILS\rust\target\bar-fork"
 $env:TEMP = "B:\ASH_OUTILS\rust\tmp"
 $env:TMP = "B:\ASH_OUTILS\rust\tmp"
 
@@ -50,7 +50,7 @@ try {
     }
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-    $exe = Join-Path $env:CARGO_TARGET_DIR "$Profile\smooth.exe"
+    $exe = Join-Path $env:CARGO_TARGET_DIR "$Profile\bar.exe"
     Write-Host "BUILD_OK: $exe"
     if ($RunTry -and (Test-Path $exe)) {
         & $exe --try

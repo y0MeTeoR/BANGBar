@@ -1,9 +1,9 @@
 //! Small symbols of the services with limits, in one colour. The outlines are those of Simple Icons (simpleicons.org, CC0 1.0), as points on a
 //! grid of 240. The names and logos belong to the services.
 use crate::ui::Ui;
-use smooth_compose::Painter;
-use smooth_core::color::Color;
-use smooth_core::Rect;
+use bar_compose::Painter;
+use bar_core::color::Color;
+use bar_core::Rect;
 
 /// Words in the name of a service, and its outlines: `x y x y;x y`.
 const MARKS: [(&str, &str); 9] = [
@@ -88,7 +88,7 @@ fn outlines(mark: &str, size: f32) -> Vec<Vec<(f32, f32)>> {
 pub fn draw(p: &Painter, maker: &str, r: Rect, col: Color) {
     match known(maker) {
         Some(m) => p.contours(&outlines(m, r.h), r, col),
-        None => p.text(&maker.chars().next().unwrap_or('?').to_uppercase().collect::<String>(), r, Ui::style(r.h, 600, col, smooth_compose::Align::Center)),
+        None => p.text(&maker.chars().next().unwrap_or('?').to_uppercase().collect::<String>(), r, Ui::style(r.h, 600, col, bar_compose::Align::Center)),
     }
 }
 

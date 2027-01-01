@@ -1,11 +1,11 @@
 //! A notification on a card of its own, in a corner of the screen.
 use crate::state::*;
 use crate::ui::*;
-use smooth_compose::painter::Shared;
-use smooth_compose::{Align, TextStyle};
-use smooth_core::color::Color;
-use smooth_core::i18n::{pair, tr};
-use smooth_core::{rect, Rect};
+use bar_compose::painter::Shared;
+use bar_compose::{Align, TextStyle};
+use bar_core::color::Color;
+use bar_core::i18n::{pair, tr};
+use bar_core::{rect, Rect};
 
 const W: f32 = 360.0;
 /// Where the words begin, and how wide they may be.
@@ -20,14 +20,14 @@ pub fn whole(t: &Toast) -> (String, Act) {
     let act = match &t.to {
         To::Sender | To::Flash | To::Timer(_) | To::Event(_) => Act::NoteOpen(t.note.id),
         To::Thread(id) => Act::Agent(id.clone()),
-        To::File(p) if smooth_core::downloads::starts_something(p) => Act::Reveal(p.clone()),
+        To::File(p) if bar_core::downloads::starts_something(p) => Act::Reveal(p.clone()),
         To::File(p) => Act::Url(p.clone()),
         To::Update => Act::Open(What::Update),
     };
     (pair(t.note.whole_sender(), format!("{}. {}", t.note.title, t.note.body)), act)
 }
 /// A right click on it leads to a menu about whoever sent it, if that is not us.
-pub fn about(st: &State, n: &smooth_platform::notify::Note, flash: bool) -> Option<Act> {
+pub fn about(st: &State, n: &bar_platform::notify::Note, flash: bool) -> Option<Act> {
     (!n.aumid.is_empty()).then(|| Act::Open(What::Menu(Menu::Sender(st.sender(n), flash))))
 }
 /// What else can be done about it: the words on the button, what they mean, and how wide it is.
@@ -49,7 +49,7 @@ pub fn face(ui: &mut Ui, t: &Toast, r: Rect) {
     match Color::parse(&n.body) {
         _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
         Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
-        None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
+        None if n.app == bar_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
         None => ui.p.icon(g::BELL, r, 20.0, ui.c.dim),
     }
 }

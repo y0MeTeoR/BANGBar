@@ -1,8 +1,8 @@
 //! Notifications that other apps show.
 use crate::sqlite::Db;
 use crate::Post;
-use smooth_core::looks::{Asks, Looks};
-use smooth_core::toast::{asks, click_named, face, lines, reply, session, source, tag_words, Click, Face, Reply};
+use bar_core::looks::{Asks, Looks};
+use bar_core::toast::{asks, click_named, face, lines, reply, session, source, tag_words, Click, Face, Reply};
 use std::collections::HashSet;
 use std::ffi::CStr;
 use std::fs::File;

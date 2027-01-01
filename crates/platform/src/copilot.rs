@@ -1,8 +1,8 @@
 //! The sessions of GitHub Copilot, its app and its command line alike, from the folder where it keeps
 //! them on this computer. Nothing is written there.
 use crate::util::{ancestry, started};
-use smooth_core::agents::{Agent, Maker};
-use smooth_core::copilot::{about, Session};
+use bar_core::agents::{Agent, Maker};
+use bar_core::copilot::{about, Session};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -112,7 +112,7 @@ fn runner(dir: &Path) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smooth_core::agents::Phase;
+    use bar_core::agents::Phase;
     use std::io::Write;
 
     const START: &str = "{\"type\":\"assistant.turn_start\",\"data\":{},\"id\":\"s\"}\n";
@@ -120,7 +120,7 @@ mod tests {
 
     #[test]
     fn follows_a_session() {
-        let root = std::env::temp_dir().join(format!("smooth-copilot-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("bar-copilot-{}", std::process::id()));
         let dir = root.join("one");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("workspace.yaml"), "name: Dark theme\nrepository: me/notes\n").unwrap();

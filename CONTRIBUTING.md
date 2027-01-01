@@ -1,4 +1,4 @@
-# Changing Smooth
+# Changing Bar
 
 Start with [docs/DESIGN.md](docs/DESIGN.md); it is short and says which rules must hold.
 Questions about the code are welcome in `#development` on [Discord](https://discord.gg/ypYdthMUR6); bugs and changes belong here on GitHub.
@@ -8,11 +8,11 @@ Questions about the code are welcome in `#development` on [Discord](https://disc
 [Rust](https://rustup.rs) and the Visual Studio C++ build tools are all that is needed.
 
 ```
-cargo build -p smooth-shell --profile fast     builds in seconds, runs like the release
-target\fast\smooth.exe --try                   beside your taskbar, no keys taken
+cargo build -p bar-shell --profile fast     builds in seconds, runs like the release
+target\fast\bar.exe --try                      beside your taskbar, no keys taken
 ```
 
-Please use `--try` while working. If you do hide the taskbar and something goes wrong, `smooth --restore` brings it back.
+Please use `--try` while working. If you do hide the taskbar and something goes wrong, `bar --restore` brings it back.
 
 ## Before you send a change
 
@@ -23,7 +23,7 @@ cargo test --workspace
 ```
 
 - Logic belongs in `core`, with a test. A bug that can be tested gets a test that failed before the fix.
-- A change to a view comes with a picture: `smooth --render home out.png`, dark and light, and once with `de` or `ru`, whose texts are
+- A change to a view comes with a picture: `bar --render home out.png`, dark and light, and once with `de` or `ru`, whose texts are
   longer. It also says which texts did not fit.
 - Nothing may run while nothing happens. After a change to timers or animations, look at the processor time of an idle copy.
 - Anything near the taskbar must survive `taskkill /F` at any moment.
@@ -58,7 +58,7 @@ everything the others have. At the top of a file:
   stands between the day and the month ("5 de enero"). `@add_date_joiners` go with a date, but not with other days and times ("no dia 5 de março"),
   and `@add_year` stands behind a year. After one of the `@add_articles` a short name of a day is an ordinary word ("the sun", "la mer"). Leave out what the language does not have.
 
-Look at the result with `smooth --render settings-general out.png de`, and at narrow places such as `quick`, `home`, `settings-bar` and `settings-ai`.
+Look at the result with `bar --render settings-general out.png de`, and at narrow places such as `quick`, `home`, `settings-bar` and `settings-ai`.
 The command names the texts that were cut.
 
 ## Making a release
@@ -68,13 +68,13 @@ The command names the texts that were cut.
 2. Set the same version in `Cargo.toml`, and run `cargo check` so that `Cargo.lock` follows.
 3. Commit, then `git tag vx.y.z` and `git push origin main vx.y.z`.
 
-[The workflow](.github/workflows/release.yml) compares the three, tests, builds, publishes and tells the Discord server. Every copy of Smooth offers the new version within six hours,
+[The workflow](.github/workflows/release.yml) compares the three, tests, builds, publishes and tells the Discord server. Every copy of Bar offers the new version within six hours,
 so try the build before the tag. To take a release back, delete it on GitHub and publish a higher number: nobody goes back to a lower one.
 
 ## Reporting a problem
 
-Say which build of Windows you have (`winver`), how many screens and at what scaling, and whether it also happens with `--try`. If Smooth ended by itself,
-add `%LOCALAPPDATA%\Smooth\crash.txt`.
+Say which build of Windows you have (`winver`), how many screens and at what scaling, and whether it also happens with `--try`. If Bar ended by itself,
+add `%LOCALAPPDATA%\Bar\crash.txt`.
 
 ## Licence
 

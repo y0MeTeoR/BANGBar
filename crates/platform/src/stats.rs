@@ -3,9 +3,9 @@ use crate::counters::Counters;
 use crate::gpu::Cards;
 pub use crate::gpu::Gpu;
 use crate::util::{process_path, text};
-use smooth_core::flow::{Count, Flow};
-use smooth_core::stats::{entries, Entry, Sample};
-pub use smooth_core::stats::{By, Instance, Process};
+use bar_core::flow::{Count, Flow};
+use bar_core::stats::{entries, Entry, Sample};
+pub use bar_core::stats::{By, Instance, Process};
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -31,8 +31,8 @@ pub struct Disk {
 impl Disk {
     /// As Explorer calls it.
     pub fn name(&self) -> String {
-        let label = if self.label.is_empty() { smooth_core::i18n::tr("Disk") } else { &self.label };
-        format!("{label} {}", smooth_core::i18n::together(format!("({}:)", self.letter)))
+        let label = if self.label.is_empty() { bar_core::i18n::tr("Disk") } else { &self.label };
+        format!("{label} {}", bar_core::i18n::together(format!("({}:)", self.letter)))
     }
 }
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -201,7 +201,7 @@ impl Sampler {
         self.process_total = total;
         self.top_at = Some(now);
         let gpu = |all: &[Instance]| self.cards.program(&all.iter().map(|i| i.pid).collect::<Vec<_>>());
-        smooth_core::stats::top(&samples, windows, n, by, gpu)
+        bar_core::stats::top(&samples, windows, n, by, gpu)
     }
     /// All of them at once, also those that cannot be opened: a third of them on a normal computer.
     fn processes(&mut self) -> Vec<Entry> {
@@ -223,10 +223,10 @@ impl Sampler {
     }
 }
 
-/// See [`smooth_core::stats::may_end`].
+/// See [`bar_core::stats::may_end`].
 pub fn may_end(p: &Process) -> bool {
     let (windows, own) = (crate::util::explorer(), std::env::current_exe().unwrap_or_default());
-    smooth_core::stats::may_end(p, windows.trim_end_matches("explorer.exe"), &own.to_string_lossy())
+    bar_core::stats::may_end(p, windows.trim_end_matches("explorer.exe"), &own.to_string_lossy())
 }
 /// End a program and all that works for it. The list it comes from may be old by now. `false` if something is left.
 pub fn end(p: &Process) -> bool {

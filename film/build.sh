@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the film from nothing. Run it in the root of the repository, in Git Bash.
 set -e
-smooth=./target/release/smooth.exe
+bar=./target/release/bar.exe
 mkdir -p film/art film/audio film/layers film/out
 [ -f film/audio/kv-pool.mp3 ] || { echo "The music is missing: see film/README.md"; exit 1; }
 
@@ -13,7 +13,7 @@ root="$(pwd -W)/film"
 layers() {
     name=$1
     shift
-    "$smooth" --render layers "$root/layers/$name" "cover=$root/art/cover.png" "face=$root/art/face.png" "icon=$root/art/notes.png" "$@"
+    "$bar" --render layers "$root/layers/$name" "cover=$root/art/cover.png" "face=$root/art/face.png" "icon=$root/art/notes.png" "$@"
 }
 volume=$(for i in $(seq 30 3 72); do printf 'pill-volume:0.%d ' "$i"; done)
 layers violet accent=#8b7bff scale=4 bar home start \
@@ -37,5 +37,5 @@ for i in 0 1 2; do python film/src/final.py $i 3 film/out; done
 for size in 4k hd; do
     printf "file '%s_%d.mp4'\n" $size 0 $size 1 $size 2 > film/out/$size.txt
     ffmpeg -y -v error -f concat -i film/out/$size.txt -i film/audio/master.wav \
-        -map 0:v -map 1:a -c:v copy -c:a aac -b:a 320k -movflags +faststart -t 29.7 film/out/smooth-$size.mp4
+        -map 0:v -map 1:a -c:v copy -c:a aac -b:a 320k -movflags +faststart -t 29.7 film/out/bar-$size.mp4
 done

@@ -103,8 +103,8 @@ pub fn accent(rgba: &[u8]) -> Option<Color> {
         sum[i].1 += c.g * k;
         sum[i].2 += c.b * k;
     }
-    let smooth = |i: usize| w[i] + 0.6 * (w[(i + 1) % 36] + w[(i + 35) % 36]);
-    let i = (0..36).max_by(|&a, &b| smooth(a).total_cmp(&smooth(b)))?;
+    let bar = |i: usize| w[i] + 0.6 * (w[(i + 1) % 36] + w[(i + 35) % 36]);
+    let i = (0..36).max_by(|&a, &b| bar(a).total_cmp(&bar(b)))?;
     if w[i] < n * 0.004 || w[i] == 0.0 {
         return None;
     }
@@ -171,6 +171,10 @@ pub struct Palette {
 
 impl Palette {
     pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
+        // White or black, as on the Bang mark: no hue taken from the wallpaper.
+        if accent.hsl().1 < 0.08 {
+            return Self::ink(dark, strength);
+        }
         let (h, _, _) = accent.hsl();
         let strength = strength.clamp(0.3, 0.95);
         let on_accent = if accent.contrast(rgb(0x101014)) >= accent.contrast(Color::WHITE) { rgb(0x101014) } else { Color::WHITE };
@@ -222,6 +226,58 @@ impl Palette {
                 tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.35, 0.9), 0.6).alpha((strength + 0.06).min(0.97))),
                 solid: Color::from_hsl(h, 0.16, 0.95),
                 rim: (Color::WHITE.alpha(0.7), Color::WHITE.alpha(0.21)),
+                edge: None,
+                good: rgb(0x16a34a),
+                warn: rgb(0xb45309),
+                bad: rgb(0xdc2626),
+            }
+        }
+    }
+    /// Black glass or white glass. The accent is the other one, so text on a button stays readable.
+    fn ink(dark: bool, strength: f32) -> Self {
+        let strength = strength.clamp(0.3, 0.95);
+        if dark {
+            let base = rgb(0x000000);
+            Self {
+                dark,
+                text: Color::WHITE,
+                dim: Color::WHITE.alpha(0.72),
+                faint: Color::WHITE.alpha(0.52),
+                card: Color::WHITE.alpha(0.06),
+                track: Color::WHITE.alpha(0.14),
+                well: Color::WHITE.alpha(0.05),
+                raised: Color::WHITE.alpha(0.16),
+                glow: Color::WHITE.alpha(0.08),
+                line: Color::WHITE.alpha(0.12),
+                accent: Color::WHITE,
+                on_accent: Color::BLACK,
+                tint: (base.alpha(strength), base.alpha((strength + 0.08).min(0.97))),
+                solid: rgb(0x0a0a0a),
+                rim: (Color::WHITE.alpha(0.22), Color::WHITE.alpha(0.06)),
+                edge: None,
+                good: rgb(0x4ade80),
+                warn: rgb(0xfbbf24),
+                bad: rgb(0xf87171),
+            }
+        } else {
+            let strength = 1.0 - (1.0 - strength) * 0.62;
+            let base = Color::WHITE;
+            Self {
+                dark,
+                text: Color::BLACK,
+                dim: Color::BLACK.alpha(0.68),
+                faint: Color::BLACK.alpha(0.55),
+                card: Color::BLACK.alpha(0.04),
+                track: Color::BLACK.alpha(0.08),
+                well: Color::BLACK.alpha(0.045),
+                raised: Color::WHITE.alpha(0.92),
+                glow: Color::BLACK.alpha(0.05),
+                line: Color::BLACK.alpha(0.10),
+                accent: Color::BLACK,
+                on_accent: Color::WHITE,
+                tint: (base.alpha(strength), rgb(0xf2f2f2).alpha((strength + 0.06).min(0.97))),
+                solid: Color::WHITE,
+                rim: (Color::BLACK.alpha(0.10), Color::BLACK.alpha(0.04)),
                 edge: None,
                 good: rgb(0x16a34a),
                 warn: rgb(0xb45309),
@@ -345,5 +401,13 @@ mod tests {
                 assert!(p.on_accent.contrast(p.accent) > 3.0, "hue {h} dark {dark}: {}", p.on_accent.contrast(p.accent));
             }
         }
+    }
+    #[test]
+    fn white_or_black_stays_the_bang_theme() {
+        let d = Palette::new(true, Color::WHITE, 0.88);
+        assert_eq!((d.accent, d.on_accent, d.text, d.solid), (Color::WHITE, Color::BLACK, Color::WHITE, rgb(0x0a0a0a)));
+        let l = Palette::new(false, Color::BLACK, 0.88);
+        assert_eq!((l.accent, l.on_accent, l.text, l.solid), (Color::BLACK, Color::WHITE, Color::BLACK, Color::WHITE));
+        assert!(d.text.contrast(d.solid) > 7.0 && l.text.contrast(l.solid) > 7.0);
     }
 }

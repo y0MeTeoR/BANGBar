@@ -1,3 +1,4 @@
+float softstep(float a,float b,float x){float t=clamp((x-a)/max(b-a,1e-6),0.,1.);return t*t*(3.-2.*t);}
 // Sheets of silk, one behind another; each has a bright edge and falls off into the dark of the next.
 uniform vec3 pal[6];   // from the depth to the light
 uniform float time, light;
@@ -6,11 +7,11 @@ float wob(float x, float s, float t){
     return .5*sin(x*1.3+s*4.1+t*.21) + .28*sin(x*2.7-s*2.3-t*.17) + .13*sin(x*5.1+s*7.7+t*.13);
 }
 vec3 ramp(float v){
-    v=clamp(v,0.,1.)*5.; int i=int(min(floor(v),4.)); return mix(pal[i],pal[i+1],smoothstep(0.,1.,v-float(i)));
+    v=clamp(v,0.,1.)*5.; int i=int(min(floor(v),4.)); return mix(pal[i],pal[i+1],softstep(0.,1.,v-float(i)));
 }
 // p: 0..1.78 across, 0..1 down
 vec3 silk(vec2 p){
-    vec3 c = mix(ramp(.02), ramp(.16), smoothstep(1.,-.2,p.y+.25*sin(p.x*1.2+.6)));
+    vec3 c = mix(ramp(.02), ramp(.16), softstep(1.,-.2,p.y+.25*sin(p.x*1.2+.6)));
     c += pal[3]*.16*exp(-3.2*length(p-vec2(1.35,.12)));
     const int N=8;
     for(int i=0;i<N;i++){
@@ -27,7 +28,7 @@ vec3 silk(vec2 p){
         float v=mix(.06,.98,body*mix(.38,1.,along))*mix(.78,1.,fold)+.05*f;
         vec3 sheet=ramp(v);
         sheet+=pal[5]*.55*exp(-max(d,0.)/.0045)*along*along; // the lit hem
-        float a=smoothstep(-.0011,.0011,d);
+        float a=softstep(-.0011,.0011,d);
         c=mix(c,sheet,a);
     }
     return c;

@@ -2,11 +2,11 @@
 use super::bar::{greeting, music_color};
 use crate::state::*;
 use crate::ui::*;
-use smooth_compose::Align;
-use smooth_core::date::{countdown, minutes, part, Part};
-use smooth_core::i18n::{capital, pair, tr, weekday_short};
-use smooth_core::stash::StashKind;
-use smooth_core::{rect, Rect};
+use bar_compose::Align;
+use bar_core::date::{countdown, minutes, part, Part};
+use bar_core::i18n::{capital, pair, tr, weekday_short};
+use bar_core::stash::StashKind;
+use bar_core::{rect, Rect};
 
 const W: f32 = 456.0;
 const PAD: f32 = 18.0;
@@ -267,11 +267,11 @@ fn player_target(st: &State, source: &str) -> Option<Act> {
         return None;
     }
     let windows = st.wins.iter().filter_map(|w| Some((st.owner.get(&w.hwnd)?.as_str(), w.aumid.as_str(), w.exe.as_str())));
-    if let Some(id) = smooth_core::tasks::media_owner(source, windows) {
+    if let Some(id) = bar_core::tasks::media_owner(source, windows) {
         return Some(Act::App(id.to_owned()));
     }
     let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
-    let idx = smooth_core::tasks::media_app(source, &apps)?;
+    let idx = bar_core::tasks::media_app(source, &apps)?;
     Some(Act::Launch(st.apps[idx].id.clone()))
 }
 
@@ -308,7 +308,7 @@ fn media(ui: &mut Ui, r: Rect) {
     a.cut_left(14.0);
     let mut top = a.cut_top(40.0);
     if t.sources > 1 {
-        use smooth_platform::media::Cmd;
+        use bar_platform::media::Cmd;
         // With a dot for each, one goes straight to the right one. A long row of them says nothing.
         let dots = if t.sources <= 5 { t.sources } else { 0 };
         let b = top.cut_right((dots as f32 * 13.0).max(30.0));
@@ -368,7 +368,7 @@ fn media(ui: &mut Ui, r: Rect) {
             s.value = v;
         }
     }
-    use smooth_platform::media::Cmd;
+    use bar_platform::media::Cmd;
     transport_keys(ui, keys.cut_left(128.0), t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
     keys.cut_left(18.0);
     loudness(ui, keys, &t.app);
@@ -381,7 +381,7 @@ fn loudness(ui: &mut Ui, mut r: Rect, source: &str) {
     let windows = st.wins.iter().flat_map(|w| [w.aumid.as_str(), st.owner.get(&w.hwnd).map_or("", String::as_str)].map(|id| (id, w.exe.as_str())));
     let programs = windows.chain(app.map(|a| (a.id.as_str(), a.target.as_str())));
     let mixer = &st.sound.sessions;
-    let found = smooth_core::tasks::media_audio(source, mixer.iter().map(|s| s.exe.as_str()), programs, app.map_or("", |a| a.place.trim_end_matches('\\')));
+    let found = bar_core::tasks::media_audio(source, mixer.iter().map(|s| s.exe.as_str()), programs, app.map_or("", |a| a.place.trim_end_matches('\\')));
     let Some(s) = found.and_then(|exe| mixer.iter().find(|s| s.exe == exe)) else { return };
     let (name, v) = (player_name(st, source), if s.muted { 0.0 } else { s.volume.clamp(0.0, 1.0) });
     let icon = ui.icon_button(
@@ -398,16 +398,16 @@ fn loudness(ui: &mut Ui, mut r: Rect, source: &str) {
     ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, c.text);
     let spot = ui.spot(line, &pair(tr("Volume"), &name), 0.0, Act::Slide(Slide::App(s.exe.clone())));
     (spot.role, spot.glow, spot.value) = (Role::Slider, None, v);
-    spot.tip = Some(format!("{name}{}{}", smooth_core::i18n::comma(), super::bar::percent(v)));
+    spot.tip = Some(format!("{name}{}{}", bar_core::i18n::comma(), super::bar::percent(v)));
 }
 
 pub(super) fn transport_keys(
     ui: &mut Ui,
     keys: Rect,
     playing: bool,
-    prev: Option<smooth_platform::media::Cmd>,
-    toggle: Option<smooth_platform::media::Cmd>,
-    next: Option<smooth_platform::media::Cmd>,
+    prev: Option<bar_platform::media::Cmd>,
+    toggle: Option<bar_platform::media::Cmd>,
+    next: Option<bar_platform::media::Cmd>,
 ) {
     let c = ui.c;
     let m = keys.center(128.0, 32.0);
@@ -420,8 +420,8 @@ pub(super) fn transport_keys(
         ui.p.circle(k.cx(), k.cy(), 16.0, c.text);
         let ink = match c.edge {
             Some(_) => c.solid,
-            None if c.dark => smooth_core::color::rgb(0x111114),
-            None => smooth_core::color::Color::WHITE,
+            None if c.dark => bar_core::color::rgb(0x111114),
+            None => bar_core::color::Color::WHITE,
         };
         ui.p.icon(if playing { g::PAUSE } else { g::PLAY }, k, 14.0, ink);
         ui.spot(k, if playing { tr("Pause") } else { tr("Play") }, 16.0, Act::Media(cmd));
@@ -458,7 +458,7 @@ fn timer(ui: &mut Ui, r: Rect) {
     ui.button(focus, Some(g::FOCUS), &label, Kind::Primary, Act::Focus);
     a.cut_right(8.0);
     // A time that was typed can be started without Enter too, and has more room.
-    if st.drafts.get(&Field::Timer).is_some_and(|t| !t.composing() && smooth_core::quickadd::duration(&t.text).is_some()) {
+    if st.drafts.get(&Field::Timer).is_some_and(|t| !t.composing() && bar_core::quickadd::duration(&t.text).is_some()) {
         ui.icon_button(a.cut_right(34.0), g::PLAY, tr("Set a timer"), Act::Submit(Field::Timer));
     } else {
         for n in st.cfg.home.timers.into_iter().rev() {
@@ -498,7 +498,7 @@ pub fn ago(st: &State, utc: i64) -> String {
         0..=59 => tr("now").into(),
         60..=3599 => format!("{} {}", s / 60, tr("min")),
         3600..=86399 => format!("{} {}", s / 3600, tr("h")),
-        _ => smooth_core::i18n::plural((s / 86400) as u64, "day", "days"),
+        _ => bar_core::i18n::plural((s / 86400) as u64, "day", "days"),
     }
 }
 
@@ -630,7 +630,7 @@ pub fn body(ui: &mut Ui) {
                     ui.right(&format!("+{}", row.behind.len()), rect(b.x, b.y, b.w - 26.0, b.h), 11.5, 600, c.dim);
                     ui.spot(b, label, 12.0, Act::Unfold(from)).detail = n.app.clone();
                 }
-                ui.p.text(&body, words, smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
+                ui.p.text(&body, words, bar_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
             }
         }
     }
@@ -773,8 +773,8 @@ pub fn day(ui: &mut Ui) {
 mod tests {
     use super::*;
     use crate::ui::tests::{screen, state, Easel};
-    use smooth_core::config::Edge;
-    use smooth_platform::notify::Note;
+    use bar_core::config::Edge;
+    use bar_platform::notify::Note;
 
     fn notes(n: u32) -> Vec<Note> {
         (1..=n)
@@ -815,7 +815,7 @@ mod tests {
     fn a_typed_time_has_one_button_to_start_it() {
         let easel = Easel::new();
         let (ctx, mut st) = (screen(1080.0), state());
-        st.drafts.insert(Field::Timer, smooth_core::edit::TextBox::new("1h 30"));
+        st.drafts.insert(Field::Timer, bar_core::edit::TextBox::new("1h 30"));
         let out = easel.draw(&st, ctx, size(&st, ctx), draw);
         let buttons: Vec<_> = out.spots.iter().filter(|s| s.label == tr("Set a timer") && s.role != Role::Field).map(|s| &s.act).collect();
         assert!(matches!(buttons[..], [Act::Submit(Field::Timer)]), "{} buttons", buttons.len());
@@ -839,7 +839,7 @@ mod tests {
     fn every_event_of_a_full_day_can_be_reached() {
         let easel = Easel::new();
         let mut st = state();
-        st.own = (8..15).map(|h| smooth_core::store::OwnEvent { title: "Lunch".into(), start: st.day.at(h * 60) }).collect();
+        st.own = (8..15).map(|h| bar_core::store::OwnEvent { title: "Lunch".into(), start: st.day.at(h * 60) }).collect();
         let ctx = screen(1080.0);
         let (list, total) = easel.draw(&st, ctx, size(&st, ctx), draw).day.unwrap();
         assert_eq!((list.h, total), (4.0 * EVENT, 7.0 * EVENT));
@@ -855,7 +855,7 @@ mod tests {
             // Four, five and six weeks.
             let tall: Vec<f32> = [(2027, 2), (2026, 9), (2026, 8)]
                 .map(|(y, m)| {
-                    st.day = smooth_core::date::Date::new(y, m, 1);
+                    st.day = bar_core::date::Date::new(y, m, 1);
                     month_size(&st, ctx).1
                 })
                 .into();
@@ -870,9 +870,9 @@ mod tests {
         let easel = Easel::new();
         let mut st = state();
         // Six weeks, and more on that day than is ever shown.
-        st.day = smooth_core::date::Date::new(2026, 8, 14);
-        st.own = (8..14).map(|h| smooth_core::store::OwnEvent { title: "Lunch".into(), start: st.day.at(h * 60) }).collect();
-        st.track = Some(smooth_platform::media::Track {
+        st.day = bar_core::date::Date::new(2026, 8, 14);
+        st.own = (8..14).map(|h| bar_core::store::OwnEvent { title: "Lunch".into(), start: st.day.at(h * 60) }).collect();
+        st.track = Some(bar_platform::media::Track {
             app: String::new(),
             title: "Song".into(),
             artist: String::new(),

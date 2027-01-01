@@ -3,17 +3,17 @@
 use crate::state::{Act, Field, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
-use smooth_compose::glass::{fade, go, scale, zoom};
-use smooth_compose::parts::{glide, push, soft_edges, Caret, Frame, Lens, Marquee, Verse, Wave};
-use smooth_compose::play;
-use smooth_compose::reading::reads_rtl;
-use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
-use smooth_core::color::Color;
-use smooth_core::config::Edge;
-use smooth_core::date::Date;
-use smooth_core::start::{Target, Tile, Zone};
-use smooth_core::{rect, Rect};
-use smooth_motion::{Motion, Spring};
+use bar_compose::glass::{fade, go, scale, zoom};
+use bar_compose::parts::{glide, push, soft_edges, Caret, Frame, Lens, Marquee, Verse, Wave};
+use bar_compose::play;
+use bar_compose::reading::reads_rtl;
+use bar_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
+use bar_core::color::Color;
+use bar_core::config::Edge;
+use bar_core::date::Date;
+use bar_core::start::{Target, Tile, Zone};
+use bar_core::{rect, Rect};
+use bar_motion::{Motion, Spring};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -140,7 +140,7 @@ impl Body {
         let hover = hover(cx, (a.w, total * k))?;
         scroller.Children()?.InsertAtTop(&hover.visual)?;
         let thumb = c.CreateSpriteVisual()?;
-        thumb.SetBrush(&c.CreateColorBrushWithColor(smooth_compose::glass::ui_color(cx.st.pal.faint))?)?;
+        thumb.SetBrush(&c.CreateColorBrushWithColor(bar_compose::glass::ui_color(cx.st.pal.faint))?)?;
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
@@ -385,7 +385,7 @@ impl Body {
         for (t, v) in [(0.1, 1.0), (0.6, 1.0), (1.0, 0.0)] {
             a.InsertKeyFrame(t, v)?;
         }
-        a.SetDuration(smooth_compose::glass::span(Duration::from_millis(900)))?;
+        a.SetDuration(bar_compose::glass::span(Duration::from_millis(900)))?;
         self.thumb.StartAnimation(h!("Opacity"), &a)
     }
     /// Begin where the page before this one had got to.
@@ -796,7 +796,9 @@ impl Page {
                         l.visual.SetCenterPoint(Vector3 { X: r.w * ground.0, Y: r.h * ground.1, Z: 0.0 })?;
                     }
                     if fresh && s.magnify {
-                        let ground = edge.anchor();
+                        // App icons stand on the screen edge and grow inward. The start word grows
+                        // from its middle, so a hover does not shove it into the pill and crop it.
+                        let ground = if s.draw.turns() { (0.5, 0.5) } else { edge.anchor() };
                         holder.SetCenterPoint(Vector3 { X: r.w * ground.0, Y: r.h * ground.1, Z: 0.0 })?;
                         if cx.st.cfg.bar.magnify && !cx.motion.reduced {
                             cx.lens.attach(&holder.cast()?, 92.0 * k, cx.st.cfg.bar.grows(), edge.upright())?;
@@ -920,7 +922,7 @@ impl Page {
         Ok(())
     }
 
-    pub fn drag_icon(&self, cx: &Cx, tile: &smooth_core::start::Tile) -> Result<DragIcon> {
+    pub fn drag_icon(&self, cx: &Cx, tile: &bar_core::start::Tile) -> Result<DragIcon> {
         let layer = cx.gfx.layer()?;
         layer.paint(DRAG_SIZE, DRAG_SIZE, cx.scale, |p| views::start::drag_icon(&Ui::new(p, cx.st, cx.ctx), tile))?;
         layer.visual.SetOpacity(0.85)?;

@@ -1,10 +1,10 @@
 //! What typing in Start finds.
 use crate::state::*;
 use crate::ui::g;
-use smooth_core::i18n::{pair, tr};
-use smooth_core::removal::Remove;
-use smooth_core::{calc, quickadd, search};
-use smooth_platform::apps::App;
+use bar_core::i18n::{pair, tr};
+use bar_core::removal::Remove;
+use bar_core::{calc, quickadd, search};
+use bar_platform::apps::App;
 
 /// Pages of Windows settings and tools people look for: the name, what they might type instead, separated by commas, and
 /// what to open. Without a colon in it that is a file in the folder of the system.
@@ -62,7 +62,7 @@ const PAGES: &[(&str, &str, &str, char)] = &[
 /// One of them by its name, if this Windows has it.
 pub fn tool(name: &str) -> Option<(char, &'static str, Act)> {
     let (name, _, to, glyph) = PAGES.iter().find(|p| p.0 == name)?;
-    let to = if to.contains(':') { to.to_string() } else { Some(smooth_platform::util::system(to)).filter(|p| std::path::Path::new(p).exists())? };
+    let to = if to.contains(':') { to.to_string() } else { Some(bar_platform::util::system(to)).filter(|p| std::path::Path::new(p).exists())? };
     Some((*glyph, tr(name), Act::Url(to)))
 }
 
@@ -127,7 +127,7 @@ pub fn pins_changed(st: &mut State) {
         h.more = more.unwrap_or(std::mem::take(&mut h.more));
     }
 }
-pub fn file_hit(f: &smooth_platform::files::Hit) -> Hit {
+pub fn file_hit(f: &bar_platform::files::Hit) -> Hit {
     let dir = std::path::Path::new(&f.path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let mut h = hit(&f.name, &dir, IconRef::File(f.path.clone()), if f.folder { tr("Folder") } else { tr("File") }, Act::Url(f.path.clone()), 60);
     h.more = vec![(g::FOLDER, tr("Show in folder"), Act::Reveal(f.path.clone())), (g::COPY, tr("Copy the path"), Act::Copy(f.path.clone()))];
@@ -141,22 +141,22 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         return vec![];
     }
     let mut v = vec![];
-    let comma = smooth_platform::util::decimal_comma();
+    let comma = bar_platform::util::decimal_comma();
     // `2027-02-01 - 2026-12-24` would also be a calculation.
-    let days = quickadd::sum(q, smooth_core::date::Date::of(st.now));
+    let days = quickadd::sum(q, bar_core::date::Date::of(st.now));
     if let Some(sum) = days {
         let (title, sub, copy) = match sum {
-            quickadd::Sum::Day(d) => (smooth_core::i18n::capital(&st.long_date(d)), d.key(), d.key()),
-            quickadd::Sum::Days(n) => (smooth_core::i18n::plural(n, "day", "days"), q.to_string(), n.to_string()),
+            quickadd::Sum::Day(d) => (bar_core::i18n::capital(&st.long_date(d)), d.key(), d.key()),
+            quickadd::Sum::Days(n) => (bar_core::i18n::plural(n, "day", "days"), q.to_string(), n.to_string()),
         };
         v.push(hit(&title, &sub, IconRef::Glyph(g::CALENDAR), tr("Result"), Act::Copy(copy), 1000));
-    } else if let Some(x) = calc::eval(q, comma, smooth_platform::util::thousand_points()) {
+    } else if let Some(x) = calc::eval(q, comma, bar_platform::util::thousand_points()) {
         let s = calc::show(x, comma);
         v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
     }
     let words: Vec<&str> = q.split_whitespace().collect();
     if let Some(s) = quickadd::timer(q) {
-        v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::i18n::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
+        v.push(hit(&format!("{} {}", tr("Timer"), bar_core::i18n::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
     }
     if let Some((name, url)) = search::shortcut(q) {
         v.push(hit(&pair(name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
@@ -188,7 +188,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Screenshot", g::PICTURE, Act::Url("ms-screenclip:".into())),
         ("Clipboard", g::STASH, Act::Open(What::Clips)),
         ("Colour picker", g::PICKER, Act::ColorPicker),
-        ("Task Manager", g::SPEED, Act::Url(smooth_platform::util::system("taskmgr.exe"))),
+        ("Task Manager", g::SPEED, Act::Url(bar_platform::util::system("taskmgr.exe"))),
         ("Run", g::WINDOW, Act::RunDialog),
         ("Show desktop", g::HIDE, Act::ShowDesktop),
         ("Calendar", g::CALENDAR, Act::Open(What::Calendar)),
@@ -201,7 +201,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         // Nobody wants the computer to restart because of a slip in "reset".
         let found = |name: &str| if matches!(act, Act::Session(_)) { search::score_exact(q, name) } else { score(name) };
         if let Some(s) = found(tr(name)).max(found(name)) {
-            v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
+            v.push(hit(tr(name), bar_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
         }
     }
     // "Windows recovery" is the page "Recovery", while "Windows Update" has it in its name.
@@ -220,7 +220,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         if tool && st.apps.iter().any(|a| a.target.rsplit('\\').next().is_some_and(|f| f.eq_ignore_ascii_case(url))) {
             continue;
         }
-        let (sub, kind, to) = if tool { (*url, tr("App"), smooth_platform::util::system(url)) } else { (tr("Windows settings"), tr("Settings"), url.to_string()) };
+        let (sub, kind, to) = if tool { (*url, tr("App"), bar_platform::util::system(url)) } else { (tr("Windows settings"), tr("Settings"), url.to_string()) };
         v.push(hit(tr(name), sub, IconRef::Glyph(*glyph), kind, Act::Url(to), s - 45 + habit(url)));
     }
     for w in &st.wins {
@@ -265,9 +265,9 @@ pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
 mod tests {
     use super::*;
     fn state() -> State {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let look = bar_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
-        st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
+        st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| bar_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
     }
     #[test]
@@ -422,11 +422,11 @@ mod tests {
         st.results = results(&st, "notep");
         let can = |st: &State, on: bool| st.results[0].more.iter().any(|m| matches!(&m.2, Act::StartPin(id, x) if id == "notepad" && *x == on));
         assert!(can(&st, true) && !can(&st, false));
-        st.cfg.bar.start_pins = Some(smooth_core::start::StartPins::from_bar(&["notepad".into()]));
+        st.cfg.bar.start_pins = Some(bar_core::start::StartPins::from_bar(&["notepad".into()]));
         pins_changed(&mut st);
         assert!(can(&st, false) && !can(&st, true));
         let pins = st.cfg.bar.start_pins.as_mut().unwrap();
-        use smooth_core::start::Tile;
+        use bar_core::start::Tile;
         pins.set_pin("notion", true);
         pins.group(&Tile::App("notepad".into()), &Tile::App("notion".into()), "Tools");
         pins_changed(&mut st);
@@ -467,7 +467,7 @@ mod tests {
         walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
         all.retain(|t| !t.contains("\").skip"));
         assert!(all.len() > 300);
-        let missing: Vec<_> = all.iter().filter(|t| !smooth_core::i18n::known(t)).collect();
+        let missing: Vec<_> = all.iter().filter(|t| !bar_core::i18n::known(t)).collect();
         assert!(missing.is_empty(), "{missing:?}");
     }
     #[test]
@@ -478,7 +478,7 @@ mod tests {
     fn refresh_drops_uninstalled_apps_and_keeps_files() {
         let mut st = state();
         let mut prev = results(&st, "notep");
-        prev.push(file_hit(&smooth_platform::files::Hit { name: "notes.txt".into(), path: r"C:\notes.txt".into(), folder: false }));
+        prev.push(file_hit(&bar_platform::files::Hit { name: "notes.txt".into(), path: r"C:\notes.txt".into(), folder: false }));
         st.apps.retain(|a| a.id != "notepad");
         let after = refresh(&st, "notep", &prev);
         assert!(!after.iter().any(|h| matches!(&h.act, Act::Launch(id) if id == "notepad")));

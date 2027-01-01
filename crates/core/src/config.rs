@@ -188,7 +188,7 @@ choice!(
 );
 choice!(
     /// What the Start button looks like. `Picture`: the one chosen for it under `icons`.
-    StartButton { Smooth, Squares, Picture, Hidden }
+    StartButton { Bar, Squares, Picture, Hidden }
 );
 choice!(StartSize { Small, Normal, Large });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave, Qwant, Startpage, Ecosia, Kagi, Own });
@@ -242,6 +242,10 @@ pub enum Island {
     ScreenTime,
     Wallpaper,
     Tray,
+    /// Notification icons Windows keeps in the overflow, on an island of their own.
+    Shelf,
+    /// Every wireless battery that is still on, with its name.
+    Batteries,
     Desktops,
     ShowDesktop,
 }
@@ -262,6 +266,8 @@ impl Island {
         Island::ScreenTime,
         Island::Wallpaper,
         Island::Tray,
+        Island::Shelf,
+        Island::Batteries,
         Island::Desktops,
         Island::ShowDesktop,
     ];
@@ -364,11 +370,11 @@ pub struct PhoneCfg {
     pub bind: String,
     /// TCP port for the Tailscale HTTP bridge.
     pub port: u16,
-    /// Shared token (`X-Smooth-Token` / `Authorization: Bearer`) for iOS Shortcuts.
+    /// Shared token (`X-Bar-Token` / `Authorization: Bearer`) for iOS Shortcuts.
     pub token: String,
     /// Allow clipboard sync from iPhone.
     pub clipboard: bool,
-    /// Allow incoming file drops into Downloads\Smooth-iPhone.
+    /// Allow incoming file drops into Downloads\Bar-iPhone.
     pub files: bool,
 }
 impl Default for PhoneCfg {
@@ -384,7 +390,7 @@ pub struct CursorCfg {
     pub style: CursorStyle,
     /// Size in pixels (24..=64).
     pub size: u32,
-    /// Optional `#rrggbb` color override; empty follows Smooth's accent.
+    /// Optional `#rrggbb` color override; empty follows Bar's accent.
     pub color: String,
     /// Path to a `.cur` or `.ani` file when `style == CursorStyle::Custom`.
     pub file: String,
@@ -469,7 +475,7 @@ pub struct General {
     /// `auto`, or the code of one of the languages in `i18n`.
     pub language: String,
     pub name: String,
-    /// Of everything Smooth shows, in per cent.
+    /// Of everything Bar shows, in per cent.
     #[serde(deserialize_with = "percent")]
     pub size: f32,
     pub replace_taskbar: bool,
@@ -657,6 +663,12 @@ pub struct Bar {
     pub tray_hidden: Vec<String>,
     /// An arrow next to the pinned ones opens the others, instead of the quick settings.
     pub tray_arrow: bool,
+    /// A small gear on the clock island. It opens the settings, and stays off until it is added.
+    #[serde(default)]
+    pub gear: bool,
+    /// Hidden notification icons (`NIS_HIDDEN`) the user put on their own island, by `pin_key`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tray_shelf: Vec<String>,
 }
 
 /// Where a screen differs from the others. What is not said here follows the settings for all of them.
@@ -779,7 +791,7 @@ impl Bar {
         }
         use Island::*;
         let is = |i: &Island| self.zone(*i).is_some();
-        let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | ShowDesktop));
+        let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | Shelf | Batteries | ShowDesktop));
         let status = [Tray, Status].into_iter().filter(is);
         (self.left, self.order, self.right) = match to {
             Layout::Middle => {
@@ -789,12 +801,14 @@ impl Bar {
             }
             Layout::Windows => (vec![Apps], vec![Pill], widgets().chain(status).chain([ShowDesktop]).collect()),
         };
+        self.place_shelf();
     }
     /// The islands of the beginning in their places. What was pinned to the bar stays pinned.
     pub fn reset_layout(&mut self) {
         let new = Bar::default();
         (self.left, self.order, self.right) = (new.left, new.order, new.right);
         self.place_tray();
+        self.place_shelf();
         for s in self.screens.values_mut() {
             s.without.clear();
         }
@@ -811,6 +825,47 @@ impl Bar {
             row.insert(at, Island::Tray);
         }
     }
+    /// The overflow icons have an island only while at least one of them is switched on.
+    /// It sits on the right, just before Show desktop, the way the Windows corner does.
+    pub fn place_shelf(&mut self) {
+        if self.tray_shelf.is_empty() {
+            for z in Self::ZONES {
+                self.row_mut(z).retain(|x| *x != Island::Shelf);
+            }
+            return;
+        }
+        if self.zone(Island::Shelf).is_some() {
+            return;
+        }
+        let row = self.row_mut(Zone::Right);
+        let at = row.iter().position(|i| *i == Island::ShowDesktop).unwrap_or(row.len());
+        row.insert(at, Island::Shelf);
+    }
+    /// The battery island sits on the right, before the hidden icons and Show desktop, and only while it is asked for.
+    pub fn place_batteries(&mut self, on: bool) {
+        if !on {
+            for z in Self::ZONES {
+                self.row_mut(z).retain(|x| *x != Island::Batteries);
+            }
+            return;
+        }
+        if self.zone(Island::Batteries).is_some() {
+            return;
+        }
+        let row = self.row_mut(Zone::Right);
+        let at = row.iter().position(|i| matches!(*i, Island::Shelf | Island::ShowDesktop)).unwrap_or(row.len());
+        row.insert(at, Island::Batteries);
+    }
+    pub fn toggle_shelf(&mut self, key: &str) {
+        if self.tray_shelf.iter().any(|k| k == key) {
+            self.tray_shelf.retain(|k| k != key);
+        } else {
+            self.tray_pins.retain(|k| k != key);
+            self.tray_hidden.retain(|k| k != key);
+            self.tray_shelf.push(key.to_owned());
+        }
+        self.place_shelf();
+    }
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -823,7 +878,9 @@ impl Bar {
             self.tray_hidden.retain(|k| k != key);
         } else {
             self.tray_pins.retain(|k| k != key);
+            self.tray_shelf.retain(|k| k != key);
             self.tray_hidden.push(key.to_owned());
+            self.place_shelf();
         }
     }
     /// What letting go of a dragged tray icon does to the pins. The order in the panels is up to `tray_order`.
@@ -837,7 +894,9 @@ impl Bar {
             let at = before.as_ref().and_then(|b| self.tray_pins.iter().position(|k| k == b)).unwrap_or(self.tray_pins.len());
             self.tray_pins.insert(at, key.to_owned());
             self.tray_hidden.retain(|k| k != key);
+            self.tray_shelf.retain(|k| k != key);
             self.place_tray();
+            self.place_shelf();
         }
     }
     fn repair(&mut self) {
@@ -858,11 +917,13 @@ impl Bar {
         self.screens.retain(|_, s| *s != OnScreen::default());
         let (pins, hidden, start) = (&self.pins, &self.hidden_apps, &self.start_pins);
         self.profiles.retain(|id, _| pins.iter().flatten().chain(hidden).any(|p| p == id) || start.as_ref().is_some_and(|s| s.contains(id)));
-        for keys in [&mut self.tray_pins, &mut self.tray_order, &mut self.tray_hidden] {
+        for keys in [&mut self.tray_pins, &mut self.tray_order, &mut self.tray_hidden, &mut self.tray_shelf] {
             let mut seen = std::collections::HashSet::new();
             *keys = keys.iter().map(|k| lasting(k)).filter(|k| seen.insert(k.clone())).collect();
         }
         self.tray_hidden.retain(|k| !self.tray_pins.contains(k));
+        self.tray_shelf.retain(|k| !self.tray_pins.contains(k) && !self.tray_hidden.contains(k));
+        self.place_shelf();
         self.distance = if self.distance.is_finite() { self.distance.clamp(0.0, Bar::DISTANCE_MAX).round() } else { 8.0 };
         self.growth = if self.growth.is_finite() { self.growth.clamp(Bar::GROWTH_MIN, Bar::GROWTH_MAX) } else { 1.4 };
         self.recent = self.recent.min(Bar::RECENT_MAX);
@@ -951,8 +1012,14 @@ pub struct Status {
     pub calendar: bool,
     pub hidden: Vec<Symbol>,
     pub battery_percent: Percentage,
-    /// A ring for the battery of each Bluetooth device that is connected.
+    /// Wireless batteries next to the clock: Bluetooth, and the dongles Bar reads itself.
     pub devices: bool,
+    /// The same batteries, every one of them, on an island of their own.
+    #[serde(default)]
+    pub battery_island: bool,
+    /// Devices switched off in Battery Hub. Empty means every one that reports a battery is shown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hub_off: Vec<String>,
     pub keyboard: Shows,
     /// The pill names the new language when it changes.
     pub keyboard_pill: bool,
@@ -960,6 +1027,14 @@ pub struct Status {
 impl Status {
     /// With so much left a battery is low.
     pub const LOW: u8 = 20;
+    /// One device leaves the bar, or comes back. The key is the one Battery Hub lists it under.
+    pub fn toggle_hub(&mut self, key: &str) {
+        if let Some(i) = self.hub_off.iter().position(|k| k == key) {
+            self.hub_off.remove(i);
+        } else {
+            self.hub_off.push(key.to_owned());
+        }
+    }
     pub fn shows(&self, s: Symbol) -> bool {
         !self.hidden.contains(&s)
     }
@@ -1212,18 +1287,18 @@ impl Default for Look {
         Self {
             theme: Theme::Auto,
             glass: Glass::Live,
-            tint: 0.62,
+            tint: 0.88,
             shadows: 100.0,
             corners: 100.0,
             border: Border::Normal,
-            accent: String::new(),
+            accent: "#ffffff".into(),
             font: String::new(),
             animations: Animations::Windows,
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             saving: Saving::Windows,
             marquee: true,
-            album_colour: true,
+            album_colour: false,
         }
     }
 }
@@ -1281,7 +1356,7 @@ impl Default for Bar {
             hidden_apps: vec![],
             always_show: vec![],
             icons: BTreeMap::new(),
-            start_button: StartButton::Smooth,
+            start_button: StartButton::Bar,
             profiles: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
@@ -1289,6 +1364,8 @@ impl Default for Bar {
             by_tray: vec![],
             tray_hidden: vec![],
             tray_arrow: false,
+            tray_shelf: vec![],
+            gear: false,
         }
     }
 }
@@ -1314,6 +1391,8 @@ impl Default for Status {
             hidden: vec![],
             battery_percent: Percentage::Always,
             devices: false,
+            battery_island: false,
+            hub_off: vec![],
             keyboard: Shows::Auto,
             keyboard_pill: true,
         }
@@ -1523,6 +1602,9 @@ impl Config {
         let size = &mut self.general.size;
         *size = if size.is_finite() { size.clamp(General::SIZE_MIN, General::SIZE_MAX).round() } else { 100.0 };
         self.bar.repair();
+        self.bar.place_batteries(self.status.battery_island);
+        let mut seen = std::collections::HashSet::new();
+        self.status.hub_off.retain(|k| seen.insert(k.clone()));
         let mut seen = std::collections::HashSet::new();
         self.quick.tiles.retain(|t| seen.insert(*t));
         if let Some(pins) = &mut self.bar.start_pins {
@@ -1725,7 +1807,7 @@ mod tests {
     }
     #[test]
     fn a_file_of_another_program_holds_no_settings() {
-        for t in ["", "[package]\nname = \"smooth\"", "bar = 3", "[bar"] {
+        for t in ["", "[package]\nname = \"bar\"", "bar = 3", "[bar"] {
             assert_eq!(Config::given(t), None, "{t:?}");
         }
         assert_eq!(Config::given("[bar]\nhide = \"always\"").unwrap().bar.hide, Hide::Always);
@@ -1782,6 +1864,20 @@ mod tests {
         assert!(b.tray_pins == ["b"] && b.tray_hidden == ["a"]);
         b.toggle_tray_pin("a");
         assert!(b.tray_pins == ["b", "a"] && b.tray_hidden.is_empty(), "whoever pins it wants to see it");
+    }
+    #[test]
+    fn hidden_icons_keep_a_shelf_of_their_own() {
+        let mut b = Config::default().bar;
+        assert!(b.zone(Island::Shelf).is_none());
+        b.toggle_shelf("app:chat:1");
+        assert!(b.tray_shelf == ["app:chat:1"] && b.zone(Island::Shelf) == Some(Zone::Right));
+        b.toggle_shelf("app:chat:1");
+        assert!(b.tray_shelf.is_empty() && b.zone(Island::Shelf).is_none());
+        b.toggle_shelf("app:chat:1");
+        b.toggle_tray_pin("app:chat:1");
+        assert!(b.tray_shelf.is_empty() && b.zone(Island::Shelf).is_none() && b.tray_pins == ["app:chat:1"]);
+        b.toggle_shelf("app:chat:1");
+        assert!(b.tray_pins.is_empty() && b.tray_shelf == ["app:chat:1"] && b.zone(Island::Shelf) == Some(Zone::Right));
     }
     #[test]
     fn a_tray_icon_is_known_again_after_a_restart() {
@@ -1954,7 +2050,7 @@ mod tests {
     #[test]
     fn one_bad_value_costs_one_value() {
         let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n");
-        assert_eq!((c.look.glass, c.look.tint, c.general.name.as_str(), c.general.size), (Glass::Solid, 0.62, "Ola", 100.0));
+        assert_eq!((c.look.glass, c.look.tint, c.general.name.as_str(), c.general.size), (Glass::Solid, 0.88, "Ola", 100.0));
         for must in [Island::Pill, Island::Apps, Island::Status] {
             assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
         }
@@ -1984,7 +2080,7 @@ mod tests {
     }
     #[test]
     fn a_broken_file_is_kept() {
-        let p = std::env::temp_dir().join(format!("smooth-{}.toml", std::process::id()));
+        let p = std::env::temp_dir().join(format!("bar-{}.toml", std::process::id()));
         std::fs::write(&p, "[look\ntint = 0.5").unwrap();
         assert_eq!(Config::load(&p), Config::default());
         let copy = p.with_extension("broken.toml");

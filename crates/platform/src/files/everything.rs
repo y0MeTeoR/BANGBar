@@ -46,7 +46,7 @@ pub fn search(query: &str, max: usize) -> Option<Vec<Hit>> {
             .filter_map(|class| FindWindowW(class, None).ok())
             .find(|&h| send(h, WM_USER, IS_DB_LOADED, 0))?;
         let instance = GetModuleHandleW(None).ok()?.into();
-        let class = w!("Smooth.Everything");
+        let class = w!("Bar.Everything");
         static REGISTER: std::sync::Once = std::sync::Once::new();
         REGISTER.call_once(|| {
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(receive), hInstance: instance, lpszClassName: class, ..Default::default() });

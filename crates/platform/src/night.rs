@@ -1,6 +1,6 @@
 //! The night light of Windows, by way of the record it keeps in the registry. Windows notices a new one at once.
 use crate::util::{now, reg_bytes, reg_set_bytes};
-use smooth_core::night;
+use bar_core::night;
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 
 const PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current\default$windows.data.bluelightreduction.bluelightreductionstate\windows.data.bluelightreduction.bluelightreductionstate";

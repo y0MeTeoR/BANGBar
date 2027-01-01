@@ -1,6 +1,6 @@
 //! Lightweight HTTP bridge over Tailscale for iPhone notifications, clipboard sync, and file drops (no Wi-Fi / KDE Connect needed).
 use crate::Post;
-use smooth_core::config::PhoneCfg;
+use bar_core::config::PhoneCfg;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -110,7 +110,7 @@ fn parse_request(raw: &[u8]) -> Option<Request> {
         if let Some((k, v)) = line.split_once(':') {
             let k = k.trim().to_ascii_lowercase();
             let v = v.trim();
-            if k == "x-smooth-token" {
+            if k == "x-bar-token" {
                 token = Some(v.to_string());
             } else if k == "authorization" {
                 if let Some(b) = v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")) {
@@ -188,7 +188,7 @@ fn handle_client(mut stream: TcpStream, cfg: &PhoneCfg, post: &Post<Event>) {
         return respond(&mut stream, "401 Unauthorized", r#"{"ok":false,"error":"invalid token"}"#);
     }
     match (req.method.as_str(), req.path.as_str()) {
-        ("GET", "/status") => respond(&mut stream, "200 OK", r#"{"ok":true,"app":"Smooth","bridge":"tailscale"}"#),
+        ("GET", "/status") => respond(&mut stream, "200 OK", r#"{"ok":true,"app":"Bar","bridge":"tailscale"}"#),
         ("POST", "/notify") => {
             let text = String::from_utf8_lossy(&req.body);
             let (app, title, body) = parse_notify_payload(&text);
@@ -212,7 +212,7 @@ fn handle_client(mut stream: TcpStream, cfg: &PhoneCfg, post: &Post<Event>) {
         }
         ("POST", "/file") if cfg.files => {
             let name = sanitize_filename(req.filename.as_deref().unwrap_or("iphone-file.bin"));
-            let dir = dirs_downloads().join("Smooth-iPhone");
+            let dir = dirs_downloads().join("Bar-iPhone");
             let _ = std::fs::create_dir_all(&dir);
             let path = dir.join(name);
             if std::fs::write(&path, &req.body).is_ok() {
@@ -256,7 +256,7 @@ mod tests {
 
     #[test]
     fn parses_http_request_and_checks_token() {
-        let raw = b"POST /notify HTTP/1.1\r\nHost: 100.64.0.1:38421\r\nX-Smooth-Token: secret123\r\n\r\n{\"app\":\"WhatsApp\",\"title\":\"Alice\",\"body\":\"Salut!\"}";
+        let raw = b"POST /notify HTTP/1.1\r\nHost: 100.64.0.1:38421\r\nX-Bar-Token: secret123\r\n\r\n{\"app\":\"WhatsApp\",\"title\":\"Alice\",\"body\":\"Salut!\"}";
         let req = parse_request(raw).unwrap();
         assert_eq!(req.method, "POST");
         assert_eq!(req.path, "/notify");

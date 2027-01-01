@@ -599,7 +599,7 @@ mod tests {
     }
     #[test]
     fn local_calendars_saved_with_a_unicode_bom_are_read() {
-        let path = std::env::temp_dir().join(format!("smooth-calendar-encoding-{}.ics", std::process::id()));
+        let path = std::env::temp_dir().join(format!("bar-calendar-encoding-{}.ics", std::process::id()));
         let text = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:test\r\nSUMMARY:Lịch 🗓️\r\nDTSTAMP:20261220T080000Z\r\nDTSTART:20261224T130000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         let day = Date::new(2026, 12, 24);
         let encodings = [
@@ -619,7 +619,7 @@ mod tests {
     }
     #[test]
     fn bad_or_oversized_local_calendars_are_not_partially_read() {
-        let path = std::env::temp_dir().join(format!("smooth-calendar-invalid-{}.ics", std::process::id()));
+        let path = std::env::temp_dir().join(format!("bar-calendar-invalid-{}.ics", std::process::id()));
         for bytes in [&[0xff, 0xfe, b'A'][..], &[0xfe, 0xff, 0xd8, 0x00], &[0xff, 0xff]] {
             std::fs::write(&path, bytes).unwrap();
             assert_eq!(read_file(&path, 32), None);

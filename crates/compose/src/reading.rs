@@ -115,10 +115,10 @@ mod tests {
     }
     #[test]
     fn the_first_letter_says_how_a_typed_text_is_read() {
-        for s in ["مرحبا Smooth بك", "10 دقائق", "\"نعم\" yes", "שלום"] {
+        for s in ["مرحبا Bar بك", "10 دقائق", "\"نعم\" yes", "שלום"] {
             assert!(starts_rtl(s), "{s}");
         }
-        for s in ["", "13:00", "Smooth مرحبا", "••••", "٣٤"] {
+        for s in ["", "13:00", "Bar مرحبا", "••••", "٣٤"] {
             assert!(!starts_rtl(s), "{s}");
         }
     }

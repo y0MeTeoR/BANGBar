@@ -2,8 +2,8 @@
 //! All coordinates are device-independent pixels.
 use crate::gfx::Gfx;
 use crate::reading::{reads_rtl, shown};
-use smooth_shapes::color::Color;
-use smooth_shapes::{rect, Rect};
+use bar_shapes::color::Color;
+use bar_shapes::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -504,7 +504,7 @@ impl<'a> Painter<'a> {
         self.arc(x, y, radius, width, 0.0, 1.0, track);
         self.arc(x, y, radius, width, 0.0, value.clamp(0.0, 1.0), col);
     }
-    /// A smooth line through `values` (0..=1, in the order one reads), optionally with a soft fill below.
+    /// A continuous line through `values` (0..=1, in the order one reads), optionally with a soft fill below.
     pub fn chart(&self, a: Rect, values: &[f32], width: f32, col: Color, fill: bool) {
         if values.len() < 2 {
             return;

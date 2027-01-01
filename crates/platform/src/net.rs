@@ -1,9 +1,9 @@
 //! Connection, Wi-Fi networks, Bluetooth.
 use crate::vpn::{self, Vpn};
 use crate::{headset, hotspot, Post};
-pub use smooth_core::bluetooth::Bluetooth;
-use smooth_core::bluetooth::{devices, kind, Level, Paired};
-use smooth_core::hush::{out, Hush};
+pub use bar_core::bluetooth::Bluetooth;
+use bar_core::bluetooth::{devices, kind, Level, Paired};
+use bar_core::hush::{out, Hush};
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
@@ -67,6 +67,8 @@ pub struct Net {
     /// The network that could not be joined last time.
     pub failed: Option<String>,
     pub devices: Vec<Bluetooth>,
+    /// Batteries read from a dongle, which Windows does not report on its own.
+    pub cells: Vec<bar_core::hub::Cell>,
     /// What they have not done yet, or not at all.
     pub asked: Vec<Asked>,
     /// How many times something was switched on or off here. What was read before the last of them is out of date.
@@ -699,6 +701,9 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                 }
             }
             net.scanning = pending.is_some();
+            if devices {
+                net.cells = crate::hub::read();
+            }
             if net.bluetooth != Some(true) {
                 net.listed(vec![]);
             } else if devices {

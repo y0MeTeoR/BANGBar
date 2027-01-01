@@ -1,6 +1,6 @@
 //! The sessions of OpenCode, from the database it keeps on this computer. Nothing is written there.
 use crate::sqlite::Db;
-use smooth_core::agents::Row;
+use bar_core::agents::Row;
 use std::ffi::CString;
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -64,7 +64,7 @@ fn sessions(db: &Db, tables: &str, now: i64) -> Option<Vec<Row>> {
 
 /// The address that shows a session in the app of OpenCode, or in OpenChamber.
 pub fn link(app: &str, session: &str) -> String {
-    let id = smooth_core::search::encode(session);
+    let id = bar_core::search::encode(session);
     if app.starts_with("OpenChamber") {
         format!("openchamber://session/{id}?host=local")
     } else {
@@ -75,7 +75,7 @@ pub fn link(app: &str, session: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smooth_core::agents::{agents, Maker, Phase};
+    use bar_core::agents::{agents, Maker, Phase};
     const NOW: i64 = 1_800_000_000_000;
     const MINUTE: i64 = 60_000;
 

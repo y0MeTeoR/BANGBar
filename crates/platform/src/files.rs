@@ -108,7 +108,7 @@ mod tests {
     #[test]
     fn watches_a_folder_until_nobody_wants_to_know() {
         use std::sync::mpsc::{channel, RecvTimeoutError};
-        let dir = std::env::temp_dir().join(format!("smooth-watch-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bar-watch-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (tx, rx) = channel();
         let watch = super::watch(&dir, move || tx.send(()).unwrap_or_default());

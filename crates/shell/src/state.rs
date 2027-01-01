@@ -1,26 +1,26 @@
 //! Everything the interface can show, and everything it can ask for.
 use crate::ui::Badge;
-use smooth_compose::Bitmap;
-use smooth_core::agents::{Agent, Maker, Phase};
-use smooth_core::calendars::{self, Day};
-use smooth_core::color::{Color, Contrast, Palette};
-use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
-use smooth_core::date::{countdown, minutes, Date};
-use smooth_core::edit::TextBox;
-use smooth_core::feeds::{Town, Weather};
-use smooth_core::habits::Habits;
-use smooth_core::i18n::{self, tr};
-use smooth_core::ics::Event;
-use smooth_core::jumps::Group;
-use smooth_core::lyrics::{self, Line};
-use smooth_core::release::{Release, Version};
-use smooth_core::start::{Folder, StartPins, Tile};
-use smooth_core::stash::{Sort, Stash};
-use smooth_core::store::{OwnEvent, ScreenTime, Todo};
-use smooth_core::tasks::{Aside, Task};
-use smooth_core::usage::Plan;
-use smooth_platform as os;
-use smooth_platform::image::Pixels;
+use bar_compose::Bitmap;
+use bar_core::agents::{Agent, Maker, Phase};
+use bar_core::calendars::{self, Day};
+use bar_core::color::{Color, Contrast, Palette};
+use bar_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
+use bar_core::date::{countdown, minutes, Date};
+use bar_core::edit::TextBox;
+use bar_core::feeds::{Town, Weather};
+use bar_core::habits::Habits;
+use bar_core::i18n::{self, tr};
+use bar_core::ics::Event;
+use bar_core::jumps::Group;
+use bar_core::lyrics::{self, Line};
+use bar_core::release::{Release, Version};
+use bar_core::start::{Folder, StartPins, Tile};
+use bar_core::stash::{Sort, Stash};
+use bar_core::store::{OwnEvent, ScreenTime, Todo};
+use bar_core::tasks::{Aside, Task};
+use bar_core::usage::Plan;
+use bar_platform as os;
+use bar_platform::image::Pixels;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -130,7 +130,7 @@ pub enum Menu {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
-    /// All custom fork additions grouped in one dedicated page.
+    /// Kept so an open page from an older session still has a name. The nav no longer shows it.
     Extras,
     General,
     Look,
@@ -148,25 +148,40 @@ pub enum Page {
     Feeds,
     Privacy,
     About,
+    /// One island of hidden notification icons, and a gear for the settings.
+    Icons,
+    /// Kept so an open page from an older session still has a name. The nav no longer shows it.
+    More,
+    /// Wireless batteries, read here instead of by another tray program.
+    Hub,
 }
 impl Page {
-    pub const ALL: [Page; 15] = [
-        Page::Extras,
+    /// What the left side of settings shows, in the order the bar is set up, then the panels, then the rest.
+    pub const ALL: [Page; 16] = [
         Page::General,
         Page::Look,
         Page::Bar,
         Page::Islands,
+        Page::Icons,
+        Page::Hub,
         Page::Apps,
+        Page::Alerts,
         Page::Home,
         Page::Quick,
         Page::Search,
-        Page::Alerts,
         Page::Keys,
         Page::Ai,
         Page::Feeds,
         Page::Privacy,
         Page::About,
     ];
+    /// Which nav entry a page belongs to, so a deep link still lights the right one.
+    pub fn nav(self) -> Page {
+        match self {
+            Page::Extras | Page::More => Page::About,
+            p => p,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -628,7 +643,7 @@ pub struct TrayDrag {
 }
 impl TrayDrag {
     /// The pins after letting go. From the bar into a panel is off the bar as well.
-    pub fn pins(&self, bar: &mut smooth_core::config::Bar) {
+    pub fn pins(&self, bar: &mut bar_core::config::Bar) {
         let off = self.pinned && matches!(self.to, TrayDrop::Among(_));
         bar.drop_tray(&self.key, if off { &TrayDrop::Out } else { &self.to });
     }
@@ -687,7 +702,7 @@ pub struct State {
     pub order: Vec<String>,
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
-    pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
+    pub shortcuts: Vec<bar_core::tasks::Shortcut>,
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
     pub wanted: RefCell<HashSet<String>>,
 
@@ -722,7 +737,7 @@ pub struct State {
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
     /// The load of the graphics card that is shown.
-    pub gpu: smooth_core::gpu::Past,
+    pub gpu: bar_core::gpu::Past,
     pub traffic: VecDeque<(f32, f32)>,
     /// Those to choose from, as they were when somebody last wanted to.
     pub adapters: Vec<os::stats::Adapter>,
@@ -793,7 +808,7 @@ pub struct State {
     pub start_folder: Option<u32>,
     /// The folders that are open in the list of all apps.
     pub open_folders: std::collections::BTreeSet<String>,
-    pub pin_drag: Option<smooth_core::start::Drag>,
+    pub pin_drag: Option<bar_core::start::Drag>,
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
     pub sort: Sort,
@@ -884,7 +899,7 @@ pub struct NoteRow {
 }
 impl State {
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
-        let accent = smooth_core::color::rgb(0x7aa2f7);
+        let accent = bar_core::color::Color::WHITE;
         let now = os::util::local_now();
         State {
             pal: Palette::new(true, accent, cfg.look.tint),
@@ -1059,7 +1074,7 @@ impl State {
         Date::of(self.now)
     }
     pub fn h24(&self) -> bool {
-        use smooth_core::config::Clock;
+        use bar_core::config::Clock;
         match self.cfg.general.clock {
             Clock::Auto => self.look.h24,
             Clock::H24 => true,
@@ -1068,7 +1083,7 @@ impl State {
     }
     /// The day weeks begin with: 0 = Monday … 6 = Sunday.
     pub fn first_day(&self) -> usize {
-        use smooth_core::config::Week;
+        use bar_core::config::Week;
         match self.cfg.general.week {
             Week::Auto => self.week,
             Week::Monday => 0,
@@ -1077,7 +1092,7 @@ impl State {
         }
     }
     pub fn clock(&self, minutes: i64) -> String {
-        smooth_core::date::clock(minutes, self.h24())
+        bar_core::date::clock(minutes, self.h24())
     }
     /// Whether dots stand for what is typed here.
     pub fn masked(&self, f: Field) -> bool {
@@ -1086,9 +1101,9 @@ impl State {
     /// The time at `secs` as the bar shows it.
     pub fn bar_clock(&self, secs: i64) -> String {
         if self.cfg.status.seconds {
-            smooth_core::date::clock_seconds(secs, self.h24())
+            bar_core::date::clock_seconds(secs, self.h24())
         } else {
-            self.clock(smooth_core::date::minutes(secs))
+            self.clock(bar_core::date::minutes(secs))
         }
     }
     /// A day in the calendar that months go by. `None` for the Gregorian one, about which nobody needs to be asked.
@@ -1117,7 +1132,7 @@ impl State {
     }
     /// Today as the bar would show it.
     pub fn bar_date(&self, how: DateShows) -> String {
-        let (day, d) = (self.today(), smooth_core::i18n::weekday_alone(self.today().weekday()));
+        let (day, d) = (self.today(), bar_core::i18n::weekday_alone(self.today().weekday()));
         // Windows writes a date in the calendar of the region, which may be another one.
         let short = || self.dated(day).map_or_else(|| os::util::short_date(day), |d| d.digits.clone());
         match how {
@@ -1170,7 +1185,7 @@ impl State {
     /// to keep apart.
     pub fn note_rows(&self) -> Vec<NoteRow> {
         let from: Vec<_> = self.notes.iter().map(|n| format!("{}\n{}\n{}", self.sender(n), n.app, n.source.as_deref().unwrap_or(""))).collect();
-        let groups = smooth_core::toast::groups(&from);
+        let groups = bar_core::toast::groups(&from);
         let row = |i| NoteRow { i, behind: vec![], group: None, open: false };
         if groups.len() < 2 {
             return (0..from.len()).map(row).collect();
@@ -1196,7 +1211,7 @@ impl State {
     /// The app a program is part of, or else the program itself.
     pub fn app_of(&self, exe: String) -> String {
         let apps: Vec<(&str, &str)> = self.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
-        smooth_core::tasks::match_app("", &exe, &apps).map_or(exe, |i| self.apps[i].id.clone())
+        bar_core::tasks::match_app("", &exe, &apps).map_or(exe, |i| self.apps[i].id.clone())
     }
     pub fn app_name(&self, id: &str) -> String {
         if let Some(a) = self.app(id) {
@@ -1259,7 +1274,7 @@ impl State {
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
         let all = self.apps_on(monitor);
         if self.cfg.bar.several == Several::Apart {
-            smooth_core::tasks::apart(all, &self.opened)
+            bar_core::tasks::apart(all, &self.opened)
         } else {
             all
         }
@@ -1296,22 +1311,37 @@ impl State {
     /// All tray icons somebody wants to see, in their order for the panels.
     pub fn tray_icons(&self) -> Vec<usize> {
         let bar = &self.cfg.bar;
-        let mut all: Vec<usize> = (0..self.tray.len()).filter(|i| self.tray[*i].available() && !bar.tray_hidden.contains(&self.tray[*i].pin_key)).collect();
+        let mut all: Vec<usize> = (0..self.tray.len())
+            .filter(|i| self.tray[*i].available() && !bar.tray_hidden.contains(&self.tray[*i].pin_key) && !bar.tray_shelf.contains(&self.tray[*i].pin_key))
+            .collect();
         all.sort_by_key(|i| bar.tray_order.iter().position(|k| *k == self.tray[*i].pin_key).unwrap_or(usize::MAX));
         if let Some(TrayDrag { key, to: TrayDrop::Among(there), .. }) = &self.tray_drag {
             let at = |k: &String| all.iter().position(|i| self.tray[*i].pin_key == *k);
             if let (Some(from), Some(to)) = (at(key), at(there)) {
-                smooth_core::layout::move_item(&mut all, from, to);
+                bar_core::layout::move_item(&mut all, from, to);
             }
         }
         all
+    }
+    /// Icons Windows hides in the overflow, in the order they were switched on. One stays even after Windows shows it again.
+    pub fn shelf_icons(&self) -> Vec<usize> {
+        let bar = &self.cfg.bar;
+        bar.tray_shelf
+            .iter()
+            .filter_map(|key| {
+                (0..self.tray.len()).find(|i| {
+                    let t = &self.tray[*i];
+                    t.pin_key == *key && t.image.is_some() && !t.of_windows()
+                })
+            })
+            .collect()
     }
     /// The apps of one screen.
     pub fn apps_on(&self, monitor: isize) -> Vec<Task> {
         if !self.own_only(monitor) {
             return self.tasks.clone();
         }
-        smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && self.belongs(w, monitor)))
+        bar_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && self.belongs(w, monitor)))
     }
     /// The windows an app button of that screen stands for, front to back. If they are all elsewhere, those.
     /// Whether somebody who points at this app gets to see its windows.
@@ -1748,7 +1778,7 @@ pub mod tests {
     }
     #[test]
     fn the_pill_of_an_upright_bar_lies_down_only_to_tell() {
-        use smooth_core::config::Edge;
+        use bar_core::config::Edge;
         let look = os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         st.track = Some(track("player", true));
@@ -1793,7 +1823,7 @@ pub mod tests {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let song = |title: &str, playing| os::media::Track { title: title.into(), ..track("a", playing) };
         let (a, b) = (song("One", true), song("Two", true));
-        assert!(st.song_news(Some(&a)).is_none(), "it was already playing when Smooth began");
+        assert!(st.song_news(Some(&a)).is_none(), "it was already playing when Bar began");
         st.track = Some(a.clone());
         assert!(st.song_news(Some(&b)).is_none(), "nobody asked for it");
         st.cfg.home.new_songs = true;

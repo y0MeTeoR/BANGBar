@@ -1,7 +1,7 @@
 //! The languages of the keyboard: which there are, which one the window in front is typed into with, and changing it.
 use crate::util::{hwnd, text};
 use crate::Post;
-use smooth_core::keyboard::{label, next, sign, writes_two_ways, Layout};
+use bar_core::keyboard::{label, next, sign, writes_two_ways, Layout};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::Duration;
 use windows::core::*;

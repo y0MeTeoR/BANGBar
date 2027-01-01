@@ -289,7 +289,7 @@ pub fn claude_files(dir: &Path) -> Vec<(String, std::path::PathBuf)> {
     v
 }
 
-/// Smooth is removed and the settings stay: what nobody would miss goes, copies of what is elsewhere and notes of the program to itself.
+/// Bar is removed and the settings stay: what nobody would miss goes, copies of what is elsewhere and notes of the program to itself.
 pub fn forget(dir: &Path) {
     for f in ["crash.txt", "update.json", "timer.json"].map(|f| dir.join(f)).into_iter().chain(claude_files(dir).into_iter().map(|f| f.1)) {
         let _ = std::fs::remove_file(f);
@@ -304,7 +304,7 @@ mod tests {
     use super::*;
     #[test]
     fn the_last_of_many_writes_stays() {
-        let dir = std::env::temp_dir().join(format!("smooth-writer-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bar-writer-{}", std::process::id()));
         let (to, failed) = channel();
         let w = Writer::new(move |p| to.send(p.to_path_buf()).unwrap());
         for n in 0..20 {
@@ -328,7 +328,7 @@ mod tests {
     }
     #[test]
     fn what_nobody_can_open_is_put_aside() {
-        let file = std::env::temp_dir().join(format!("smooth-sealed-{}.json", std::process::id()));
+        let file = std::env::temp_dir().join(format!("bar-sealed-{}.json", std::process::id()));
         std::fs::write(&file, "[1]").unwrap();
         assert_eq!(load_with::<Vec<i32>>(&file, |b| Ok([&b[..], b" "].concat())), [1]);
         assert_eq!(load_with::<Vec<i32>>(&file, |_| Err(std::io::ErrorKind::InvalidData.into())), Vec::<i32>::new());
@@ -346,7 +346,7 @@ mod tests {
     }
     #[test]
     fn forgets_only_what_is_not_the_users() {
-        let dir = std::env::temp_dir().join(format!("smooth-forget-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bar-forget-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("calendars")).unwrap();
         for f in ["claude.json", "claude-work.json", "crash.txt", "update.json", "calendars/a.ics", "config.toml", "todos.json"] {
             std::fs::write(dir.join(f), "x").unwrap();
@@ -361,7 +361,7 @@ mod tests {
     }
     #[test]
     fn finds_what_each_account_of_claude_told() {
-        let dir = std::env::temp_dir().join(format!("smooth-claude-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bar-claude-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for f in ["claude-work.json", "claude.json", "claude-2.json", "claude-line.txt", "claude-work.tmp", "claudette.json", "claude-.json"] {
             std::fs::write(dir.join(f), "x").unwrap();
@@ -372,7 +372,7 @@ mod tests {
     }
     #[test]
     fn broken_file_is_kept() {
-        let p = std::env::temp_dir().join(format!("smooth-test-{}.json", std::process::id()));
+        let p = std::env::temp_dir().join(format!("bar-test-{}.json", std::process::id()));
         std::fs::write(&p, "{oops").unwrap();
         let v: Vec<Todo> = load(&p);
         assert!(v.is_empty() && p.with_extension("bad").exists());
@@ -385,7 +385,7 @@ mod tests {
     #[cfg(windows)]
     fn a_busy_file_is_not_replaced() {
         use std::os::windows::fs::OpenOptionsExt;
-        let p = std::env::temp_dir().join(format!("smooth-busy-{}.json", std::process::id()));
+        let p = std::env::temp_dir().join(format!("bar-busy-{}.json", std::process::id()));
         let bad = p.with_extension("bad");
         std::fs::write(&p, "[1,2,3]").unwrap();
         // As a backup or a virus scanner may hold it: nobody else can read it or move it.
@@ -402,7 +402,7 @@ mod tests {
     }
     #[test]
     fn one_bad_entry_does_not_cost_the_list() {
-        let p = std::env::temp_dir().join(format!("smooth-entry-{}.json", std::process::id()));
+        let p = std::env::temp_dir().join(format!("bar-entry-{}.json", std::process::id()));
         let bad = p.with_extension("bad");
         let day = r#"{"y":2026,"m":12,"d":24}"#;
         std::fs::write(&p, format!(r#"[{{"text":"a","done":true,"day":{day}}},{{"text":"no day"}},{{"text":"b","day":{day}}},7]"#)).unwrap();
@@ -420,7 +420,7 @@ mod tests {
     }
     #[test]
     fn many_may_write_the_same_file() {
-        let dir = std::env::temp_dir().join(format!("smooth-atomic-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bar-atomic-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("folder")).unwrap();
         let p = dir.join("claude.json");
         let all: Vec<Vec<u8>> = (0..8).map(|i| vec![b'a' + i; 1 << 20]).collect();
@@ -448,7 +448,7 @@ mod tests {
     }
     #[test]
     fn reads_what_editors_write() {
-        let p = std::env::temp_dir().join(format!("smooth-read-{}.txt", std::process::id()));
+        let p = std::env::temp_dir().join(format!("bar-read-{}.txt", std::process::id()));
         let bad = p.with_extension("bad");
         assert_eq!(read(&p), None);
         for (bytes, text, kept) in [(&b"\xef\xbb\xbf\xc5\xbb"[..], "Ż", false), (b"\xff\xfe\x7b\x01a\0", "Ża", false), (b"a = \xaf", "a = \u{fffd}", true)] {
@@ -465,7 +465,7 @@ mod tests {
     }
     #[test]
     fn odd_utf16_byte_is_kept_before_the_next_save() {
-        let p = std::env::temp_dir().join(format!("smooth-odd-utf16-{}.json", std::process::id()));
+        let p = std::env::temp_dir().join(format!("bar-odd-utf16-{}.json", std::process::id()));
         let bad = p.with_extension("bad");
         let mut bytes = utf16(&"[1,2]".encode_utf16().collect::<Vec<_>>());
         bytes.push(0xff);
@@ -478,7 +478,7 @@ mod tests {
     }
     #[test]
     fn unpaired_utf16_surrogate_is_kept_before_the_next_save() {
-        let p = std::env::temp_dir().join(format!("smooth-surrogate-utf16-{}.json", std::process::id()));
+        let p = std::env::temp_dir().join(format!("bar-surrogate-utf16-{}.json", std::process::id()));
         let bad = p.with_extension("bad");
         let bytes = utf16(&[b'[' as u16, b'"' as u16, 0xd800, b'"' as u16, b']' as u16]);
         std::fs::write(&p, &bytes).unwrap();

@@ -1,12 +1,12 @@
 //! Start and search are one panel: typing turns the first into the second.
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::applist::{self, Row};
-use smooth_core::color::{rgb, Color};
-use smooth_core::config::{AppsAs, StartAt, StartSize};
-use smooth_core::i18n::tr;
-use smooth_core::start::Tile;
-use smooth_core::{rect, Rect};
+use bar_core::applist::{self, Row};
+use bar_core::color::{rgb, Color};
+use bar_core::config::{AppsAs, StartAt, StartSize};
+use bar_core::i18n::tr;
+use bar_core::start::Tile;
+use bar_core::{rect, Rect};
 
 const PAD: f32 = 18.0;
 const TILE: f32 = 92.0;
@@ -45,7 +45,7 @@ pub fn cols(st: &State, folder: bool) -> usize {
     }
 }
 /// The apps listed below the pins.
-fn listed(st: &State) -> Vec<&smooth_platform::apps::App> {
+fn listed(st: &State) -> Vec<&bar_platform::apps::App> {
     let s = &st.cfg.search;
     st.apps.iter().filter(|a| s.all_apps && !s.hidden.contains(&a.id)).collect()
 }
@@ -342,7 +342,7 @@ fn grid(ui: &mut Ui, a: &mut Rect, folder: Option<u32>) {
         }
     }
     if let Some(d) = drag {
-        if let Some(r) = ui.out.pin_cells.get(d.gap).filter(|_| d.target == smooth_core::start::Target::Insert) {
+        if let Some(r) = ui.out.pin_cells.get(d.gap).filter(|_| d.target == bar_core::start::Target::Insert) {
             ui.chosen(r.inset(5.0, 4.0), 16.0, 0.13);
         }
     }
@@ -499,10 +499,10 @@ fn results(ui: &mut Ui, mut a: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smooth_core::config::Config;
+    use bar_core::config::Config;
 
     fn state(cfg: Config) -> State {
-        State::new(cfg, smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
+        State::new(cfg, bar_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
     }
 
     #[test]
@@ -517,7 +517,7 @@ mod tests {
                 let ctx = Ctx { apps: 0, monitor: 0, w, h };
                 st.drafts.clear();
                 let start = middle(&st, ctx, super::size(&st, ctx));
-                st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("notes"));
+                st.drafts.insert(Field::Search, bar_core::edit::TextBox::new("notes"));
                 let search = middle(&st, ctx, super::size(&st, ctx));
                 assert!(start.x >= 0.0 && start.right() <= w && start.bottom() <= h - 60.0, "{start:?} on {w}x{h}");
                 assert!(search.bottom() <= h && search.y <= start.y, "{search:?} on {w}x{h}");
@@ -528,7 +528,7 @@ mod tests {
     #[test]
     fn a_letter_leads_to_where_its_apps_are() {
         let mut st = state(Config::default());
-        st.apps = ["Alpha", "Beta", "Bravo", "Calc", "Delta", "Echo", "Fax", "Golf"].map(|n| smooth_platform::apps::App { id: n.into(), name: n.into(), ..Default::default() }).into();
+        st.apps = ["Alpha", "Beta", "Bravo", "Calc", "Delta", "Echo", "Fax", "Golf"].map(|n| bar_platform::apps::App { id: n.into(), name: n.into(), ..Default::default() }).into();
         let top = pins_height(&st, usize::MAX) + HEADING;
         assert_eq!(letters(&st).iter().find(|l| l.0 == 'G'), Some(&('G', top + TILE)));
         st.cfg.search.apps_as = AppsAs::List;

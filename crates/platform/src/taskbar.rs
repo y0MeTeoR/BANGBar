@@ -3,8 +3,8 @@
 //! Before anything is hidden the original state is written to a file. As long as that file
 //! exists the taskbar is ours to restore: on exit, by the guard process, or on the next start.
 use crate::util::data_dir;
-use smooth_core::config::Edge;
-use smooth_core::layout::Sides;
+use bar_core::config::Edge;
+use bar_core::layout::Sides;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
@@ -168,7 +168,7 @@ pub fn finish(time: Duration) -> bool {
 
 /// Kept on a taskbar that was made clear, so whoever puts it back knows, also another process. The value says what
 /// it was like.
-const CLEAR: PCWSTR = w!("Smooth.Clear");
+const CLEAR: PCWSTR = w!("Bar.Clear");
 const WAS_PLAIN: isize = 1;
 const WAS_LAYERED: isize = 2;
 
@@ -247,7 +247,7 @@ pub fn hidden() -> bool {
 pub fn hide() {
     ask(|| {
         let state = (!hidden()).then(state);
-        if state.is_some_and(|s| smooth_core::store::write_atomic(&note(), s.to_string().as_bytes()).is_err()) {
+        if state.is_some_and(|s| bar_core::store::write_atomic(&note(), s.to_string().as_bytes()).is_err()) {
             return;
         }
         RETURNED.store(false, SeqCst);
@@ -450,10 +450,10 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore = "shows the real desktop twice, run with Smooth replacing the taskbar"]
+    #[ignore = "shows the real desktop twice, run with Bar replacing the taskbar"]
     fn show_desktop_minimizes_and_restores_a_window() {
         unsafe {
-            let h = CreateWindowExW(WS_EX_APPWINDOW, w!("STATIC"), w!("Smooth test"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 80, 80, 240, 100, None, None, None, None).unwrap();
+            let h = CreateWindowExW(WS_EX_APPWINDOW, w!("STATIC"), w!("Bar test"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 80, 80, 240, 100, None, None, None, None).unwrap();
             let settle = || {
                 let until = Instant::now() + Duration::from_millis(800);
                 while Instant::now() < until {

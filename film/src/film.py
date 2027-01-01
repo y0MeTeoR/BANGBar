@@ -1,4 +1,4 @@
-# Smooth, the film. Times are in seconds; b(n) is the n-th beat of the music (129 to the minute).
+# Bar, the film. Times are in seconds; b(n) is the n-th beat of the music (129 to the minute).
 import os
 from stage import *
 
@@ -301,7 +301,7 @@ ORG = (0, 300, 1080, 0)
 GRAB = b(1.8)
 BURST = b(4)
 px1 = Track(1370).tween(0, 0.72, PCX, inout)
-py1 = Track(560).tween(0, 0.72, 1046, lambda u: smooth(u) ** 1.15)
+py1 = Track(560).tween(0, 0.72, 1046, lambda u: bar(u) ** 1.15)
 
 
 def old(s, t):
@@ -706,7 +706,7 @@ def main(s, t):
             ),
             ramp(t, b(15), b(15.3)) * (1 - ramp(t, START0 + 0.35, START0 + 0.55)),
         )
-    phrase(s, ['but', 'Smooth.'], t, b(4) + 0.10, b(7.05), 392, 140, each=[b(4) + 0.08, b(4) + 0.20])
+    phrase(s, ['but', 'Bar.'], t, b(4) + 0.10, b(7.05), 392, 140, each=[b(4) + 0.08, b(4) + 0.20])
     phrase(
         s,
         ['One', 'pill', 'for', 'whatever', 'matters', 'now.'],
@@ -727,19 +727,19 @@ def s_type(t):
     return 0
 
 
-px2 = Track(PCX + 330).tween(b(4.6), b(1.3), 1096, smooth).tween(b(5.9), b(0.75), 1390, smooth).tween(b(6.65), b(0.6), PCX + 20, smooth)
+px2 = Track(PCX + 330).tween(b(4.6), b(1.3), 1096, bar).tween(b(5.9), b(0.75), 1390, bar).tween(b(6.65), b(0.6), PCX + 20, bar)
 py2 = Track(1190).tween(b(4.6), b(1.0), 1052, ease_out)
 px3 = (
     Track(PCX + 150)
     .tween(b(14.9), b(0.95), PCX + 34, lambda u: 1 - (1 - u) ** 3)
-    .tween(b(16.4), b(0.9), PCX + 330, smooth)
-    .tween(b(18.9), b(1.0), 1096, smooth)
+    .tween(b(16.4), b(0.9), PCX + 330, bar)
+    .tween(b(18.9), b(1.0), 1096, bar)
 )
 py3 = (
     Track(1130)
     .tween(b(14.9), b(0.95), 1058, lambda u: 1 - (1 - u) ** 3)
-    .tween(b(16.4), b(1.2), 800, smooth)
-    .tween(b(18.9), b(1.0), 1052, smooth)
+    .tween(b(16.4), b(1.2), 800, bar)
+    .tween(b(18.9), b(1.0), 1052, bar)
 )
 
 # ============================================================================================
@@ -749,15 +749,15 @@ OFF = 1984
 ST = (1064.0, 825.0)
 LR = [OFF + 960 - 560, 500 - 351.5, 1120, 703]
 HOLD = [2944.0, 500.0]
-dxx = Track(1192.0).tween(GR + 0.10, b(43) - GR - 0.10, HOLD[0], lambda u: smooth(u) * 0.6 + 0.4 * inout(u))
-dyy = Track(923).to(GR, 905, (20, 0.7)).tween(GR + 0.10, b(1.8), 600, smooth).tween(b(40), b(3), HOLD[1], smooth)
-kx = Track(1192.0).to(b(36.05), 1370, (7, 0.95)).tween(GR + 0.05, b(43) - GR + 0.1, 2660, lambda u: smooth(u) * 0.7 + 0.3 * inout(u))
-ky = Track(872 + 64).to(b(36.05), 760, (7, 0.95)).tween(b(39), b(4), 552, smooth)
+dxx = Track(1192.0).tween(GR + 0.10, b(43) - GR - 0.10, HOLD[0], lambda u: bar(u) * 0.6 + 0.4 * inout(u))
+dyy = Track(923).to(GR, 905, (20, 0.7)).tween(GR + 0.10, b(1.8), 600, bar).tween(b(40), b(3), HOLD[1], bar)
+kx = Track(1192.0).to(b(36.05), 1370, (7, 0.95)).tween(GR + 0.05, b(43) - GR + 0.1, 2660, lambda u: bar(u) * 0.7 + 0.3 * inout(u))
+ky = Track(872 + 64).to(b(36.05), 760, (7, 0.95)).tween(b(39), b(4), 552, bar)
 kz = (
     Track(math.log2(1920 / 214) + PUSH)
     .to(b(36) + 0.0, math.log2(1.42), (7.5, 0.95))
-    .tween(b(39.2), b(3.6), math.log2(0.86), smooth)
-    .tween(b(43), b(1), math.log2(0.90), smooth)
+    .tween(b(39.2), b(3.6), math.log2(0.86), bar)
+    .tween(b(43), b(1), math.log2(0.90), bar)
 )
 kr = Track(0).to(b(36), 7, (5, 0.9)).to(b(39), -9, (3.5, 1)).to(b(42), 0, (3, 1))
 kxr = Track(0).to(b(36), -6, (5, 0.9)).to(b(39), 5, (3, 1)).to(b(42.5), 3, (3, 1))
@@ -863,8 +863,8 @@ def carry(s, t):
     s.pic(mc if t >= GR else mm, im, A, 1.0 if t >= GR else 1.0, src=cr, clip=tuple(A), clipr=max(rr, 0.01), bias=-0.5)
     pr = ramp(t, GR - 0.08, GR - 0.01) * (1 - ramp(t, LAND - 0.06, LAND))
     a = ramp(t, b(36.5), b(36.9))
-    x_ = lerp(1440, 1228, ramp(t, b(36.4), GR - 0.1, smooth)) if t < GR else X + 36
-    y_ = lerp(1010, 940, ramp(t, b(36.4), GR - 0.1, smooth)) if t < GR else Y + fl + 18
+    x_ = lerp(1440, 1228, ramp(t, b(36.4), GR - 0.1, bar)) if t < GR else X + 36
+    y_ = lerp(1010, 940, ramp(t, b(36.4), GR - 0.1, bar)) if t < GR else Y + fl + 18
     pointer(s, m, x_, y_, 1.5 * (1.42 / c.z) ** 0.6, pr, a)
     phrase(s, ['Drag', 'a', 'window'], t, GR + 0.02, b(41.25), 132, 96)
     phrase(s, ['to', 'any', 'screen.'], t, b(41.5), LAND - 0.02, 132, 96, each=[b(41.5), b(41.5) + 0.07, b(42)])
@@ -1056,7 +1056,7 @@ def tail(s, t):
         k1 = k1 if t > SPLIT else 0.0
         nm, _ = spring(11, 0.92, 0, 0, 1, t - NAME)
         nm = nm if t > NAME else 0.0
-        w = s.word('Smooth', 168)[1]
+        w = s.word('Bar', 168)[1]
         full = 196 + 48 + w
         cx_ = lerp(960, 960 - full / 2 + 98, nm)
         cy_ = lerp(540, 436, nm)
@@ -1108,7 +1108,7 @@ def tail(s, t):
                     )
         if t > NAME:
             x = cx_ + 98 + 48
-            letters = 'Smooth'
+            letters = 'Bar'
             xx = x
             f = font(168, 600)
             for i, ch in enumerate(letters):
@@ -1116,7 +1116,7 @@ def tail(s, t):
                 e = 1 - (1 - u) ** 3.6
                 ox_ = f.getlength(letters[: i + 1]) - f.getlength(ch)
                 s.say(m, ch, x + ox_ - 46 * (1 - e), cy_ + 58, 168, WHITE, alpha=min(1, u * 3), blur=3.4 * (1 - e))
-        tg = 'Windows 11, but smooth.'
+        tg = 'Windows 11, but bar.'
         u = clamp((t - TAG) / 0.55)
         e = 1 - (1 - u) ** 3
         s.say(
@@ -1124,7 +1124,7 @@ def tail(s, t):
         )
         u = clamp((t - TAG - BT / 2) / 0.55)
         e = 1 - (1 - u) ** 3
-        s.say(m, 'github.com/fursonek/smooth', 960, 772 + 16 * (1 - e), 50, (0.76, 0.71, 1.0), alpha=min(1, u * 2.2), blur=3 * (1 - e), anchor='m')
+        s.say(m, 'github.com/fursonek/bar', 960, 772 + 16 * (1 - e), 50, (0.76, 0.71, 1.0), alpha=min(1, u * 2.2), blur=3 * (1 - e), anchor='m')
 
 
 # ---- how one becomes the next --------------------------------------------------------------

@@ -1,30 +1,30 @@
-//! Draws any view into a file, without touching the screen: `smooth --render home out.png`.
+//! Draws any view into a file, without touching the screen: `bar --render home out.png`.
 //! Used to look at the interface while working on it, and for the pictures in the docs.
 use crate::overlay::{self, Panel};
 use crate::state::*;
 use crate::ui::*;
 use crate::{layout, views};
-use smooth_compose::painter::Shared;
-use smooth_compose::{Bitmap, Gfx, Painter};
-use smooth_core::agents::{Agent, Maker, Phase};
-use smooth_core::bluetooth::DeviceKind;
-use smooth_core::color::{rgb, Color, Contrast};
-use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Island, Layout, Several, Showing, StartButton, StartSize};
-use smooth_core::date::{minutes, Date};
-use smooth_core::edit::TextBox;
-use smooth_core::feeds::{Day, Hour, Sky, Town, Weather};
-use smooth_core::i18n::tr;
-use smooth_core::ics::Event;
-use smooth_core::layout::Seat;
-use smooth_core::release::{Note, Release, Version};
-use smooth_core::removal::{Entry, Remove};
-use smooth_core::stash::{Picture, Sort, StashKind};
-use smooth_core::store::{OwnEvent, Todo};
-use smooth_core::tasks::{Aside, Task};
-use smooth_core::usage::{Money, Plan, Window};
-use smooth_core::{rect, Rect};
-use smooth_platform as os;
-use smooth_platform::image::Pixels;
+use bar_compose::painter::Shared;
+use bar_compose::{Bitmap, Gfx, Painter};
+use bar_core::agents::{Agent, Maker, Phase};
+use bar_core::bluetooth::DeviceKind;
+use bar_core::color::{rgb, Color, Contrast};
+use bar_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Island, Layout, Several, Showing, StartButton, StartSize};
+use bar_core::date::{minutes, Date};
+use bar_core::edit::TextBox;
+use bar_core::feeds::{Day, Hour, Sky, Town, Weather};
+use bar_core::i18n::tr;
+use bar_core::ics::Event;
+use bar_core::layout::Seat;
+use bar_core::release::{Note, Release, Version};
+use bar_core::removal::{Entry, Remove};
+use bar_core::stash::{Picture, Sort, StashKind};
+use bar_core::store::{OwnEvent, Todo};
+use bar_core::tasks::{Aside, Task};
+use bar_core::usage::{Money, Plan, Window};
+use bar_core::{rect, Rect};
+use bar_platform as os;
+use bar_platform::image::Pixels;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -40,17 +40,17 @@ pub fn run(args: &[String]) -> Result<()> {
         let _queue = CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })?;
         let has = |f: &str| args.iter().any(|a| a == f);
         let val = |f: &str| args.iter().find_map(|a| a.strip_prefix(f)?.strip_prefix('='));
-        smooth_core::i18n::set_language(args.iter().find(|a| smooth_core::i18n::find(a).is_some()).map_or("en", |a| a.as_str()));
+        bar_core::i18n::set_language(args.iter().find(|a| bar_core::i18n::find(a).is_some()).map_or("en", |a| a.as_str()));
         let gfx = Gfx::new()?;
         // `digits=٠` for the ones that the region of Windows would ask for.
-        gfx.shared.set_locale(smooth_core::i18n::tag(), val("digits").and_then(|d| d.chars().next()).unwrap_or(smooth_core::i18n::zero()));
+        gfx.shared.set_locale(bar_core::i18n::tag(), val("digits").and_then(|d| d.chars().next()).unwrap_or(bar_core::i18n::zero()));
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let screen = val("screen").and_then(|s| s.split_once('x')).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).unwrap_or((1920.0, 1080.0));
         crate::icons::LIGHT.store(has("light"), std::sync::atomic::Ordering::Relaxed);
         let scroll: f32 = val("scroll").and_then(|s| s.parse().ok()).unwrap_or(0.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         if has("12h") {
-            st.cfg.general.clock = smooth_core::config::Clock::H12;
+            st.cfg.general.clock = bar_core::config::Clock::H12;
         }
         if has("many") {
             many(&mut st);
@@ -78,7 +78,7 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
-            let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && smooth_core::i18n::find(a).is_none() && !a.contains('=')).collect();
+            let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && bar_core::i18n::find(a).is_none() && !a.contains('=')).collect();
             // Sharp enough to be seen from up close.
             crate::icons::SIZE.store(256, std::sync::atomic::Ordering::Relaxed);
             let picture = |f: &str| val(f).and_then(|p| os::image::load(p, 512).ok()).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -86,9 +86,9 @@ pub fn run(args: &[String]) -> Result<()> {
             icons.insert(format!("{}{}", crate::icons::FACE, val("face").unwrap_or("")), picture("face"));
             let staged = || {
                 let mut st = demo(!has("light"), None, val("accent").and_then(Color::parse));
-                st.notes[0].face = val("face").map(|f| smooth_core::toast::Face { path: f.into(), round: true });
+                st.notes[0].face = val("face").map(|f| bar_core::toast::Face { path: f.into(), round: true });
                 if let Some(p) = val("cover").and_then(|p| os::image::load(p, 640).ok()) {
-                    let tint = smooth_core::color::accent(&p.rgba());
+                    let tint = bar_core::color::accent(&p.rgba());
                     st.cover = Some((Arc::new(p.clone()), Bitmap::new(p.w, p.h, p.bgra), tint));
                 }
                 st
@@ -127,7 +127,7 @@ pub fn run(args: &[String]) -> Result<()> {
 /// Words made up for the picture.
 fn sing(st: &mut State) {
     let words = ["Lamps along the harbour", "Swaying in the rain", "", "Somebody is humming", "Waiting for a train", "All the windows glowing", "Someone waves goodbye"];
-    st.lyrics = Some(words.iter().enumerate().map(|(i, w)| smooth_core::lyrics::Line { at: 70.0 + 6.0 * i as f64, text: w.to_string() }).collect());
+    st.lyrics = Some(words.iter().enumerate().map(|(i, w)| bar_core::lyrics::Line { at: 70.0 + 6.0 * i as f64, text: w.to_string() }).collect());
     st.cfg.pill.lyrics = true;
     if let Some(t) = &mut st.track {
         t.position = 89.0;
@@ -135,7 +135,7 @@ fn sing(st: &mut State) {
 }
 /// What a timer says at its end.
 fn over(st: &State) -> Toast {
-    let note = os::notify::Note { app: smooth_core::APP.into(), aumid: String::new(), title: tr("Time is up").into(), body: smooth_core::i18n::exact(600), source: None, ..st.notes[0].clone() };
+    let note = os::notify::Note { app: bar_core::APP.into(), aumid: String::new(), title: tr("Time is up").into(), body: bar_core::i18n::exact(600), source: None, ..st.notes[0].clone() };
     Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Timer(false) }
 }
 
@@ -157,14 +157,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             return Some(vec![]);
         }
         "bar-lines" => {
-            st.cfg.bar.marks = smooth_core::config::Marks::Lines;
+            st.cfg.bar.marks = bar_core::config::Marks::Lines;
             st.tasks.iter_mut().filter(|t| t.windows.is_empty()).for_each(|t| t.pinned = true);
             let lately: Vec<String> = st.apps.iter().map(|a| a.id.clone()).collect();
-            st.tasks.extend(smooth_core::tasks::recent(&st.tasks, lately.iter().map(String::as_str), 2));
+            st.tasks.extend(bar_core::tasks::recent(&st.tasks, lately.iter().map(String::as_str), 2));
             return Some(vec![]);
         }
         "bar-progress" => {
-            use smooth_platform::tray::{Pace, Progress};
+            use bar_platform::tray::{Pace, Progress};
             let windows: Vec<isize> = st.tasks.iter().filter_map(|t| t.windows.first().copied()).collect();
             let all = windows.into_iter().zip([(62, Pace::Going), (35, Pace::Paused), (80, Pace::Failed)]);
             st.progress = all.map(|(w, (percent, pace))| (w, Progress { percent, pace })).collect();
@@ -248,7 +248,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Start
         }
         "start-folders" | "start-folder" | "start-rename" => {
-            use smooth_core::start::Tile;
+            use bar_core::start::Tile;
             let mut pins = st.start_pins();
             let app = |i: usize| Tile::App(st.taskbar_pins[i].clone());
             pins.group(&app(2), &app(1), tr("Apps"));
@@ -266,7 +266,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Start
         }
         "start-new-folder" | "start-insert" => {
-            use smooth_core::start::{Drag, Tile, Zone};
+            use bar_core::start::{Drag, Tile, Zone};
             let mut d = Drag::new(&st.start_pins(), None, &Tile::App(st.taskbar_pins[3].clone()))?;
             d.aim(Some(if name == "start-new-folder" { Zone::Over(1) } else { Zone::Between(1) }), false);
             d.arm();
@@ -351,7 +351,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Quick(Quick::Main)
         }
         "quick-all" => {
-            st.cfg.quick.tiles = smooth_core::config::Tile::ALL.to_vec();
+            st.cfg.quick.tiles = bar_core::config::Tile::ALL.to_vec();
             st.cfg.quick.percent = true;
             What::Quick(Quick::Main)
         }
@@ -450,7 +450,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-recent" => {
             let files = [r"C:\Work\Garden.txt", r"C:\One\Letter.txt", r"C:\Two\Letter.txt"].map(String::from).to_vec();
-            st.jumps = vec![smooth_core::jumps::Group { title: tr("Recent").into(), jumps: smooth_core::jumps::documents(files) }];
+            st.jumps = vec![bar_core::jumps::Group { title: tr("Recent").into(), jumps: bar_core::jumps::documents(files) }];
             What::Menu(Menu::App("Notes".into()))
         }
         "settings-town" => {
@@ -765,7 +765,7 @@ fn new_version(newer: bool) -> Update {
     let item = |t: &str| Note::Item(t.into());
     let notes = vec![
         Note::Head("New".into()),
-        item("Smooth updates itself: the pill tells when there is a new version, one click brings it."),
+        item("Bar updates itself: the pill tells when there is a new version, one click brings it."),
         item("Windows can be moved to another screen by dragging their preview."),
         Note::Head("Better".into()),
         item("Alt+Tab lays windows out wider than tall."),
@@ -950,7 +950,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     cfg.bar.hidden_apps = vec!["Hidden".into()];
     cfg.bar.always_show = vec!["Notes".into()];
     let mut st = State::new(cfg, os::util::SystemLook { dark, transparency: true, animations: true, h24: true, language: "en", accent: None });
-    st.rtl = smooth_core::i18n::rtl();
+    st.rtl = bar_core::i18n::rtl();
     let day = Date::new(2026, 5, 14);
     (st.now, st.day) = (day.at(16 * 60 + 29), day);
     st.user = "Ada Nowak".into();
@@ -969,7 +969,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
                 st.cfg.bar.put(Island::Wallpaper, None);
             }
             None => {
-                st.accent = smooth_core::color::accent(&p.rgba()).unwrap_or(st.accent);
+                st.accent = bar_core::color::accent(&p.rgba()).unwrap_or(st.accent);
                 p.blur(9);
             }
         }
@@ -991,8 +991,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     (notes.target, notes.remove) = (r"C:\Program Files\Notes\notes.exe".into(), Remove::Entry(Entry { name: "Notes".into(), ..Default::default() }));
     let ids: Vec<String> = st.apps.iter().map(|a| a.id.clone()).collect();
     st.taskbar_pins = ids[..5].to_vec();
-    let jump = |label: &str| smooth_core::jumps::Jump { label: label.into(), ..Default::default() };
-    st.jumps = vec![smooth_core::jumps::Group { title: "Recent Folders".into(), jumps: ["Letters", "Recipes", "garden-planner [SSH: greenhouse]"].map(jump).to_vec() }];
+    let jump = |label: &str| bar_core::jumps::Jump { label: label.into(), ..Default::default() };
+    st.jumps = vec![bar_core::jumps::Group { title: "Recent Folders".into(), jumps: ["Letters", "Recipes", "garden-planner [SSH: greenhouse]"].map(jump).to_vec() }];
     st.tasks = ids
         .iter()
         .enumerate()
@@ -1031,7 +1031,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         }
     }
     let cover = Arc::new(Pixels { w: 96, h: 96, bgra: cover });
-    let tint = smooth_core::color::accent(&cover.rgba());
+    let tint = bar_core::color::accent(&cover.rgba());
     st.cover = Some((cover.clone(), Bitmap::new(96, 96, cover.bgra.clone()), tint));
     st.track = Some(os::media::Track {
         app: "MSEdge".into(),
@@ -1087,9 +1087,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         ],
         ..Default::default()
     };
-    let layout = |id, language: &str, region: &str, name: &str| smooth_core::keyboard::Layout { id, language: language.into(), region: region.into(), name: name.into(), ..Default::default() };
+    let layout = |id, language: &str, region: &str, name: &str| bar_core::keyboard::Layout { id, language: language.into(), region: region.into(), name: name.into(), ..Default::default() };
     st.keyboard.layouts = vec![layout(1, "en", "US", "English"), layout(2, "pl", "PL", "Polish")];
-    smooth_core::keyboard::label(&mut st.keyboard.layouts);
+    bar_core::keyboard::label(&mut st.keyboard.layouts);
     st.keyboard.id = 1;
     st.desks.all = ["", "Work", ""].iter().enumerate().map(|(n, name)| os::desks::Desk { id: n.to_string(), name: name.to_string() }).collect();
     st.desks.shown = 1;

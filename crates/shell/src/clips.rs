@@ -10,15 +10,15 @@ use crate::take::{self, Load};
 use crate::ui::Ui;
 use crate::views::{clips, topic};
 use crate::win;
-use smooth_compose::Bitmap;
-use smooth_core::config::Island;
-use smooth_core::edit::TextBox;
-use smooth_core::i18n::tr;
-use smooth_core::rect;
-use smooth_core::secrets::looks_secret;
-use smooth_core::stash::{is_shot, Picture, Sort, Stash, StashKind};
-use smooth_platform::image::Pixels;
-use smooth_platform::{apps, clipboard, keys, util, vault, wins};
+use bar_compose::Bitmap;
+use bar_core::config::Island;
+use bar_core::edit::TextBox;
+use bar_core::i18n::tr;
+use bar_core::rect;
+use bar_core::secrets::looks_secret;
+use bar_core::stash::{is_shot, Picture, Sort, Stash, StashKind};
+use bar_platform::image::Pixels;
+use bar_platform::{apps, clipboard, keys, util, vault, wins};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -64,11 +64,11 @@ const LARGE: usize = 12;
 /// What would stay forever: pictures whose list was lost, and files that were only half written.
 pub fn sweep(stash: &Stash) {
     // Nothing at all on the list can also mean that it could not be read this time.
-    let names = (!stash.items.is_empty()).then(|| smooth_core::stash::names(&stash.items));
+    let names = (!stash.items.is_empty()).then(|| bar_core::stash::names(&stash.items));
     util::thread("sweep", move || {
-        smooth_core::store::tidy(&util::data_dir());
+        bar_core::store::tidy(&util::data_dir());
         let Some(names) = names else { return };
-        for p in smooth_core::stash::strays(&file("stash"), &names, &file("stash.bad"), std::time::SystemTime::now()) {
+        for p in bar_core::stash::strays(&file("stash"), &names, &file("stash.bad"), std::time::SystemTime::now()) {
             for f in std::fs::read_dir(&p).into_iter().flatten().flatten().map(|e| e.path()) {
                 if f.extension().is_some_and(|e| e == "png" || e == "tmp") {
                     let _ = std::fs::remove_file(f);
@@ -127,7 +127,7 @@ impl App {
         }
     }
     /// A download is complete: offer it, to be opened or dragged away.
-    pub fn downloaded(&mut self, d: smooth_platform::downloads::Download) {
+    pub fn downloaded(&mut self, d: bar_platform::downloads::Download) {
         if !self.st.cfg.alerts.downloads || self.quiet() || !self.st.cfg.alerts.in_pill {
             return;
         }
@@ -501,7 +501,7 @@ impl App {
                 None => {
                     let mut ui = Ui::new(p, st, crate::ui::Ctx { apps: 0, monitor, w, h });
                     let c = ui.c;
-                    ui.plate(a, 13.0, if c.dark { smooth_core::color::rgb(0x26262b) } else { smooth_core::color::rgb(0xf6f6f8) });
+                    ui.plate(a, 13.0, if c.dark { bar_core::color::rgb(0x26262b) } else { bar_core::color::rgb(0xf6f6f8) });
                     let mut r = a.inset(7.0, 7.0);
                     clips::tile(&ui, &item, r.cut_left(30.0), 9.0);
                     r.cut_left(9.0);
@@ -532,7 +532,7 @@ impl App {
         let (at, calm) = (self.pointer(), self.motion.flight().is_zero());
         let Some(t) = self.taking.as_mut().filter(|t| t.at != at) else { return };
         let secs = t.when.elapsed().as_secs_f32().max(0.001);
-        // Smoothed over some 50 ms, because single steps of a mouse say little.
+        // Averaged over some 50 ms, because single steps of a mouse say little.
         t.speed += ((at.0 - t.at.0) as f32 / secs - t.speed) * (secs / 0.05).min(1.0);
         let lean = if calm { 0.0 } else { (t.speed * -0.006).clamp(-10.0, 10.0) };
         // Small differences are not worth a new start of the spring.

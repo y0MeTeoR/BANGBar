@@ -1,7 +1,7 @@
 //! The threads of T3 Code, from the database it keeps on this computer, and the limits it knows. Nothing is written there.
 use crate::sqlite::Db;
 use crate::util::{read as text, reg_text, system, utf16};
-use smooth_core::agents::Row;
+use bar_core::agents::Row;
 use std::ffi::CStr;
 use std::fs::File;
 use std::io::Read;
@@ -64,7 +64,7 @@ pub fn read(root: &Path) -> Option<Vec<Row>> {
 /// The address that shows a thread in T3 Code.
 pub fn link(root: &Path, thread: &str) -> Option<String> {
     let env = text(root.join(r"userdata\environment-id"))?;
-    let e = smooth_core::search::encode;
+    let e = bar_core::search::encode;
     Some(format!("t3code://threads/{}/{}", e(env.trim()), e(thread)))
 }
 
@@ -76,7 +76,7 @@ pub fn limits(wanted: bool) -> Option<Vec<String>> {
     if !wanted {
         return (settings.exists() || root.join("caches").exists()).then(Vec::new);
     }
-    let wsl = text(settings).and_then(|t| smooth_core::agents::wsl(&t));
+    let wsl = text(settings).and_then(|t| bar_core::agents::wsl(&t));
     let here = if wsl.as_ref().is_some_and(|w| w.only) { None } else { files(&root.join("caches")) };
     let there = wsl.map(|w| in_wsl(w.distro));
     (here.is_some() || there.is_some()).then(|| here.into_iter().chain(there).flatten().collect())
@@ -146,7 +146,7 @@ mod tests {
     #[ignore = "needs T3 Code in WSL, and that it runs"]
     fn limits_come_out_of_wsl() {
         for v in [in_wsl(None), limits(true).unwrap()] {
-            assert!(v.iter().any(|t| smooth_core::usage::t3(t).is_some()), "{} files", v.len());
+            assert!(v.iter().any(|t| bar_core::usage::t3(t).is_some()), "{} files", v.len());
         }
     }
 }

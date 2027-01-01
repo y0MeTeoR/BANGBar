@@ -352,7 +352,7 @@ mod tests {
     use super::*;
     #[test]
     fn a_picture_on_no_list_goes_after_a_while() {
-        let dir = std::env::temp_dir().join(format!("smooth-strays-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bar-strays-{}", std::process::id()));
         let (known, stray) = ("0123456789abcdef", "fedcba9876543210");
         for f in [known, stray, "holiday"] {
             std::fs::create_dir_all(dir.join(f)).unwrap();

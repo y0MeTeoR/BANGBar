@@ -19,6 +19,7 @@ pub mod finger;
 pub mod flow;
 pub mod gpu;
 pub mod habits;
+pub mod hub;
 pub mod hush;
 pub mod i18n;
 pub mod ics;
@@ -44,7 +45,7 @@ pub mod tray_menu;
 pub mod usage;
 pub mod wheel;
 
-pub use smooth_shapes::{color, geom, rect, Rect};
+pub use bar_shapes::{color, geom, rect, Rect};
 
 /// The one place the product name lives.
-pub const APP: &str = "Smooth";
+pub const APP: &str = "Bar";

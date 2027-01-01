@@ -11,15 +11,15 @@ use crate::ui::{g, Role};
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev, Touch};
-use smooth_compose::reading::starts_rtl;
-use smooth_core::config::{Bar, General, Island, Scrolling, TrayDrop, Wheel};
-use smooth_core::edit::{Move, TextBox};
-use smooth_core::finger::{self, Finger, Lift, Step, Under};
-use smooth_core::i18n::{plural, tr};
-use smooth_core::layout::{drop_at, drop_index, move_item, Item, Seat};
-use smooth_core::start::{Drag, Target, Tile};
-use smooth_core::{rect, Rect};
-use smooth_platform::{apps, audio, clipboard, keys, util, wins};
+use bar_compose::reading::starts_rtl;
+use bar_core::config::{Bar, General, Island, Scrolling, TrayDrop, Wheel};
+use bar_core::edit::{Move, TextBox};
+use bar_core::finger::{self, Finger, Lift, Step, Under};
+use bar_core::i18n::{plural, tr};
+use bar_core::layout::{drop_at, drop_index, move_item, Item, Seat};
+use bar_core::start::{Drag, Target, Tile};
+use bar_core::{rect, Rect};
+use bar_platform::{apps, audio, clipboard, keys, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -327,7 +327,7 @@ impl App {
         self.set(|c| {
             d.pins(&mut c.bar);
             if matches!(d.to, TrayDrop::Among(_)) {
-                c.bar.tray_order = smooth_core::layout::reorder(&c.bar.tray_order, &row);
+                c.bar.tray_order = bar_core::layout::reorder(&c.bar.tray_order, &row);
             }
         });
     }
@@ -659,7 +659,7 @@ impl App {
                 _ => None,
             };
             // Keep the keyboard until the release replaces the menu.
-            if !smooth_core::tasks::switch_menu(open, requested) {
+            if !bar_core::tasks::switch_menu(open, requested) {
                 return self.leave_menu();
             }
         }
@@ -825,7 +825,7 @@ impl App {
                             (Act::None, _) if self.is_island(n, slot) => Act::Open(What::Menu(Menu::Bar)),
                             (Act::TrayMenu(i), _) if win::held(VK_SHIFT) => {
                                 let Some(icon) = self.st.tray.get(*i) else { return };
-                                let pid = smooth_platform::tray::owner_pid(icon);
+                                let pid = bar_platform::tray::owner_pid(icon);
                                 let end = (pid != 0 && !wins::is_shell(pid)).then_some(pid);
                                 Act::Open(What::Menu(Menu::Tray(end, icon.pin_key.clone())))
                             }
@@ -938,7 +938,7 @@ impl App {
                 let all = self.st.cfg.quick.all_screens;
                 for x in self.st.screens.iter_mut().filter(|x| all || x.monitor == *m) {
                     x.level = v;
-                    let _ = self.to.light.send(smooth_platform::power::Cmd::Set(x.monitor, v));
+                    let _ = self.to.light.send(bar_platform::power::Cmd::Set(x.monitor, v));
                 }
                 self.dirty |= topic::SOUND;
             }
@@ -966,7 +966,7 @@ impl App {
         match (s, &self.st.track) {
             // A song is moved once, when the finger lifts.
             (Slide::Seek, Some(t)) => {
-                let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
+                let _ = self.to.media.send(bar_platform::media::Cmd::Seek(t.position));
             }
             // And so are the windows that end above the bar.
             (Slide::Distance | Slide::Size, _) => self.later(Tick::Settled, 300),
@@ -1208,7 +1208,7 @@ impl App {
         let mut row = all.clone();
         row.sort_by_key(|w| self.st.opened.iter().position(|o| o == w));
         // An app that is not in use comes forward with the window used last.
-        let to = smooth_core::tasks::beside(&row, now, steps > 0).unwrap_or(all[0]);
+        let to = bar_core::tasks::beside(&row, now, steps > 0).unwrap_or(all[0]);
         if to != now {
             self.close(false);
             self.flipped = Some((to, Instant::now()));
@@ -1892,14 +1892,14 @@ impl App {
     }
     /// Gather the windows to choose from. `same`: only those of the app in front.
     fn begin_switch(&mut self, back: bool, same: bool) {
-        use smooth_core::tasks::{begin, by_use, nearby};
+        use bar_core::tasks::{begin, by_use, nearby};
         self.windows();
         self.switch_on = self.here();
         let st = &mut self.st;
         let everywhere = match st.cfg.switcher.desktops {
-            smooth_core::config::SwitcherDesktops::Windows => wins::all_desktops().1,
-            smooth_core::config::SwitcherDesktops::Current => false,
-            smooth_core::config::SwitcherDesktops::All => true,
+            bar_core::config::SwitcherDesktops::Windows => wins::all_desktops().1,
+            bar_core::config::SwitcherDesktops::Current => false,
+            bar_core::config::SwitcherDesktops::All => true,
         };
         let stacked: Vec<isize> = st
             .wins
@@ -1984,7 +1984,7 @@ impl App {
             return;
         }
         self.switch_all.retain(|x| *x != h);
-        self.st.selected = smooth_core::tasks::leave(&mut self.st.switch, self.st.selected, h);
+        self.st.selected = bar_core::tasks::leave(&mut self.st.switch, self.st.selected, h);
         self.dirty |= topic::VIEW;
         if self.switch_all.is_empty() {
             self.end_switch(true);
@@ -2038,7 +2038,7 @@ impl App {
         }
     }
     fn filter_switcher(&mut self) {
-        use smooth_core::search::{other_layout, score, score_exact};
+        use bar_core::search::{other_layout, score, score_exact};
         let q = self.st.draft(Field::Filter).trim().to_string();
         let other = other_layout(&q);
         let st = &self.st;
@@ -2281,7 +2281,7 @@ impl App {
         });
     }
     pub fn dropped(&mut self, h: isize, load: Load, at: (i32, i32), files: Vec<String>, pictures: Vec<Vec<u8>>, text: Option<String>) {
-        use smooth_core::stash::StashKind;
+        use bar_core::stash::StashKind;
         let goal = self.index(h).and_then(|n| {
             let (x, y) = self.screens[n].desktop_point(at.0, at.1);
             self.goal(n, x, y, load)
@@ -2488,7 +2488,7 @@ mod tests {
         assert_eq!(reach(&st, 1, bar, &app), Some(Reach::Panel(What::Windows("a".into()))));
         assert_eq!(reach(&st, 1, Slot::Pop, &Act::Window(2)), Some(Reach::Window(2)));
         assert_eq!(reach(&st, 1, Slot::Pop, &Act::CloseWindow(2)), None);
-        st.cfg.bar.apps_on = smooth_core::config::AppsOn::Own;
+        st.cfg.bar.apps_on = bar_core::config::AppsOn::Own;
         assert_eq!(reach(&st, 1, bar, &app), Some(Reach::Window(1)));
         // Those without room on the bar come out, and the desktop.
         let more = What::Widget(Island::Apps);

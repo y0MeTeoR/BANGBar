@@ -3,7 +3,7 @@
 //! everybody which window comes to the front, its own Start too. Then that one is closed and ours takes its place.
 use crate::app::{App, Tick};
 use crate::state::What;
-use smooth_platform::{keys, taskbar, wins};
+use bar_platform::{keys, taskbar, wins};
 use std::time::{Duration, Instant};
 
 /// Ours and theirs opened so close to each other that it was one press of the key.

@@ -2,16 +2,16 @@
 use crate::search;
 use crate::state::*;
 use crate::ui::*;
-use smooth_compose::painter::Shared;
-use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine};
-use smooth_core::i18n::tr;
-use smooth_core::jumps;
-use smooth_core::removal::{self, Remove};
-use smooth_core::start::Tile;
-use smooth_core::stash::StashKind;
-use smooth_core::{rect, Rect};
-use smooth_platform::stats::{may_end, Process};
-use smooth_platform::util;
+use bar_compose::painter::Shared;
+use bar_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine};
+use bar_core::i18n::tr;
+use bar_core::jumps;
+use bar_core::removal::{self, Remove};
+use bar_core::start::Tile;
+use bar_core::stash::StashKind;
+use bar_core::{rect, Rect};
+use bar_platform::stats::{may_end, Process};
+use bar_platform::util;
 
 struct Item {
     glyph: char,
@@ -99,7 +99,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 v.push(i(g::WINDOW, tr("Center"), Act::SnapApp(id.clone(), 3)));
                 v.push(None);
                 // Explorer is also the desktop.
-                if !id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) {
+                if !id.eq_ignore_ascii_case(bar_core::tasks::EXPLORER) {
                     v.push(bad(g::STOP, tr("End task"), Act::EndTask(id.clone())));
                 }
                 // Last, where Windows has it.
@@ -141,7 +141,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Letters => vec![],
         Menu::StartFolder(id) => {
-            vec![i(g::FOLDER, tr("Open folder"), Act::StartTile(smooth_core::start::Tile::Folder(*id))), i(g::EDIT, tr("Rename"), Act::EditFolder(*id)), i(g::APPS, tr("Ungroup"), Act::Ungroup(*id))]
+            vec![i(g::FOLDER, tr("Open folder"), Act::StartTile(bar_core::start::Tile::Folder(*id))), i(g::EDIT, tr("Rename"), Act::EditFolder(*id)), i(g::APPS, tr("Ungroup"), Act::Ungroup(*id))]
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
@@ -175,7 +175,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         Menu::Bar => {
             let mut v = vec![];
             if st.update.newer().is_some() {
-                v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
+                v = vec![i(g::DOWNLOAD, tr("Update Bar"), Act::Open(What::Update)), None];
             }
             if !super::bar::opens_quick(st) {
                 v.extend([i(g::WIFI[4], tr("Quick settings"), Act::Open(What::Quick(Quick::Main))), None]);
@@ -184,7 +184,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
                 None,
-                i(g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe"))),
+                i(g::SPEED, tr("Task Manager"), Act::Url(bar_platform::util::system("taskmgr.exe"))),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
                 None,
                 i(g::CLOSE, tr("Quit"), Act::Quit),
@@ -198,8 +198,8 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| c.general.language = chosen.clone()));
                 i(if now == code { g::CHECK } else { NONE }, label, act)
             };
-            let mut v = vec![line(smooth_core::i18n::AUTO, tr("Auto"))];
-            v.extend(smooth_core::i18n::locales().iter().map(|l| line(l.code, l.name())));
+            let mut v = vec![line(bar_core::i18n::AUTO, tr("Auto"))];
+            v.extend(bar_core::i18n::locales().iter().map(|l| line(l.code, l.name())));
             v
         }
         Menu::Calendar => {
@@ -260,7 +260,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Date => {
             let line = |d: DateShows| {
-                let act = Act::Set(std::rc::Rc::new(move |c: &mut smooth_core::config::Config| c.status.date = d));
+                let act = Act::Set(std::rc::Rc::new(move |c: &mut bar_core::config::Config| c.status.date = d));
                 i(if st.cfg.status.date == d { g::CHECK } else { NONE }, &super::settings::date_name(st, d), act)
             };
             DateShows::ALL.iter().map(|d| line(*d)).collect()

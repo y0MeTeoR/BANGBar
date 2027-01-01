@@ -1,5 +1,5 @@
 //! Small helpers shared by the other modules.
-use smooth_core::color::{rgb, Contrast};
+use bar_core::color::{rgb, Contrast};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -54,13 +54,13 @@ pub fn take(p: PWSTR) -> String {
     }
 }
 
-/// `%LOCALAPPDATA%\Smooth`, or `SMOOTH_HOME` for tests and portable use.
+/// `%LOCALAPPDATA%\Bar`, or `BAR_HOME` for tests and portable use.
 pub fn data_dir() -> PathBuf {
-    if let Some(p) = std::env::var_os("SMOOTH_HOME") {
+    if let Some(p) = std::env::var_os("BAR_HOME") {
         return p.into();
     }
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join(smooth_core::APP)
+    base.join(bar_core::APP)
 }
 
 pub fn now() -> i64 {
@@ -231,7 +231,7 @@ pub fn first_day() -> usize {
 }
 
 /// A date the way Windows writes it on its own taskbar, with the changes the user made to that.
-pub fn short_date(d: smooth_core::date::Date) -> String {
+pub fn short_date(d: bar_core::date::Date) -> String {
     let day = SYSTEMTIME { wYear: d.y as u16, wMonth: d.m as u16, wDay: d.d as u16, ..Default::default() };
     let mut b = [0u16; 128];
     unsafe { GetDateFormatEx(PCWSTR::null(), DATE_SHORTDATE, Some(&day), PCWSTR::null(), Some(&mut b), PCWSTR::null()) };
@@ -305,7 +305,7 @@ pub fn system_look() -> SystemLook {
             transparency: reg_u32(HKEY_CURRENT_USER, PERSONALIZE, "EnableTransparency") != Some(0),
             animations: anim.as_bool(),
             h24,
-            language: smooth_core::i18n::detect(&ui_language()),
+            language: bar_core::i18n::detect(&ui_language()),
             // Kept as 0xaabbggrr.
             accent: reg_u32(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\DWM", "AccentColor").map(|c| c.swap_bytes() >> 8),
         }
@@ -454,7 +454,7 @@ pub fn files() -> String {
     home.filter(|_| taken("Folder") || taken("Directory")).unwrap_or_else(explorer)
 }
 fn by_explorer(command: &str) -> bool {
-    let program = smooth_core::removal::split(command, |p| Path::new(p).is_file()).0.to_lowercase();
+    let program = bar_core::removal::split(command, |p| Path::new(p).is_file()).0.to_lowercase();
     program.is_empty() || program.rsplit(['\\', '/']).next() == Some("explorer.exe")
 }
 /// Show a file selected in its folder.
@@ -742,7 +742,7 @@ mod tests {
     }
     #[test]
     fn a_file_that_is_too_long_is_not_read() {
-        let p = std::env::temp_dir().join(format!("smooth-read-{}", std::process::id()));
+        let p = std::env::temp_dir().join(format!("bar-read-{}", std::process::id()));
         std::fs::write(&p, "12345").unwrap();
         assert_eq!((super::read_up_to(&p, 5).as_deref(), super::read_up_to(&p, 4)), (Some("12345"), None));
         std::fs::remove_file(&p).unwrap();

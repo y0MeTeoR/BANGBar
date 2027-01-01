@@ -1,6 +1,6 @@
 //! The counters Windows keeps for its own tools. They are asked directly: the library in between takes a third of a
 //! second and 6 MB to begin with, for the same numbers.
-use smooth_core::counters::read;
+use bar_core::counters::read;
 use windows::core::{GUID, PCWSTR};
 use windows::Win32::Foundation::{ERROR_NOT_ENOUGH_MEMORY, ERROR_SUCCESS, HANDLE};
 use windows::Win32::System::Performance::*;

@@ -3,7 +3,7 @@
 //! becomes visible when it turns out to show something else, such as flight mode.
 use crate::wins::{class, ISLAND};
 use crate::Post;
-use smooth_core::bubble::brightness;
+use bar_core::bubble::brightness;
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
@@ -202,7 +202,7 @@ fn look() {
     }
     all().into_iter().filter(|h| !open.contains(h)).for_each(|h| alpha(h, 0));
     // While a key is held down it may get brighter and brighter without another window.
-    let since = |t: Option<Instant>| t.is_some_and(|t| t.elapsed() < smooth_core::bubble::GOES_ON);
+    let since = |t: Option<Instant>| t.is_some_and(|t| t.elapsed() < bar_core::bubble::GOES_ON);
     if open.is_empty() && *TOLD.lock().unwrap() > TAKEN.get() && since(TAKEN.get()) {
         take(None);
     }

@@ -49,7 +49,7 @@ class Track:
 
     def tween(s, t, d, x, e=None):
         a, v = s.both(t)
-        s.k.append((t, 't', float(x), (d, e or smooth), a, v))
+        s.k.append((t, 't', float(x), (d, e or ease), a, v))
         return s
 
     def both(s, t):
@@ -73,7 +73,7 @@ def clamp(x, a=0.0, b=1.0):
     return a if x < a else b if x > b else x
 
 
-def smooth(u):
+def ease(u):
     return u * u * (3 - 2 * u)
 
 
@@ -109,7 +109,7 @@ def lerp(a, b, u):
     return a + (b - a) * u
 
 
-def ramp(t, a, b, e=smooth):
+def ramp(t, a, b, e=ease):
     return e(clamp((t - a) / (b - a)))
 
 
@@ -187,6 +187,7 @@ class Cam:
 
 
 QVS = """#version 430
+float softstep(float a,float b,float x){float t=clamp((x-a)/max(b-a,1e-6),0.,1.);return t*t*(3.-2.*t);}
 in vec2 in_pos; uniform mat4 mvp; uniform vec4 R; out vec2 p; out vec2 q;
 void main(){ q=in_pos*.5+.5; p=R.xy+q*R.zw; gl_Position=mvp*vec4(p,0.,1.); }"""
 SDF = """
@@ -194,6 +195,7 @@ float box(vec2 p, vec4 b, float r){ vec2 h=b.zw*.5; r=min(r,min(h.x,h.y)); vec2 
 """
 PIC = (
     """#version 430
+float softstep(float a,float b,float x){float t=clamp((x-a)/max(b-a,1e-6),0.,1.);return t*t*(3.-2.*t);}
 in vec2 p; in vec2 q; out vec4 o; uniform sampler2D tx; uniform vec4 src; uniform float alpha, sat, bias; uniform vec4 clip; uniform float clipr; uniform vec4 tint; uniform float glow;
 """
     + SDF
@@ -207,6 +209,7 @@ in vec2 p; in vec2 q; out vec4 o; uniform sampler2D tx; uniform vec4 src; unifor
 )
 GLASS = (
     """#version 430
+float softstep(float a,float b,float x){float t=clamp((x-a)/max(b-a,1e-6),0.,1.);return t*t*(3.-2.*t);}
 in vec2 p; out vec4 o;
 uniform vec4 B[9]; uniform float Q[9]; uniform int N; uniform float K; uniform sampler2D sharp, soft; uniform vec2 res;
 uniform vec4 top, bottom, rim; uniform float lens, alpha, shade, bez; uniform vec3 lamp; uniform vec3 lampc; uniform vec4 fill; uniform float sweep;
@@ -234,7 +237,7 @@ void main(){
   c=mix(c,tn.rgb,tn.a*(1.-.42*ed));
   c=mix(c,fill.rgb*(1.12-.24*yy),fill.a);
   vec2 L=normalize(vec2(-.42,-.9)); float nl=dot(g,L);
-  float line=smoothstep(1.5+w,.35,h)*smoothstep(-.4,.5,h);
+  float line=easestep(1.5+w,.35,h)*softstep(-.4,.5,h);
   float hi=rim.a*(.75+2.6*pow(max(nl,0.),2.)+1.5*pow(max(-nl,0.),4.));
   float near=lamp.z>0.?exp(-pow(length(p-lamp.xy)/lamp.z,2.)):0.;
   c+=rim.rgb*line*hi; c+=lampc*near*(line*1.5+.16+ed*.35);
@@ -244,6 +247,7 @@ void main(){
 )
 WALL = (
     """#version 430
+float softstep(float a,float b,float x){float t=clamp((x-a)/max(b-a,1e-6),0.,1.);return t*t*(3.-2.*t);}
 in vec2 p; out vec4 o; uniform vec4 clip; uniform float clipr; uniform float dim; uniform vec4 rip[4]; uniform vec3 ripc; uniform vec4 org; uniform float alpha;
 """
     + SILK
@@ -257,35 +261,43 @@ in vec2 p; out vec4 o; uniform vec4 clip; uniform float clipr; uniform float dim
 }"""
 )
 LIGHT = """#version 430
+float softstep(float a,float b,float x){float t=clamp((x-a)/max(b-a,1e-6),0.,1.);return t*t*(3.-2.*t);}
 in vec2 q; out vec4 o; uniform vec3 col; uniform float ringr, ringw, power, dark;
-void main(){ float d=length(q*2.-1.); float a= ringw>0. ? exp(-pow((d-ringr)/ringw,2.))*smoothstep(1.,.92,d) : pow(max(1.-d,0.),power); o=vec4(col*a,a*dark); }"""
+void main(){ float d=length(q*2.-1.); float a= ringw>0. ? exp(-pow((d-ringr)/ringw,2.))*softstep(1.,.92,d) : pow(max(1.-d,0.),power); o=vec4(col*a,a*dark); }"""
 LINE = (
     """#version 430
+float softstep(float a,float b,float x){float t=clamp((x-a)/max(b-a,1e-6),0.,1.);return t*t*(3.-2.*t);}
 in vec2 p; out vec4 o; uniform vec4 b; uniform float r,w; uniform vec4 col; uniform vec4 fillc;
 """
     + SDF
     + """void main(){ float d=box(p,b,r), f=max(fwidth(d),1e-5); float l=clamp(.5+(w*.5-abs(d+w*.5))/f,0.,1.), i=clamp(.5-d/f,0.,1.); vec4 c=fillc*i; vec4 k=col*l; o=k+c*(1.-k.a); }"""
 )
-COPY = '#version 430\nin vec2 uv; out vec4 o; uniform sampler2D tx; uniform float lod; void main(){ o=textureLod(tx,uv,lod); }'
+COPY = '#version 430
+float softstep(float a,float b,float x){float t=clamp((x-a)/max(b-a,1e-6),0.,1.);return t*t*(3.-2.*t);}\nin vec2 uv; out vec4 o; uniform sampler2D tx; uniform float lod; void main(){ o=textureLod(tx,uv,lod); }'
 BLUR = """#version 430
+float softstep(float a,float b,float x){float t=clamp((x-a)/max(b-a,1e-6),0.,1.);return t*t*(3.-2.*t);}
 in vec2 uv; out vec4 o; uniform sampler2D tx; uniform vec2 dir; uniform float sg;
 void main(){ vec4 c=texture(tx,uv); float n=1.; int R=int(min(ceil(sg*2.6),60.)); for(int i=1;i<=R;i+=2){ float a=float(i),b=a+1.,wa=exp(-a*a/(2.*sg*sg)),wb=exp(-b*b/(2.*sg*sg)),w=wa+wb,k=(a*wa+b*wb)/w; c+=(texture(tx,uv+dir*k)+texture(tx,uv-dir*k))*w; n+=2.*w; } o=c/n; }"""
 # two pictures, one inside a circle that grows from where something happened
 WIPE = """#version 430
+float softstep(float a,float b,float x){float t=clamp((x-a)/max(b-a,1e-6),0.,1.);return t*t*(3.-2.*t);}
 in vec2 uv; out vec4 o; uniform sampler2D A,Bt; uniform vec3 C; uniform float amp; uniform vec2 res; uniform vec3 col; uniform float add;
 vec3 at(sampler2D s, vec2 u, vec2 d, float e){ return vec3(texture(s,u+d*(1.-e)).r,texture(s,u+d).g,texture(s,u+d*(1.+e)).b); }
 void main(){ vec2 px=vec2(uv.x*1920.,(1.-uv.y)*1080.), v=px-C.xy; float l=length(v), k=l-C.z; vec2 n=v/max(l,1.); n.y=-n.y;
   float band=exp(-pow(k/70.,2.)); vec2 d=n*band*amp*(-k/70.)*vec2(1./1920.,1./1080.)*60.;
-  vec3 a=at(A,uv,d,.18), b=at(Bt,uv,d,.18); float m=smoothstep(.8,-.8,k/max(fwidth(k),1e-4)); vec3 c=mix(a,b,m);
+  vec3 a=at(A,uv,d,.18), b=at(Bt,uv,d,.18); float m=softstep(.8,-.8,k/max(fwidth(k),1e-4)); vec3 c=mix(a,b,m);
   float rimm=exp(-pow(k/5.,2.)), hal=exp(-max(k,0.)/60.)*step(0.,k)+exp(min(k,0.)/130.)*step(k,0.);
   c+=col*(rimm*.95+hal*.32)*add; o=vec4(c,1.); }"""
-ADD = '#version 430\nin vec2 uv; out vec4 o; uniform sampler2D tx; uniform float k; void main(){ vec3 c=max(texture(tx,uv).rgb,0.); o=vec4(pow(c,vec3(2.2))*k,1.); }'
-BRIGHT = '#version 430\nin vec2 uv; out vec4 o; uniform sampler2D tx; uniform float th; void main(){ vec3 c=textureLod(tx,uv,2.).rgb; float l=max(c.r,max(c.g,c.b)); o=vec4(c*smoothstep(th,th+.7,l),1.); }'
+ADD = '#version 430
+float softstep(float a,float b,float x){float t=clamp((x-a)/max(b-a,1e-6),0.,1.);return t*t*(3.-2.*t);}\nin vec2 uv; out vec4 o; uniform sampler2D tx; uniform float k; void main(){ vec3 c=max(texture(tx,uv).rgb,0.); o=vec4(pow(c,vec3(2.2))*k,1.); }'
+BRIGHT = '#version 430
+float softstep(float a,float b,float x){float t=clamp((x-a)/max(b-a,1e-6),0.,1.);return t*t*(3.-2.*t);}\nin vec2 uv; out vec4 o; uniform sampler2D tx; uniform float th; void main(){ vec3 c=textureLod(tx,uv,2.).rgb; float l=max(c.r,max(c.g,c.b)); o=vec4(c*softstep(th,th+.7,l),1.); }'
 POST = """#version 430
+float softstep(float a,float b,float x){float t=clamp((x-a)/max(b-a,1e-6),0.,1.);return t*t*(3.-2.*t);}
 in vec2 uv; uniform sampler2D tx,b1,b2; uniform float bloom,vig,seed,grain,fade; uniform vec2 res; 
 layout(location=0) out vec4 o;
 float hash(vec3 p){ p=fract(p*.1031); p+=dot(p,p.zyx+31.32); return fract((p.x+p.y)*p.z); }
-vec3 rgb(vec2 u){ vec3 c=texture(tx,u).rgb+bloom*(texture(b1,u).rgb*.55+texture(b2,u).rgb*.6); vec2 k=(u-.5)*vec2(1.,.82); c*=1.-vig*smoothstep(.12,.62,dot(k,k)*2.2);
+vec3 rgb(vec2 u){ vec3 c=texture(tx,u).rgb+bloom*(texture(b1,u).rgb*.55+texture(b2,u).rgb*.6); vec2 k=(u-.5)*vec2(1.,.82); c*=1.-vig*softstep(.12,.62,dot(k,k)*2.2);
   c=max(c,0.); vec3 hi=1.-exp(-(c-.86)/.14*1.)*.14; c=mix(c,hi,step(.86,c)); return pow(c,vec3(1./2.2))*fade; }
 void main(){
 #ifdef Y
@@ -335,8 +347,12 @@ class Stage(GL):
                 add=ADD,
                 bright=BRIGHT,
                 post=POST,
-                y=POST.replace('#version 430', '#version 430\n#define Y'),
-                uv=POST.replace('#version 430', '#version 430\n#define UV'),
+                y=POST.replace('#version 430
+float softstep(float a,float b,float x){float t=clamp((x-a)/max(b-a,1e-6),0.,1.);return t*t*(3.-2.*t);}', '#version 430
+float softstep(float a,float b,float x){float t=clamp((x-a)/max(b-a,1e-6),0.,1.);return t*t*(3.-2.*t);}\n#define Y'),
+                uv=POST.replace('#version 430
+float softstep(float a,float b,float x){float t=clamp((x-a)/max(b-a,1e-6),0.,1.);return t*t*(3.-2.*t);}', '#version 430
+float softstep(float a,float b,float x){float t=clamp((x-a)/max(b-a,1e-6),0.,1.);return t*t*(3.-2.*t);}\n#define UV'),
             ).items()
         }
         s.A = s.fbo(w, h, mip=True)

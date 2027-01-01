@@ -2,13 +2,13 @@
 use super::bar::{battery_color, battery_glyph, device_color, device_glyph, net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::{Theme, Tile};
-use smooth_core::i18n::{pair, tr};
-use smooth_core::{rect, Rect};
-use smooth_platform::drives::Drive;
-use smooth_platform::net::{Bluetooth, Wifi};
-use smooth_platform::power::Mode;
-use smooth_platform::vpn;
+use bar_core::config::{Theme, Tile};
+use bar_core::i18n::{pair, tr};
+use bar_core::{rect, Rect};
+use bar_platform::drives::Drive;
+use bar_platform::net::{Bluetooth, Wifi};
+use bar_platform::power::Mode;
+use bar_platform::vpn;
 use std::rc::Rc;
 
 const W: f32 = 384.0;
@@ -31,7 +31,7 @@ fn every_tray(st: &State) -> Vec<usize> {
     st.tray_icons().into_iter().chain((0..st.tray.len()).filter(hidden)).collect()
 }
 
-fn tray_label(st: &State, i: usize) -> String {
+pub(super) fn tray_label(st: &State, i: usize) -> String {
     let tip = &st.tray[i].tip;
     if tip.is_empty() {
         tr("App in the background").to_string()
@@ -48,7 +48,7 @@ pub(super) fn toggle_hidden(key: String) -> Act {
     Act::Set(Rc::new(move |cfg| cfg.bar.toggle_tray_hidden(&key)))
 }
 
-pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
+pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect, drag: bool) {
     let (tip, key) = (tray_label(ui.st, i), ui.st.tray[i].pin_key.clone());
     if ui.st.tray_drag.as_ref().is_some_and(|d| d.key == key) {
         // It hangs on the pointer, and this is where it would go.
@@ -59,12 +59,15 @@ pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
     let s = ui.spot(q, &tip, 11.0, Act::Tray(i));
     s.alt = Act::TrayMenu(i);
     s.tip = Some(tip);
-    s.drag = Some(key);
+    // The overflow island is not part of the pin row. Dragging one of its icons would hide it.
+    if drag {
+        s.drag = Some(key);
+    }
 }
 fn tray_rows(ui: &mut Ui, a: &mut Rect, icons: &[usize], cols: usize) {
     for row in icons.chunks(cols) {
         for (i, r) in row.iter().zip(a.cut_top(42.0).columns(cols, 0.0)) {
-            tray_icon(ui, *i, r.center(38.0, 38.0));
+            tray_icon(ui, *i, r.center(38.0, 38.0), true);
         }
     }
 }
@@ -90,19 +93,19 @@ pub fn tray_panel(ui: &mut Ui) {
     let mut a = ui.p.area().inset(7.0, 7.0);
     tray_rows(ui, &mut a, &icons, across(icons.len()));
 }
-fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
+fn brightness(st: &State, ctx: Ctx) -> Option<&bar_platform::power::Screen> {
     let all = || st.screens.first().filter(|_| st.cfg.quick.all_screens);
     st.screens.iter().find(|s| s.monitor == ctx.monitor).or_else(all)
 }
 
 #[test]
 fn brightness_never_controls_a_different_screen() {
-    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+    let look = bar_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
     let mut st = State::new(Default::default(), look);
     let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
-    st.screens.push(smooth_platform::power::Screen { monitor: 2, level: 0.5 });
+    st.screens.push(bar_platform::power::Screen { monitor: 2, level: 0.5 });
     assert!(brightness(&st, ctx).is_none());
-    st.screens.push(smooth_platform::power::Screen { monitor: 1, level: 0.3 });
+    st.screens.push(bar_platform::power::Screen { monitor: 1, level: 0.3 });
     assert_eq!(brightness(&st, ctx).unwrap().level, 0.3);
     // Unless it is there for all of them.
     st.screens.pop();
@@ -112,7 +115,7 @@ fn brightness_never_controls_a_different_screen() {
 
 #[test]
 fn one_click_does_not_cut_the_connection() {
-    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+    let look = bar_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
     let mut st = State::new(Default::default(), look);
     let net = |ssid: &str, connected| Wifi { ssid: ssid.into(), secure: true, known: connected, connected, ..Default::default() };
     let (home, other) = (net("home", true), net("other", false));
@@ -172,7 +175,7 @@ fn page(t: Tile) -> Act {
         Tile::NightLight => "ms-settings:nightlight",
         Tile::DarkMode => "ms-settings:personalization-colors",
         Tile::Airplane => "ms-settings:network-airplanemode",
-        Tile::Hotspot => smooth_platform::hotspot::PAGE,
+        Tile::Hotspot => bar_platform::hotspot::PAGE,
         Tile::BatterySaver => "ms-settings:batterysaver",
         Tile::Project => "ms-settings:display",
         Tile::Accessibility => "ms-settings:easeofaccess",
@@ -369,7 +372,7 @@ fn wide_tile(ui: &mut Ui, r: Rect, t: Tile) {
             let on = n.bluetooth.unwrap_or(false);
             // Of several the one that needs charging first.
             let device = n.devices.iter().filter(|d| d.connected).min_by_key(|d| d.battery.unwrap_or(u8::MAX));
-            let device = device.map(|d| d.battery.map_or(d.name.clone(), |v| format!("{} · {}", smooth_core::i18n::percent(v), d.name)));
+            let device = device.map(|d| d.battery.map_or(d.name.clone(), |v| format!("{} · {}", bar_core::i18n::percent(v), d.name)));
             let sub = match &device {
                 _ if n.bluetooth.is_none() => tr("Not available"),
                 _ if !on => tr("Off"),
@@ -427,7 +430,7 @@ fn small_tile(ui: &mut Ui, r: Rect, t: Tile) {
             (st.sound.quiet, st.sound.quiet.map_or(page(t), |on| Act::Quiet(!on)))
         }
         Tile::Cast => (None, Act::Url("ms-settings-connectabledevices:devicediscovery".into())),
-        Tile::Project => (None, Act::Url(smooth_platform::util::system("DisplaySwitch.exe"))),
+        Tile::Project => (None, Act::Url(bar_platform::util::system("DisplaySwitch.exe"))),
         Tile::Accessibility => (None, page(t)),
         _ => return,
     };
@@ -522,8 +525,8 @@ fn main(ui: &mut Ui, mut a: Rect) {
     if let Some(b) = &st.battery {
         ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, battery_color(b, &c, c.text));
         foot.cut_left(6.0);
-        let left = b.minutes.map(|m| format!(" · {}", smooth_core::i18n::span(m as i64 * 60))).unwrap_or_default();
-        let text = smooth_core::i18n::percent(b.percent) + &left;
+        let left = b.minutes.map(|m| format!(" · {}", bar_core::i18n::span(m as i64 * 60))).unwrap_or_default();
+        let text = bar_core::i18n::percent(b.percent) + &left;
         let w = ui.p.measure(&text, 12.5, 400) + 2.0;
         ui.text(&text, foot.cut_left(w), 12.5, 400, c.dim);
         foot.cut_left(14.0);
@@ -563,13 +566,13 @@ fn drive(ui: &mut Ui, r: Rect, d: &Drive) {
 }
 
 /// What the battery is doing, in words.
-pub fn battery(b: &smooth_platform::power::Battery) -> String {
+pub fn battery(b: &bar_platform::power::Battery) -> String {
     if b.charging {
         tr("Charging").to_string()
     } else if b.plugged {
         tr("Plugged in").to_string()
     } else {
-        b.minutes.map_or(tr("On battery").to_string(), |m| tr("{} left").replace("{}", &smooth_core::i18n::span(m as i64 * 60)))
+        b.minutes.map_or(tr("On battery").to_string(), |m| tr("{} left").replace("{}", &bar_core::i18n::span(m as i64 * 60)))
     }
 }
 
@@ -669,7 +672,7 @@ fn power(ui: &mut Ui, mut a: Rect) {
         let col = battery_color(b, &c, c.good);
         ui.p.ring(ring.cx(), ring.cy(), 18.0, 4.5, b.percent as f32 / 100.0, col, c.track);
         r.cut_left(12.0);
-        ui.text(&smooth_core::i18n::percent(b.percent), rect(r.x, r.cy() - 21.0, r.w, 22.0), 17.0, 600, c.text);
+        ui.text(&bar_core::i18n::percent(b.percent), rect(r.x, r.cy() - 21.0, r.w, 22.0), 17.0, 600, c.text);
         ui.text(&battery(b), rect(r.x, r.cy() + 2.0, r.w, 18.0), 12.5, 400, c.dim);
     }
     if let Some(m) = st.mode {
@@ -846,7 +849,7 @@ fn under_way(connect: bool) -> &'static str {
 }
 /// Something that can be connected, and how things stand. Without anything to do it is left alone.
 #[allow(clippy::too_many_arguments)]
-fn line(ui: &mut Ui, r: Rect, (t, glyph): (Tile, char), name: &str, (sub, col): (&str, smooth_core::color::Color), on: bool, battery: Option<u8>, act: Option<Act>) {
+fn line(ui: &mut Ui, r: Rect, (t, glyph): (Tile, char), name: &str, (sub, col): (&str, bar_core::color::Color), on: bool, battery: Option<u8>, act: Option<Act>) {
     let c = ui.c;
     let mut q = r.inset(12.0, 0.0);
     ui.p.icon(glyph, q.cut_left(20.0), 15.0, if on { c.accent } else { c.dim });
@@ -864,7 +867,7 @@ fn line(ui: &mut Ui, r: Rect, (t, glyph): (Tile, char), name: &str, (sub, col): 
     }
     if let Some(b) = battery {
         q.cut_right(if act.is_some() { 10.0 } else { 0.0 });
-        ui.right(&smooth_core::i18n::percent(b), q.cut_right(44.0), 12.5, 600, device_color(b, &c));
+        ui.right(&bar_core::i18n::percent(b), q.cut_right(44.0), 12.5, 600, device_color(b, &c));
     }
     q.cut_right(8.0);
     ui.text(name, rect(q.x, q.y + 4.0, q.w, 20.0), 13.0, 600, c.text);
@@ -918,13 +921,13 @@ mod tests {
 
     #[test]
     fn every_paired_device_answers_a_click() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let look = bar_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         let (phones, mouse) = (Bluetooth { container: 1, audio: true, ..Default::default() }, Bluetooth { container: 2, ..Default::default() });
         assert!(matches!(device(&st, &phones), Some(Act::Device(1, true))));
         assert!(matches!(device(&st, &Bluetooth { connected: true, ..phones.clone() }), Some(Act::Device(_, false))));
         assert!(matches!(device(&st, &mouse), Some(Act::Url(u)) if u == DEVICES));
-        let asked = |failed| vec![smooth_platform::net::Asked { device: 1, connect: true, failed }];
+        let asked = |failed| vec![bar_platform::net::Asked { device: 1, connect: true, failed }];
         st.net.asked = asked(false);
         assert!(device(&st, &phones).is_none() && device(&st, &mouse).is_some());
         st.net.asked = asked(true);
@@ -932,14 +935,14 @@ mod tests {
     }
     #[test]
     fn mixer_keeps_volume_and_tray_in_place() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let look = bar_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
         let closed = size(&st, ctx, Quick::Main);
         st.mixer = true;
         assert_eq!(size(&st, ctx, Quick::Main), closed);
         assert_eq!(session_height(&st), 56.0);
-        st.sound.sessions = vec![smooth_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true }; 10];
+        st.sound.sessions = vec![bar_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true }; 10];
         assert_eq!(size(&st, ctx, Quick::Main), closed);
         assert_eq!(session_height(&st), 560.0);
     }
@@ -952,7 +955,7 @@ mod tests {
         let out = Easel::new().draw(&st, ctx, size(&st, ctx, Quick::Main), |ui| draw(ui, Quick::Main));
         let spot = out.spots.iter().find(|s| s.label == tr("Project")).unwrap();
         assert!(matches!(spot.role, Role::Button));
-        assert!(matches!(&spot.act, Act::Url(path) if path == &smooth_platform::util::system("DisplaySwitch.exe")));
+        assert!(matches!(&spot.act, Act::Url(path) if path == &bar_platform::util::system("DisplaySwitch.exe")));
         assert!(matches!(&spot.alt, Act::Url(url) if url == "ms-settings:display"));
     }
     #[test]
@@ -960,7 +963,7 @@ mod tests {
         use crate::ui::tests::{screen, state, Easel};
         let easel = Easel::new();
         let mut st = state();
-        st.battery = Some(smooth_platform::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: None });
+        st.battery = Some(bar_platform::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: None });
         let ctx = screen(1080.0);
         for n in 0..=Tile::ALL.len() {
             st.cfg.quick.tiles = Tile::ALL[..n].to_vec();

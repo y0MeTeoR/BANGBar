@@ -2,15 +2,15 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::{Count, Island, Showing, Units};
-use smooth_core::date::{Date, DAY};
-use smooth_core::feeds::air_level;
-use smooth_core::i18n::{capital, pair, plural, span, tr, weekday, weekday_short};
-use smooth_core::usage::{seats, Plan, Window};
-use smooth_core::{rect, Rect};
-use smooth_platform::media::{Button, Cmd, Player};
-use smooth_platform::stats::{By, Gpu};
-use smooth_platform::wins::Win;
+use bar_core::config::{Count, Island, Showing, Units};
+use bar_core::date::{Date, DAY};
+use bar_core::feeds::air_level;
+use bar_core::i18n::{capital, pair, plural, span, tr, weekday, weekday_short};
+use bar_core::usage::{seats, Plan, Window};
+use bar_core::{rect, Rect};
+use bar_platform::media::{Button, Cmd, Player};
+use bar_platform::stats::{By, Gpu};
+use bar_platform::wins::Win;
 
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
@@ -83,7 +83,7 @@ fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
 
 /// The same with a way to the Task Manager, for those who want to know more.
 fn meter_title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
-    ui.icon_button(rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0), g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe")));
+    ui.icon_button(rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0), g::SPEED, tr("Task Manager"), Act::Url(bar_platform::util::system("taskmgr.exe")));
     let mut t = rect(a.x, a.y, a.w - 34.0, a.h);
     title(ui, &mut t, s, right);
     *a = rect(a.x, t.y, a.w, t.h);
@@ -299,7 +299,7 @@ fn big(ui: &mut Ui, a: &mut Rect, v: f32, what: &str) {
 /// Small loads with a digit after the point, or everything would be 0%.
 fn share(v: f32) -> String {
     let p = v * 100.0;
-    smooth_core::i18n::percent(if p < 9.95 { tenths(p as f64) } else { format!("{p:.0}") })
+    bar_core::i18n::percent(if p < 9.95 { tenths(p as f64) } else { format!("{p:.0}") })
 }
 fn top(ui: &mut Ui, mut a: Rect, by: By) {
     let (st, c) = (ui.st, ui.c);
@@ -343,7 +343,7 @@ fn weather(ui: &mut Ui, mut a: Rect) {
     let Some(w) = &st.weather else { return };
     let town = st.cfg.weather.town.as_ref().map_or("", |t| t.name.as_str());
     let mut h = a.cut_top(64.0);
-    ui.p.text(sky_glyph(w.sky, w.day), h.cut_left(60.0), Ui::style(42.0, 400, c.text, smooth_compose::Align::Left));
+    ui.p.text(sky_glyph(w.sky, w.day), h.cut_left(60.0), Ui::style(42.0, 400, c.text, bar_compose::Align::Left));
     h.cut_left(8.0);
     ui.text(&degrees(st, w.temp), h.cut_left(84.0), 38.0, 600, c.text);
     ui.right(town, rect(h.x, h.y + 10.0, h.w, 22.0), 15.0, 600, c.text);
@@ -353,7 +353,7 @@ fn weather(ui: &mut Ui, mut a: Rect) {
     let mut facts = vec![
         (tr("Feels like"), degrees(st, w.feels), c.dim),
         (tr("Wind"), format!("{:.0} {}", w.wind, tr("km/h")), c.dim),
-        (tr("Humidity"), smooth_core::i18n::percent(w.humidity.round()), c.dim),
+        (tr("Humidity"), bar_core::i18n::percent(w.humidity.round()), c.dim),
         (tr("UV index"), w.days.first().and_then(|d| d.uv).map_or("–".into(), |v| format!("{v:.0}")), c.dim),
     ];
     facts.extend(w.sun().map(|(rises, at)| (if rises { tr("Sunrise") } else { tr("Sunset") }, st.clock(at), c.dim)));
@@ -380,10 +380,10 @@ fn weather(ui: &mut Ui, mut a: Rect) {
     ui.card(hours);
     // `10:00 p. m.` is wider than a column.
     let size = 10.8 * ((hours.w - 16.0) / 7.0 / (ui.p.measure(&st.clock(22 * 60), 10.8, 400) + 5.0)).min(1.0);
-    let chance = |rain: f32| if rain >= 10.0 { smooth_core::i18n::percent(rain.round()) } else { String::new() };
+    let chance = |rain: f32| if rain >= 10.0 { bar_core::i18n::percent(rain.round()) } else { String::new() };
     for (r, h) in hours.inset(8.0, 8.0).columns(7, 0.0).into_iter().zip(w.hours(st.forecast)) {
         ui.center(&st.clock(h.hour as i64 * 60), rect(r.x, r.y, r.w, 16.0), size, 400, c.faint);
-        ui.p.text(sky_glyph(h.sky, h.light), rect(r.x, r.y + 18.0, r.w, 24.0), Ui::style(17.0, 400, c.text, smooth_compose::Align::Center));
+        ui.p.text(sky_glyph(h.sky, h.light), rect(r.x, r.y + 18.0, r.w, 24.0), Ui::style(17.0, 400, c.text, bar_compose::Align::Center));
         ui.center(&degrees(st, h.temp), rect(r.x, r.y + 43.0, r.w, 18.0), 13.0, 600, c.text);
         ui.center(&chance(h.rain), rect(r.x, r.y + 61.0, r.w, 14.0), 10.5, 400, c.accent);
     }
@@ -399,7 +399,7 @@ fn weather(ui: &mut Ui, mut a: Rect) {
         }
         ui.spot(row, &name, 9.0, Act::Forecast(n)).role = Role::Radio(n == st.forecast);
         ui.text(&name, r.cut_left(106.0), 13.0, 400, c.text);
-        ui.p.text(sky_glyph(d.sky, true), r.cut_left(28.0), Ui::style(15.0, 400, c.text, smooth_compose::Align::Center));
+        ui.p.text(sky_glyph(d.sky, true), r.cut_left(28.0), Ui::style(15.0, 400, c.text, bar_compose::Align::Center));
         ui.right(&chance(d.rain), r.cut_left(36.0), 11.5, 400, c.accent);
         ui.right(&degrees(st, d.low), r.cut_left(36.0), 12.5, 400, c.dim);
         ui.right(&degrees(st, d.high), r.cut_right(36.0), 12.5, 600, c.text);
@@ -409,8 +409,8 @@ fn weather(ui: &mut Ui, mut a: Rect) {
         ui.p.fill_gradient(rect(b.x + b.w * (d.low - lo) / k, b.y, (b.w * (d.high - d.low) / k).max(5.0), 5.0), 2.5, &[(0.0, c.accent), (1.0, c.warn)], true);
     }
 }
-pub fn sky_name(s: smooth_core::feeds::Sky) -> &'static str {
-    use smooth_core::feeds::Sky::*;
+pub fn sky_name(s: bar_core::feeds::Sky) -> &'static str {
+    use bar_core::feeds::Sky::*;
     match s {
         Clear => tr("Clear"),
         Partly => tr("Partly cloudy"),
@@ -738,7 +738,7 @@ fn preview_player<'a>(st: &'a State, id: &str) -> Option<&'a Player> {
         return None;
     }
     let windows = st.wins.iter().filter_map(|w| Some((st.owner.get(&w.hwnd)?.as_str(), w.aumid.as_str(), w.exe.as_str())));
-    let mut matches = st.players.iter().filter(|p| smooth_core::tasks::media_owner(&p.app, windows.clone()) == Some(id));
+    let mut matches = st.players.iter().filter(|p| bar_core::tasks::media_owner(&p.app, windows.clone()) == Some(id));
     let p = matches.next()?;
     (matches.next().is_none() && (p.can_prev || p.can_play_pause || p.can_next)).then_some(p)
 }
@@ -833,7 +833,7 @@ pub fn body(ui: &mut Ui, w: &What) {
                 Some(b) => ui.p.image(&b, r, 12.0, 1.0),
                 None => ui.plate(r, 12.0, ui.c.card),
             }
-            let name = smooth_platform::util::file_stem(p);
+            let name = bar_platform::util::file_stem(p);
             ui.spot(r, &name, 12.0, Act::Wallpaper(p.clone()));
         }
     }
@@ -843,7 +843,7 @@ pub fn body(ui: &mut Ui, w: &What) {
 mod tests {
     use super::*;
     use crate::ui::tests::Easel;
-    use smooth_core::feeds::{Day, Sky, Weather};
+    use bar_core::feeds::{Day, Sky, Weather};
 
     #[test]
     fn limits_fit_the_last_warning_and_scroll_only_at_the_screen_edge() {
@@ -893,7 +893,7 @@ mod tests {
 
     #[test]
     fn previews_of_windows_leave_the_icons_of_an_upright_bar_free() {
-        use smooth_core::config::Edge;
+        use bar_core::config::Edge;
         let mut st = example();
         for hwnd in 10..16 {
             st.owner.insert(hwnd, "Player".into());
@@ -915,7 +915,7 @@ mod tests {
     }
 
     fn example() -> State {
-        let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let mut st = State::new(Default::default(), bar_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.owner.insert(1, "Player".into());
         st.wins.push(Win { hwnd: 1, title: "Other.exe".into(), aumid: "Player.Id".into(), exe: r"C:\Apps\Player.exe".into(), pid: 1, minimized: false, monitor: 1 });
         for (key, app) in [(1, "Other.exe"), (2, "player.EXE")] {
@@ -989,7 +989,7 @@ mod tests {
         // The compositor wants one on its thread.
         let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
         let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
-        let gfx = smooth_compose::Gfx::new().unwrap();
+        let gfx = bar_compose::Gfx::new().unwrap();
         let ctx = Ctx { w: 1920.0, h: 1080.0, monitor: 1, apps: 1 };
         let what = What::Windows("Player".into());
         let shown = |st: &State| {
@@ -1013,8 +1013,8 @@ mod tests {
         // The cover of what plays says more than the window did.
         let app = st.wins[0].aumid.clone();
         st.players[1].app = app.clone();
-        st.cover = Some((std::sync::Arc::new(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }), smooth_compose::Bitmap::new(1, 1, vec![255; 4]), None));
-        st.track = Some(smooth_platform::media::Track {
+        st.cover = Some((std::sync::Arc::new(bar_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }), bar_compose::Bitmap::new(1, 1, vec![255; 4]), None));
+        st.track = Some(bar_platform::media::Track {
             app,
             title: "Song".into(),
             artist: String::new(),

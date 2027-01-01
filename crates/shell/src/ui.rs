@@ -1,10 +1,10 @@
 //! The controls. A view is a function that draws itself and says what can be clicked;
 //! anything that has to move is declared here and carried out by the compositor.
 use crate::state::*;
-use smooth_compose::reading::starts_rtl;
-use smooth_compose::{Align, Bitmap, Painter, TextStyle};
-use smooth_core::color::{Color, Palette};
-use smooth_core::{rect, Rect};
+use bar_compose::reading::starts_rtl;
+use bar_compose::{Align, Bitmap, Painter, TextStyle};
+use bar_core::color::{Color, Palette};
+use bar_core::{rect, Rect};
 use std::rc::Rc;
 
 pub mod g {
@@ -195,7 +195,7 @@ impl Badge {
     }
 }
 /// The red that programs use for theirs, dark enough for white letters.
-const BADGE: Color = smooth_core::color::rgb(0xd92d3a);
+const BADGE: Color = bar_core::color::rgb(0xd92d3a);
 
 #[derive(Clone)]
 pub enum Drawn {
@@ -558,7 +558,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         self.text(&site, rect(r.x + t + 8.0, r.y + 1.0, w, r.h), 11.5, 400, self.c.dim);
     }
     /// Who a notification is from: their picture with the app in the corner, or just the app.
-    pub fn sender(&self, n: &smooth_platform::notify::Note, r: Rect) {
+    pub fn sender(&self, n: &bar_platform::notify::Note, r: Rect) {
         let app = if n.aumid.is_empty() { IconRef::Glyph(g::BELL) } else { IconRef::App(self.st.sender(n)) };
         match n.face.as_ref().filter(|_| self.p.sees(r)).and_then(|f| Some((self.st.icon(&format!("{}{}", crate::icons::FACE, f.path))?, f.round))) {
             Some((b, round)) => {
@@ -596,21 +596,52 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
+const MARK: &[u8] = include_bytes!("../res/bar-mark.png");
+
+/// The BANG mark, tinted, decoded once per colour.
+pub(crate) fn logo(col: Color) -> Rc<Bitmap> {
+    thread_local! {
+        static CACHE: std::cell::RefCell<Option<(u32, Rc<Bitmap>)>> = const { std::cell::RefCell::new(None) };
+    }
+    let key = col.r.to_bits() ^ col.g.to_bits().rotate_left(8) ^ col.b.to_bits().rotate_left(16) ^ col.a.to_bits().rotate_left(24);
+    CACHE.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.as_ref().is_none_or(|s| s.0 != key) {
+            let made = tint_logo(col);
+            // One clone stays for the life of the process. Dropping the GPU
+            // bitmap after the device is gone faults on the way out.
+            std::mem::forget(made.clone());
+            *slot = Some((key, made));
+        }
+        slot.as_ref().unwrap().1.clone()
+    })
+}
+
+fn tint_logo(col: Color) -> Rc<Bitmap> {
+    let Ok(p) = bar_platform::image::decode(MARK, 0) else {
+        return Bitmap::new(1, 1, vec![0, 0, 0, 0]);
+    };
+    let mut out = Vec::with_capacity(p.bgra.len());
+    for px in p.bgra.chunks_exact(4) {
+        let a = px[3] as f32 / 255.0 * col.a;
+        let k = a * 255.0;
+        out.extend([ (col.b * k).round() as u8, (col.g * k).round() as u8, (col.r * k).round() as u8, k.round() as u8 ]);
+    }
+    Bitmap::new(p.w, p.h, out)
+}
+
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
-        // Four drops around a point, or four squares; the same in every language.
-        Drawn::Mark | Drawn::Squares => {
+        Drawn::Mark => p.image_fit(&logo(c.text), r, 1.0),
+        // Four plain squares, still offered as its own start-button style.
+        Drawn::Squares => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
                 let s = r.h * 0.285;
                 let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
-                let (round, colour) = match d {
-                    Drawn::Squares => (0.0, c.text),
-                    _ => (s * 0.38, if (dx * dy > 0.0) != p.mirrored() { c.accent } else { c.accent.mix(c.text, 0.55) }),
-                };
-                p.fill(q, round, colour);
+                p.fill(q, 0.0, c.text);
             }
         }
     }
@@ -626,14 +657,14 @@ pub fn bytes(n: u64) -> String {
         _ => (n / 1024.0, "KB"),
     };
     let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { tenths(v) };
-    format!("{s} {}", smooth_core::i18n::tr(u))
+    format!("{s} {}", bar_core::i18n::tr(u))
 }
 /// With a digit after the point, unless that is a zero: `1.5`, but `80`.
 pub fn tenths(v: f64) -> String {
     let s = format!("{v:.1}");
     match s.strip_suffix(".0") {
         Some(whole) => whole.into(),
-        None if smooth_core::i18n::decimal_comma() => s.replace('.', ","),
+        None if bar_core::i18n::decimal_comma() => s.replace('.', ","),
         None => s,
     }
 }
@@ -641,13 +672,13 @@ pub fn tenths(v: f64) -> String {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use smooth_core::edit::{Preedit, TextBox};
+    use bar_core::edit::{Preedit, TextBox};
     use windows::System::DispatcherQueueController;
     use windows::Win32::System::WinRT::*;
 
     /// Draws views out of sight, to see what they record.
     pub struct Easel {
-        gfx: Rc<smooth_compose::Gfx>,
+        gfx: Rc<bar_compose::Gfx>,
         _queue: DispatcherQueueController,
     }
     impl Easel {
@@ -661,7 +692,7 @@ pub mod tests {
             // The compositor wants a queue on its thread.
             let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
             let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
-            Self { gfx: smooth_compose::Gfx::new().unwrap(), _queue }
+            Self { gfx: bar_compose::Gfx::new().unwrap(), _queue }
         }
         pub fn draw(&self, st: &State, ctx: Ctx, (w, h): (f32, f32), view: impl FnOnce(&mut Ui)) -> Out {
             let mut out = Out::default();
@@ -677,7 +708,7 @@ pub mod tests {
         }
     }
     pub fn state() -> State {
-        State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
+        State::new(Default::default(), bar_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
     }
     pub fn screen(h: f32) -> Ctx {
         Ctx { apps: 0, monitor: 0, w: 1920.0, h }
@@ -734,7 +765,7 @@ pub mod tests {
             st.drafts.insert(Field::Agenda, t);
             easel.draw(&st, screen(1080.0), (300.0, 40.0), |ui| ui.edit(rect(0.0, 0.0, 300.0, 40.0), Field::Agenda, "", 13.0)).caret.unwrap()
         };
-        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let sh = bar_compose::Gfx::fonts().unwrap();
         let near = |a: f32, b: f32| assert!((a - b).abs() < 0.1, "{a} is not {b}");
         for (text, rtl) in [("lunch 13:00", false), ("غداء 13:00", true)] {
             let (n, wide) = (text.chars().count(), sh.typed(text, 13.0, 400, rtl));
@@ -754,7 +785,7 @@ pub mod tests {
             assert_eq!(sh.pieces(text, 13.0, 400, (0, 3), rtl).len(), 1);
         }
         // A name in Latin letters is marked in a piece of its own.
-        assert!(sh.pieces("هذا Smooth هنا", 13.0, 400, (2, 6), true).len() > 1);
-        assert_eq!(sh.pieces("Smooth", 13.0, 400, (2, 2), false), []);
+        assert!(sh.pieces("هذا Bar هنا", 13.0, 400, (2, 6), true).len() > 1);
+        assert_eq!(sh.pieces("Bar", 13.0, 400, (2, 2), false), []);
     }
 }

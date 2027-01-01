@@ -77,10 +77,6 @@ jobs:
           path: out
       - run: cat bar*.sha256 > SHA256SUMS.txt && sha256sum --check --strict SHA256SUMS.txt
         working-directory: out
-      - name: Attest build provenance
-        uses: actions/attest@v4
-        with:
-          subject-path: out/*.exe
       # Running copies look for the file with the name for their processor, and compare it with the sum GitHub keeps.
       # When a build that failed is run again, the version is out already and only gets the missing file.
       - id: release
@@ -91,6 +87,13 @@ jobs:
             gh release create "$TAG" out/*.exe out/SHA256SUMS.txt --title "Bar ${TAG#v}" --notes-file out/notes.md
             echo new=true >> "$GITHUB_OUTPUT"
           fi
+      # GitHub refuses attestations on a private user repository. The release is already out, and the
+      # program checks the file against the digest GitHub stores with it.
+      - name: Attest build provenance
+        continue-on-error: true
+        uses: actions/attest@v4
+        with:
+          subject-path: out/*.exe
       # The version is out by now, so a Discord that does not answer must not make this look like a failure.
       - name: Tell the Discord server
         if: steps.release.outputs.new == 'true'

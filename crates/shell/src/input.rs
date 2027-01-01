@@ -639,6 +639,11 @@ impl App {
             win::capture(None);
             return self.let_go();
         }
+        // The second click of two: where the first one was there is another panel now.
+        let visited = self.visited.take().filter(|_| button == Button::Left);
+        if let Some((id, ..)) = visited.filter(|(_, from, when)| when.elapsed() < bar_platform::tray::double_click_time() && !pointer_moved(&mut Some(*from), self.pointer())) {
+            return self.act(Act::Agent(id), self.keyboard());
+        }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         self.point(n, Some((x, y)));
         self.hide_tip();

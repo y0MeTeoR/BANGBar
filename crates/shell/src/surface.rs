@@ -552,6 +552,8 @@ impl Page {
                 } else if let Some(old) = was {
                     self.drop_part(&old.clip);
                     b.scroll = if old.day == day { old.scroll.clamp(0.0, b.limit()) } else { 0.0 };
+                    // What grows below does not take anybody away from where they read.
+                    b.centre = old.centre;
                     glide(&b.scroller, 0.0, -(b.scroll * cx.scale).round(), None)?;
                 }
                 // It must be in its place before it is seen for the first time.

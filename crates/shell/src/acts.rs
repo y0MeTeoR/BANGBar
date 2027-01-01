@@ -18,6 +18,7 @@ use bar_core::stash::StashKind;
 use bar_core::store::{OwnEvent, Todo};
 use bar_core::toast::Click;
 use bar_core::{feeds, quickadd, rect, Rect};
+use bar_platform::speech::{Heard, Trouble};
 use bar_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
@@ -415,9 +416,8 @@ impl App {
                 }
                 let session = self.st.agents.iter().flatten().find(|a| a.id == id && a.by != Maker::T3);
                 let shows = self.st.app_by(Maker::OpenCode).filter(|_| session.is_some_and(|a| a.by == Maker::OpenCode));
-                let theirs = self.st.app_by(Maker::OpenBot).filter(|_| session.is_some_and(|a| a.by == Maker::OpenBot)).map(|a| a.id.clone());
-                if let Some(app) = theirs {
-                    self.show(&app);
+                if session.is_some_and(|a| a.by == Maker::OpenBot) {
+                    self.act(Act::Url(bar_core::office::link(&id)), at);
                 } else if let Some(app) = shows {
                     self.act(Act::Url(bar_platform::opencode::link(&app.name, &id)), at);
                 } else if let Some(a) = session {
@@ -501,8 +501,11 @@ impl App {
                 self.say(tr("iPhone & Tailscale"), tr("New token generated"));
             }
             Act::Crew(Deed::Visit(id)) => {
+                self.visited = Some((id.clone(), self.pointer(), Instant::now()));
                 self.crew(Deed::Choose(id));
-                self.act(Act::Open(What::Widget(Island::Agents)), at);
+                if self.panel() != Some(&What::Widget(Island::Agents)) {
+                    self.act(Act::Open(What::Widget(Island::Agents)), at);
+                }
             }
             Act::Crew(d) => self.crew(d),
             Act::NoteDismiss(id) => self.dismiss(id),
@@ -1066,7 +1069,33 @@ impl App {
     fn crew(&mut self, d: Deed) {
         let o = &mut self.st.office;
         match d {
-            Deed::Choose(id) | Deed::Visit(id) => o.chosen = Some(id),
+            Deed::Choose(id) | Deed::Visit(id) => {
+                if o.talk.as_ref().is_some_and(|t| t.agent != id) {
+                    o.talk = None;
+                    o.measured.borrow_mut().clear();
+                }
+                let other = self.st.mate().is_some_and(|a| a.id != id);
+                self.st.office.chosen = Some(id);
+                if other {
+                    // What is half written or said was meant for that one.
+                    self.stop_listening();
+                    self.set_field(None);
+                    self.st.drafts.remove(&Field::Ask);
+                }
+                self.look_again(0);
+            }
+            Deed::Speak => match &self.ear {
+                Some(ear) => {
+                    self.send_heard = true;
+                    ear.stop();
+                }
+                None => {
+                    self.send_heard = false;
+                    o.hears = Some(self.st.drafts.get(&Field::Ask).map_or(String::new(), |t| t.text.trim().to_string()));
+                    self.ear = Some(jobs::listen(&self.link));
+                }
+            },
+            Deed::Hush => self.stop_listening(),
             Deed::Read => o.said = None,
             Deed::Allow { request, accept } => {
                 let Some(r) = o.asks.iter().find(|r| r.id == request) else { return };
@@ -1090,6 +1119,42 @@ impl App {
             Deed::Enough(request) => drop(self.give(&request, None)),
         }
         self.dirty |= topic::AGENTS;
+    }
+    /// What was said so far stays in the field.
+    pub fn stop_listening(&mut self) {
+        jobs::SPEECH.next();
+        (self.ear, self.st.office.hears, self.send_heard) = (None, None, false);
+        self.dirty |= topic::AGENTS;
+    }
+    pub fn heard(&mut self, h: Heard) {
+        let Some(before) = self.st.office.hears.clone() else { return };
+        let with = |s: &str| [before.as_str(), s.trim()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
+        match h {
+            Heard::Maybe(s) => drop(self.st.drafts.insert(Field::Ask, TextBox::new(&with(&s)))),
+            Heard::Surely(s) => {
+                let all = with(&s);
+                self.st.drafts.insert(Field::Ask, TextBox::new(&all));
+                self.st.office.hears = Some(all);
+            }
+            Heard::Over(why) => {
+                let send = self.send_heard;
+                self.stop_listening();
+                match why {
+                    None if send => self.submit(Field::Ask),
+                    None => {}
+                    Some(Trouble::Speech) => {
+                        self.say(tr("Windows may not turn speech into text yet"), tr("Switch on online speech recognition"));
+                        self.act(Act::Url("ms-settings:privacy-speech".into()), self.keyboard());
+                    }
+                    Some(Trouble::Microphone) => {
+                        self.say(tr("The microphone is not allowed"), tr("Let desktop apps use it"));
+                        self.act(Act::Url("ms-settings:privacy-microphone".into()), self.keyboard());
+                    }
+                    Some(Trouble::Other) => self.say(tr("That did not work"), tr("Windows could not listen")),
+                }
+            }
+        }
+        self.dirty |= topic::EDIT | topic::AGENTS;
     }
     /// The answer to the question of a request that comes next: `last`, and what was chosen before. After the last question all
     /// of them are sent. `false` when there is no such question any more.
@@ -1137,6 +1202,9 @@ impl App {
                 self.dirty |= topic::NOTES;
             }
             Field::Ask => {
+                if self.ear.is_some() {
+                    self.stop_listening();
+                }
                 let Some((id, name)) = self.st.mate().map(|a| (a.id.clone(), a.title.clone())) else { return };
                 if text.is_empty() || !self.st.office.full(&id) {
                     return;

@@ -13,7 +13,7 @@ use bar_core::i18n::{self, tr};
 use bar_core::ics::Event;
 use bar_core::jumps::Group;
 use bar_core::lyrics::{self, Line};
-use bar_core::office::{Ask, Mate, Question, Reply, Request};
+use bar_core::office::{Ask, Mate, Question, Reply, Request, Talk};
 use bar_core::release::{Release, Version};
 use bar_core::start::{Folder, StartPins, Tile};
 use bar_core::stash::{Sort, Stash};
@@ -243,7 +243,7 @@ pub enum Field {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Deed {
     Choose(String),
-    /// The same, in the panel: where it was chosen there was no room for more.
+    /// Show the conversation with it. Twice in a row: in its own program.
     Visit(String),
     /// One of the answers that it offers.
     Take {
@@ -258,6 +258,10 @@ pub enum Deed {
     },
     /// Its reply was read.
     Read,
+    /// Say it instead of typing. The second time that is all, and it is sent.
+    Speak,
+    /// Stop listening, and leave what was understood in the field.
+    Hush,
 }
 
 /// What OpenBot lets programs on this PC know and do. Each agent has a switch for that in OpenBot.
@@ -282,6 +286,12 @@ pub struct Office {
     /// Answered already, even if OpenBot still has it on its list.
     pub done: Vec<String>,
     pub said: Option<Said>,
+    /// The conversation with the one in the panel.
+    pub talk: Option<Talk>,
+    /// The width and height of what was said, as measuring it takes long: by its id and the width there is.
+    pub measured: RefCell<HashMap<(String, u32), (f32, f32)>>,
+    /// The user is speaking: what was in the field before, and what was understood since.
+    pub hears: Option<String>,
     /// Pictures, by agent and what it does.
     pub faces: HashMap<(String, Look), Face>,
     /// Seconds since Bar has started, as long as the pictures move.
@@ -673,7 +683,7 @@ pub enum To {
     /// A thread of T3 Code.
     Thread(String),
     /// The reply of an agent, which is on the card of the agents.
-    Crew,
+    Crew(String),
     /// A file that was downloaded.
     File(String),
     /// What a version brought, or why it did not work.

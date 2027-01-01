@@ -16,7 +16,7 @@ use bar_core::feeds::{Day, Hour, Sky, Town, Weather};
 use bar_core::i18n::tr;
 use bar_core::ics::Event;
 use bar_core::layout::Seat;
-use bar_core::office::{self, Ask, Choice, Mate, Question, Reply, Request, Wish};
+use bar_core::office::{self, Ask, Choice, Line, Mate, Question, Reply, Request, Talk, Wish};
 use bar_core::release::{Note, Release, Version};
 use bar_core::removal::{Entry, Remove};
 use bar_core::stash::{Picture, Sort, StashKind};
@@ -146,8 +146,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     Some(vec![match name {
         "bar" => return Some(vec![]),
         // The panel of the agents, its page in the settings, and the bar with their island.
-        "crew" | "crew-ask" | "crew-allow" | "crew-reply" | "crew-off" | "home-crew" | "home-crew-ask" | "home-crew-allow" | "home-crew-reply" | "home-crew-off" | "crew-settings" | "bar-crew"
-        | "bar-crew-busy" => {
+        "crew" | "crew-ask" | "crew-allow" | "crew-reply" | "crew-off" | "crew-now" | "crew-speak" | "home-crew" | "home-crew-ask" | "home-crew-allow" | "home-crew-reply" | "home-crew-off"
+        | "crew-settings" | "bar-crew" | "bar-crew-busy" => {
             crew(st);
             desk(st, name.rsplit('-').next().unwrap_or_default());
             match name {
@@ -846,6 +846,31 @@ fn crew(st: &mut State) {
 fn desk(st: &mut State, what: &str) {
     let o = &mut st.office;
     o.open = true;
+    let now = os::util::now();
+    let said = |id: &str, mine, ago: i64, text: &str| Line { id: id.into(), mine, text: text.into(), at: now - ago };
+    let fixes = vec![
+        said("a", true, 90_500, "Have a look at the two bugs from this morning, please"),
+        said("b", false, 90_000, "On it. I can see both of them here: the icon that jumps, and the click that gets lost at the edge."),
+        said("c", true, 620, "How far are you?"),
+        said("d", false, 540, "Both are fixed.\n\n• The icon no longer jumps when the bar hides\n• A click on the edge of the screen counts again\n\nI have added a test for each. The full run takes 42 s and passes. One thing is left to decide: the old setting has no use any more, so it could go in the next version."),
+        said("e", true, 500, "Keep it for now"),
+        said("f", false, 480, "Good. It stays, and nobody has to change anything in their settings file."),
+    ];
+    let test = vec![said("g", true, 400, "Test the update on both screens"), said("h", false, 380, "The first screen is done, without anything to report.")];
+    o.talk = Some(match what {
+        "ask" | "allow" => Talk { agent: "QA Tester".into(), lines: test, ..Default::default() },
+        "now" => Talk {
+            agent: "Writer".into(),
+            lines: fixes,
+            now: "I am reading what has changed since the last version, and sort it by what people will notice first when they open it, then by what was fixed".into(),
+        },
+        _ => Talk { agent: "Bug Fixer".into(), lines: fixes, ..Default::default() },
+    });
+    match what {
+        "off" | "speak" => o.chosen = Some("Bug Fixer".into()),
+        "now" => o.chosen = Some("Writer".into()),
+        _ => {}
+    }
     if what == "off" {
         return;
     }
@@ -864,7 +889,10 @@ fn desk(st: &mut State, what: &str) {
             Ask::Approval(Wish { kind: office::Kind::Command, reason: "Publish the branch with the fix".into(), command: "git push origin fix/tray-clicks".into(), folder: r"C:\Code\Notes".into() })
         }
         _ => {
-            o.chosen = Some("Bug Fixer".into());
+            o.chosen = Some(if what == "now" { "Writer" } else { "Bug Fixer" }.into());
+            if what == "speak" {
+                o.hears = Some(String::new());
+            }
             if what == "reply" {
                 let reply = "**Both are fixed.**\n\n- The icon no longer jumps when the bar hides\n- A click on the edge of the screen counts again\n\nI have added a test for each. The full run takes `42 s` and passes. One thing is left to decide: the old setting has no use any more, so it could go in the next version. I would keep it for now and hide it, because somebody may still have it in their settings file.";
                 o.said = Some(Said { id: "1".into(), agent: "Bug Fixer".into(), name: "Bug Fixer".into(), text: "How far are you with the two bugs?".into(), reply: Reply::Came(reply.into()) });

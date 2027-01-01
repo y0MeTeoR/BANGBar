@@ -227,17 +227,17 @@ fn request(st: &State, pen: &mut Pen, one: &Agent, r: &Request, left: usize) {
     }
 }
 /// What there is to say about the one on the card. `w`: how wide that is.
-fn plates(st: &State, sh: &Shared, w: f32, whole: bool) -> Vec<Plate> {
+fn plates(st: &State, sh: &Shared, w: f32) -> Vec<Plate> {
     let Some(one) = st.mate() else { return vec![] };
     let mut out = vec![];
     let asks: Vec<_> = st.office.asked(&one.id).collect();
     if let Some(r) = asks.first() {
-        let mut pen = Pen::new(sh, w, whole, true);
+        let mut pen = Pen::new(sh, w, false, true);
         request(st, &mut pen, one, r, asks.len());
         out.push(pen.plate);
     }
     if let Some(said) = st.office.said.as_ref().filter(|s| s.agent == one.id) {
-        let mut pen = Pen::new(sh, w, whole, false);
+        let mut pen = Pen::new(sh, w, false, false);
         pen.w -= 26.0;
         pen.words(&bar_core::i18n::pair(tr("You"), &said.text), 12.5, 400, Tone::Dim, 2);
         pen.w += 26.0;
@@ -297,6 +297,96 @@ fn paint(ui: &mut Ui, a: &mut Rect, plates: Vec<Plate>) {
     }
 }
 
+/// A part of the conversation in the panel.
+enum Piece<'a> {
+    /// How long ago the next ones were said.
+    Stamp(String),
+    Bubble {
+        text: std::borrow::Cow<'a, str>,
+        mine: bool,
+        w: f32,
+        h: f32,
+    },
+    /// What goes on right now.
+    Now(String),
+    Plate(Plate),
+}
+impl Piece<'_> {
+    fn height(&self) -> f32 {
+        match self {
+            Piece::Stamp(_) => 18.0,
+            Piece::Bubble { h, .. } => *h,
+            // Always the same, as it changes all the time.
+            Piece::Now(_) => 36.0,
+            Piece::Plate(p) => p.height(),
+        }
+    }
+}
+/// As much of it as `Piece::Now` has room for.
+fn two_lines(sh: &Shared, s: &str, w: f32) -> String {
+    let fits = |s: &str| sh.measure(s, 12.5, 400, Some(w)).1 <= 36.0;
+    let first = |n: usize| if s.chars().count() > n { format!("{}…", s.chars().take(n).collect::<String>().trim_end()) } else { s.into() };
+    [150, 120, 100, 80, 60, 40].into_iter().map(first).find(|s| fits(s)).unwrap_or_else(|| first(20))
+}
+/// What was said between the user and the one in the panel, and what there is to do now.
+fn pieces<'a>(st: &'a State, sh: &Shared, w: f32) -> Vec<Piece<'a>> {
+    use std::borrow::Cow;
+    let Some(one) = st.mate() else { return vec![] };
+    let o = &st.office;
+    let bubble = |id: &str, text: Cow<'a, str>, mine: bool| {
+        let most = (w * if mine { 0.8 } else { 0.94 }).floor();
+        let (tw, th) = *o.measured.borrow_mut().entry((format!("{id}:{}", text.len()), most as u32)).or_insert_with(|| sh.measure(&text, 13.0, 400, Some(most - 2.0 * EDGE)));
+        Piece::Bubble { text, mine, w: (tw.ceil() + 2.0 * EDGE + 1.0).min(most), h: th.ceil() + 16.0 }
+    };
+    let mut out = vec![];
+    let lines = o.talk.iter().filter(|t| t.agent == one.id).flat_map(|t| &t.lines);
+    let mut last = 0;
+    for l in lines.clone() {
+        if l.at - last > 3600 {
+            out.push(Piece::Stamp(super::home::ago(st, l.at)));
+        }
+        last = l.at;
+        out.push(bubble(&l.id, Cow::Borrowed(&l.text), l.mine));
+    }
+    // What was sent from here, until it is in the list.
+    let listed = |t: &str, mine| lines.clone().any(|l| l.mine == mine && l.text == t);
+    let mut waits = false;
+    if let Some(s) = o.said.as_ref().filter(|s| s.agent == one.id) {
+        let there = listed(&office::plain(&s.text), true);
+        if !there {
+            out.push(bubble(&s.id, Cow::Borrowed(&s.text), true));
+        }
+        match &s.reply {
+            Reply::Waits => waits = true,
+            Reply::Came(t) => {
+                let t = office::plain(t);
+                if !there && !t.is_empty() && !listed(&t, false) {
+                    out.push(bubble(&format!("{}:reply", s.id), Cow::Owned(t), false));
+                }
+            }
+            Reply::Failed(e) => {
+                let mut pen = Pen::new(sh, w, true, false);
+                pen.words(tr("That did not work"), 12.0, 600, Tone::Dim, 1);
+                pen.words(e, 13.0, 400, Tone::Bad, 4);
+                pen.plate.close = true;
+                out.push(Piece::Plate(pen.plate));
+            }
+        }
+    }
+    let asks: Vec<_> = o.asked(&one.id).collect();
+    if let Some(r) = asks.first() {
+        let mut pen = Pen::new(sh, w, true, true);
+        request(st, &mut pen, one, r, asks.len());
+        out.push(Piece::Plate(pen.plate));
+    } else {
+        // It can be at work on something else, in a thread of its own. Then there is nothing to wait for here.
+        let now = o.talk.iter().find(|t| t.agent == one.id && !t.now.is_empty() && (waits || one.phase == Phase::Working));
+        let now = now.map(|t| two_lines(sh, &t.now.replace('\n', " "), w - 8.0));
+        out.extend(now.or_else(|| waits.then(|| tr("Waiting for the reply…").into())).map(Piece::Now));
+    }
+    out
+}
+
 /// Everybody next to each other, always in the same order, and below that what the chosen one does, if there is room for it.
 fn row(ui: &mut Ui, a: &mut Rect, whole: bool) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
@@ -326,7 +416,7 @@ fn row(ui: &mut Ui, a: &mut Rect, whole: bool) {
         let size = (cell.w - 6.0).min(42.0);
         face(ui, x, cell.center(size, size), false);
         let says = status(x, now);
-        let s = ui.spot(cell, &x.title, 14.0, Act::Crew(if whole { Deed::Choose(x.id.clone()) } else { Deed::Visit(x.id.clone()) }));
+        let s = ui.spot(cell, &x.title, 14.0, Act::Crew(Deed::Visit(x.id.clone())));
         (s.role, s.detail, s.tip) = (if whole { Role::Radio(on) } else { Role::Button }, says.clone(), Some(bar_core::i18n::pair(&x.title, says)));
         s.alt = Act::Agent(x.id.clone());
     }
@@ -359,12 +449,29 @@ fn foot(ui: &mut Ui, r: Rect) {
             Some(Ask::Questions(_)) => tr("Answer {}…"),
             _ => tr("Ask {}…"),
         };
-        ui.field(r, Field::Ask, &hint.replace("{}", &one.title), None, 13.0);
-        if !st.draft(Field::Ask).trim().is_empty() {
-            let b = rect(r.right() - 34.0, r.y, 34.0, r.h).center(28.0, 28.0);
-            ui.p.fill(b, 14.0, c.accent);
-            ui.p.icon(g::UP, b, 12.0, c.on_accent);
-            ui.spot(b, tr("Send"), 14.0, Act::Submit(Field::Ask));
+        let (hears, mut r) = (o.hears.is_some(), r);
+        let round = |ui: &mut Ui, b: Rect, glyph, says: &str, back: Color, front: Color, act| {
+            let b = b.center(34.0, 34.0);
+            ui.plate(b, 17.0, back);
+            ui.p.icon(glyph, b, 14.0, front);
+            ui.spot(b, says, 17.0, act).tip = Some(says.into());
+        };
+        let b = r.cut_right(34.0);
+        if hears {
+            round(ui, b, g::UP, tr("Stop and send"), c.accent, c.on_accent, Act::Crew(Deed::Speak));
+            r.cut_right(6.0);
+            let b = r.cut_right(34.0);
+            round(ui, b, g::CLOSE, tr("Stop without sending"), c.well, c.text, Act::Crew(Deed::Hush));
+        } else if st.draft(Field::Ask).trim().is_empty() {
+            round(ui, b, g::MIC, tr("Say it"), c.well, c.text, Act::Crew(Deed::Speak));
+        } else {
+            round(ui, b, g::UP, tr("Send"), c.accent, c.on_accent, Act::Submit(Field::Ask));
+        }
+        r.cut_right(6.0);
+        let hint = if hears { tr("Listening…").into() } else { hint.replace("{}", &one.title) };
+        ui.field(r, Field::Ask, &hint, None, 13.0);
+        if hears {
+            ui.p.stroke(r, 14.0, 1.5, c.bad);
         }
         return;
     }
@@ -386,7 +493,7 @@ pub fn card_height(st: &State, sh: &Shared, w: f32, whole: bool) -> Option<f32> 
     if !st.cfg.home.agents || !st.crew().iter().any(|a| a.by == Maker::OpenBot) {
         return None;
     }
-    let rest = if whole { LINE + GAP + total(&plates(st, sh, w - 2.0 * EDGE, false)) + FOOT } else { 0.0 };
+    let rest = if whole { LINE + GAP + total(&plates(st, sh, w - 2.0 * EDGE)) + FOOT } else { 0.0 };
     Some(EDGE * 2.0 + ROW + rest)
 }
 pub fn card(ui: &mut Ui, r: Rect, whole: bool) {
@@ -399,15 +506,20 @@ pub fn card(ui: &mut Ui, r: Rect, whole: bool) {
     row(ui, &mut a, whole);
     if whole {
         a.cut_top(GAP);
-        let all = plates(ui.st, ui.p.shared(), a.w, false);
+        let all = plates(ui.st, ui.p.shared(), a.w);
         paint(ui, &mut a, all);
         foot(ui, rect(a.x, a.y, a.w, FOOT));
     }
 }
 
-pub fn size(st: &State, sh: &Shared, max: f32) -> (f32, f32) {
-    let all = if st.crew().is_empty() { 150.0 } else { ROW + LINE + GAP + total(&plates(st, sh, W - PAD * 2.0, true)) + FOOT };
-    (W, (PAD * 2.0 + HEAD + all).min(max))
+pub fn size(st: &State, max: f32) -> (f32, f32) {
+    // Always the same with a conversation in it, or the faces would move away from under the pointer.
+    let h = match st.crew()[..] {
+        [] => PAD * 2.0 + HEAD + 150.0,
+        ref all if all.iter().any(|a| a.by == Maker::OpenBot) => 620.0,
+        _ => PAD * 2.0 + HEAD + ROW + LINE + GAP + FOOT,
+    };
+    (W, h.min(max))
 }
 pub fn draw(ui: &mut Ui) {
     let c = ui.c;
@@ -421,16 +533,39 @@ pub fn draw(ui: &mut Ui) {
     a.cut_top(GAP);
     let f = a.cut_bottom(FOOT);
     foot(ui, f);
-    let all = total(&plates(ui.st, ui.p.shared(), a.w, true));
-    if all > 0.0 {
-        a.cut_bottom(GAP);
-        ui.out.body = Some((a, all - GAP));
+    a.cut_bottom(GAP);
+    let Some(one) = ui.st.mate().filter(|_| a.h > 40.0) else { return };
+    let all = pieces(ui.st, ui.p.shared(), a.w);
+    if !all.is_empty() {
+        ui.out.body = Some((a, all.iter().map(|p| p.height() + GAP).sum::<f32>() - GAP));
+    } else if one.by != Maker::OpenBot {
+        ui.empty(a, g::ROBOT, &one.title, &tr("Works in {}").replace("{}", program(ui.st, one)));
+    } else if ui.st.office.talk.as_ref().is_some_and(|t| t.agent == one.id) {
+        ui.empty(a, g::ROBOT, tr("Nothing said yet"), tr("What you write to each other shows here"));
     }
 }
 pub fn body(ui: &mut Ui) {
-    let mut a = ui.p.area();
-    let all = plates(ui.st, ui.p.shared(), a.w, true);
-    paint(ui, &mut a, all);
+    let (mut a, c) = (ui.p.area(), ui.c);
+    let all = pieces(ui.st, ui.p.shared(), a.w);
+    // The end comes into sight when something is added, and not when the last part only changes.
+    ui.out.centre = Some(rect(0.0, a.h + 1e5, all.len() as f32, 0.0));
+    for p in all {
+        let r = a.cut_top(p.height());
+        a.cut_top(GAP);
+        match p {
+            Piece::Stamp(s) => ui.center(&s, r, 11.0, 400, c.faint),
+            Piece::Bubble { text, mine, w, .. } => {
+                let b = rect(if mine { r.right() - w } else { r.x }, r.y, w, r.h);
+                ui.plate(b, 14.0, if mine { c.accent } else { c.well });
+                let color = if mine { c.on_accent } else { c.text };
+                ui.p.text(&text, b.inset(EDGE, 8.0), TextStyle { size: 13.0, weight: 400, align: Align::Left, color, wrap: true });
+                let s = ui.spot(b, &text, 14.0, Act::None);
+                (s.glow, s.alt) = (None, Act::Copy(text.into()));
+            }
+            Piece::Now(s) => ui.p.text(&s, r.inset(4.0, 0.0), TextStyle { size: 12.5, weight: 400, align: Align::Left, color: c.dim, wrap: true }),
+            Piece::Plate(p) => paint(ui, &mut { r }, vec![p]),
+        }
+    }
 }
 
 /// What the island says to those who cannot see it, and when it is pointed at.
@@ -447,7 +582,7 @@ pub fn open() -> Act {
 mod tests {
     use super::*;
     use crate::ui::tests::{screen, state, Easel};
-    use bar_core::office::{Choice, Mate, Question, Wish};
+    use bar_core::office::{Choice, Line, Mate, Question, Talk, Wish};
     fn agent(title: &str, phase: Phase, by: Maker) -> Agent {
         Agent { id: title.into(), title: title.into(), phase, by, since: 1000, ..Default::default() }
     }
@@ -513,7 +648,7 @@ mod tests {
         let sh = shared();
         if whole {
             let ctx = screen(1080.0);
-            let out = easel.draw(st, ctx, size(st, &sh, 900.0), draw);
+            let out = easel.draw(st, ctx, size(st, 900.0), draw);
             let scrolled = out.body.map(|(r, h)| easel.draw(st, ctx, (r.w, h), body).spots).unwrap_or_default();
             return out.spots.into_iter().chain(scrolled).map(|s| s.act).collect();
         }
@@ -558,6 +693,52 @@ mod tests {
         assert_eq!(taken(&st, false), "r:One r:Two r!", "several can be chosen, so somebody has to say when it is enough");
         st.office.given = vec![("q".into(), vec!["Two".into()])];
         assert_eq!(taken(&st, false), "", "the next one is answered in words");
+    }
+    #[test]
+    fn the_panel_has_the_conversation_with_the_chosen_one() {
+        let easel = Easel::new();
+        let mut st = state();
+        st.agents = Some(vec![agent("a", Phase::Idle, Maker::OpenBot), agent("b", Phase::Idle, Maker::OpenBot)]);
+        st.office.mates = vec![mate("a", true), mate("b", true)];
+        st.office.chosen = Some("a".into());
+        let line = |id: &str, mine, text: &str| Line { id: id.into(), mine, text: text.into(), at: 5000 };
+        st.office.talk = Some(Talk { agent: "a".into(), lines: vec![line("1", true, "Hello"), line("2", false, "Hello to you")], now: String::new() });
+        let said = |st: &State| acts_alt(&easel, st).join(" / ");
+        assert_eq!(said(&st), "Hello / Hello to you");
+        // What was just sent is there at once, and not twice when the list has it.
+        st.office.said = Some(Said { id: "s".into(), agent: "a".into(), name: "a".into(), text: "Go on".into(), reply: Reply::Waits });
+        assert_eq!(said(&st), "Hello / Hello to you / Go on");
+        st.office.talk.as_mut().unwrap().lines.push(line("3", true, "Go on"));
+        assert_eq!(said(&st), "Hello / Hello to you / Go on");
+        st.office.chosen = Some("b".into());
+        assert_eq!(said(&st), "", "nobody else's words");
+        let visits = acts(&easel, &st, true).iter().filter(|a| matches!(a, Act::Crew(Deed::Visit(_)))).count();
+        assert_eq!(visits, 2);
+    }
+    /// What can be copied out of the conversation.
+    fn acts_alt(easel: &Easel, st: &State) -> Vec<String> {
+        let ctx = screen(1080.0);
+        let Some((r, h)) = easel.draw(st, ctx, size(st, 900.0), draw).body else { return vec![] };
+        let copied = |a: Act| if let Act::Copy(t) = a { Some(t) } else { None };
+        easel.draw(st, ctx, (r.w, h), body).spots.into_iter().filter_map(|s| copied(s.alt)).collect()
+    }
+    #[test]
+    fn one_can_speak_instead_of_typing() {
+        let easel = Easel::new();
+        let mut st = state();
+        st.agents = Some(vec![agent("a", Phase::Idle, Maker::OpenBot)]);
+        let has = |st: &State| {
+            let all = acts(&easel, st, true);
+            [all.iter().any(|a| matches!(a, Act::Crew(Deed::Speak))), all.iter().any(|a| matches!(a, Act::Crew(Deed::Hush))), all.iter().any(|a| matches!(a, Act::Submit(_)))]
+        };
+        st.office.mates = vec![mate("a", false)];
+        assert_eq!(has(&st), [false; 3], "nobody would get it");
+        st.office.mates = vec![mate("a", true)];
+        assert_eq!(has(&st), [true, false, false]);
+        st.drafts.insert(Field::Ask, bar_core::edit::TextBox::new("Hi"));
+        assert_eq!(has(&st), [false, false, true]);
+        st.office.hears = Some(String::new());
+        assert_eq!(has(&st), [true, true, false]);
     }
     #[test]
     fn nobody_allows_what_they_have_not_seen() {

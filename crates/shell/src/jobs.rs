@@ -9,7 +9,7 @@ use bar_core::feeds::{self, Town, Weather};
 use bar_core::i18n::tr;
 use bar_core::ics::{self, Event};
 use bar_core::lyrics::{self, Song};
-use bar_core::office::{self, Mate, Reply, Request};
+use bar_core::office::{self, Mate, Reply, Request, Talk};
 use bar_core::removal::Remove;
 use bar_core::stash::{is_shot, read_text, Picture, StashKind};
 use bar_core::usage::{self, Plan};
@@ -41,6 +41,7 @@ pub static WEATHER: Turn = Turn(AtomicU64::new(0));
 pub static TOWNS: Turn = Turn(AtomicU64::new(0));
 pub static CALENDARS: Turn = Turn(AtomicU64::new(0));
 pub static GITHUB: Turn = Turn(AtomicU64::new(0));
+pub static SPEECH: Turn = Turn(AtomicU64::new(0));
 pub static DOCUMENTS: Turn = Turn(AtomicU64::new(0));
 
 /// Everything that arrives from other threads. A number in front is the turn it belongs to.
@@ -126,6 +127,8 @@ pub enum Msg {
     Agents(Maker, Option<Vec<Agent>>, Vec<PathBuf>, Desk),
     /// The pictures of an agent of OpenBot; none if there are none.
     Face(String, Look, Vec<Pixels>),
+    /// What the user is saying, by the number of the time they began to.
+    Heard(u64, os::speech::Heard),
     /// What has become of the message with that id.
     Reply(String, Reply),
     /// Whether OpenBot has taken the answer to that request.
@@ -584,9 +587,11 @@ pub struct Desk {
     pub open: bool,
     pub mates: Vec<Mate>,
     pub asks: Vec<Request>,
+    pub talk: Option<Talk>,
 }
-/// `all`: asks every agent of OpenBot what it waits for. Otherwise only those that say they do.
-pub fn agents(link: &Link, by: Maker, all: bool) {
+/// `all`: asks every agent of OpenBot what it waits for. Otherwise only those that say they do. `with`: reads the conversation with
+/// this one.
+pub fn agents(link: &Link, by: Maker, all: bool, with: Option<String>) {
     let link = link.clone();
     thread("agents", move || {
         let mut desk = Desk::default();
@@ -594,7 +599,13 @@ pub fn agents(link: &Link, by: Maker, all: bool) {
             Maker::T3 => (os::agents::root().and_then(|r| os::agents::read(&r)).map(|r| bar_core::agents::agents(&r, by)), vec![]),
             Maker::OpenCode => (os::opencode::database().and_then(|f| os::opencode::read(&f)).map(|r| bar_core::agents::agents(&r, by)), vec![]),
             Maker::Copilot => os::copilot::root().map(|r| os::copilot::read(&r)).map_or((None, vec![]), |(all, files)| (Some(all), files)),
-            Maker::OpenBot => (os::openbot::root().and_then(|r| openbot(&r, all, &mut desk)), vec![]),
+            Maker::OpenBot => (
+                os::openbot::root().and_then(|r| {
+                    desk.talk = with.and_then(|id| os::openbot::talk(&r, &id));
+                    openbot(&r, all, &mut desk)
+                }),
+                vec![],
+            ),
         };
         link.send(Msg::Agents(by, all, files, desk));
     });
@@ -644,6 +655,11 @@ pub fn say(link: &Link, agent: String, text: String, id: String) {
         }
         link.send(Msg::Reply(id, Reply::Failed(String::new())));
     });
+}
+/// Listens to the user until the ear is stopped or gone.
+pub fn listen(link: &Link) -> os::speech::Ear {
+    let (link, turn) = (link.clone(), SPEECH.next());
+    os::speech::listen(bar_core::i18n::tag(), move |h| link.send(Msg::Heard(turn, h)))
 }
 /// Answers what an agent of OpenBot has asked.
 pub fn answer(link: &Link, agent: String, request: String, what: Answer) {

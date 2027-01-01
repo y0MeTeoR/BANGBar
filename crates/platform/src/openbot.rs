@@ -2,7 +2,7 @@
 use crate::image::{self, Pixels};
 use crate::sqlite::Db;
 use bar_core::agents::{Agent, Maker, Phase};
-use bar_core::office::{self, Mate, Reply, Request};
+use bar_core::office::{self, Line, Mate, Reply, Request, Talk};
 use std::ffi::CString;
 use std::path::{Path, PathBuf};
 
@@ -53,6 +53,39 @@ fn agents(db: &Db, tables: &str, alive: bool) -> Option<Vec<Agent>> {
         Some(Agent { id, title, project, run, phase, by: Maker::OpenBot, model, since: at.parse().unwrap_or(0), hue: hue.parse().ok(), within: vec![] })
     };
     rows.into_iter().map(agent).collect()
+}
+
+/// What the user and the agent have said to each other, the oldest first. What the agent says to itself on the way is left out.
+const TALK: &str = "
+thread AS (SELECT m.* FROM projection_thread_messages m JOIN projection_agents a ON a.thread_id = m.thread_id WHERE a.agent_id = '{}'),
+said AS (SELECT * FROM thread WHERE author = 'user' AND item_type IS NULL
+  OR author = 'assistant' AND COALESCE(item_type, 'final_answer') IN ('final_answer', 'agentMessage', 'question_prompt') ORDER BY ordinal DESC LIMIT 24),
+now AS (SELECT * FROM thread WHERE item_type = 'commentary' AND ordinal > COALESCE((SELECT MAX(ordinal) FROM said), -1) ORDER BY ordinal DESC LIMIT 1)
+SELECT ordinal, message_id, author, strftime('%s', created_at), json_extract(message_json, '$.text') FROM said
+UNION ALL SELECT ordinal, message_id, 'now', strftime('%s', created_at), json_extract(message_json, '$.text') FROM now ORDER BY 1";
+
+/// The conversation with an agent; only when somebody wants to see it.
+pub fn talk(root: &Path, agent: &str) -> Option<Talk> {
+    talk_in(&Db::open(&database(root))?, "", agent)
+}
+fn talk_in(db: &Db, tables: &str, agent: &str) -> Option<Talk> {
+    // It becomes a part of the question to the database.
+    if !agent.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
+        return None;
+    }
+    let rows = db.rows(&CString::new(format!("WITH {tables}{}", TALK.replace("{}", agent))).ok()?, 0)?;
+    let mut talk = Talk { agent: agent.into(), ..Default::default() };
+    for v in rows {
+        let [_, id, author, at, text] = <[String; 5]>::try_from(v).ok()?;
+        // Nobody reads more than that in a small panel.
+        let text = office::plain(&text.chars().take(6000).collect::<String>());
+        match author.as_str() {
+            _ if text.is_empty() => {}
+            "now" => talk.now = text,
+            _ => talk.lines.push(Line { id, mine: author == "user", text, at: at.parse().unwrap_or(0) }),
+        }
+    }
+    Some(talk)
 }
 
 /// The local access of OpenBot, which a person has to open for each agent (`Local scripts` in its settings). Its key is made anew
@@ -147,6 +180,25 @@ projection_thread_activities(thread_id, activity_type, payload_json) AS (VALUES
         assert_eq!((v[0].hue, v[1].hue), (None, Some(30)));
         let v = agents(&db, TABLES, false).unwrap();
         assert!(v[0].phase == Phase::Idle && v[1].phase == Phase::Idle, "OpenBot was closed in the middle of it");
+    }
+    #[test]
+    fn a_conversation_is_what_was_said_to_each_other() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let tables = r#"
+projection_agents(agent_id, thread_id) AS (VALUES ('a', 'ta'), ('b', 'tb')),
+projection_thread_messages(thread_id, message_id, ordinal, author, item_type, created_at, message_json) AS (VALUES
+  ('ta', '1', 1, 'user', 'agent_welcome', '2027-01-01T10:00:00.000Z', '{"text":"You are new"}'),
+  ('ta', '2', 2, 'user', NULL, '2027-01-01T10:00:00.000Z', '{"text":"Hi"}'),
+  ('ta', '3', 3, 'assistant', 'commentary', '2027-01-01T10:00:01.000Z', '{"text":"Thinking"}'),
+  ('ta', '4', 4, 'assistant', 'final_answer', '2027-01-01T10:00:02.000Z', '{"text":"**Hello**"}'),
+  ('ta', '5', 5, 'system', 'memory-changes', '2027-01-01T10:00:02.000Z', '{"text":"kept"}'),
+  ('tb', '6', 6, 'user', NULL, '2027-01-01T10:00:03.000Z', '{"text":"Not for you"}'),
+  ('ta', '7', 7, 'assistant', 'commentary', '2027-01-01T10:00:04.000Z', '{"text":"Looking further"}')),"#;
+        let t = talk_in(&db, tables, "a").unwrap();
+        assert_eq!(t.lines.iter().map(|l| (l.mine, l.text.as_str(), l.at)).collect::<Vec<_>>(), [(true, "Hi", 1798797600), (false, "Hello", 1798797602)]);
+        assert_eq!(t.now, "Looking further");
+        assert_eq!(talk_in(&db, tables, "nobody").unwrap().lines, []);
+        assert!(talk_in(&db, tables, "a' OR 1=1 --").is_none());
     }
     #[test]
     fn a_database_of_another_kind_is_none() {

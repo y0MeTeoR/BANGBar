@@ -70,6 +70,28 @@ pub enum Reply {
     Failed(String),
 }
 
+/// The last things that were said between the user and an agent.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Talk {
+    pub agent: String,
+    pub lines: Vec<Line>,
+    /// What the agent says it is doing, while it works on an answer.
+    pub now: String,
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Line {
+    pub id: String,
+    /// The user has written it.
+    pub mine: bool,
+    pub text: String,
+    /// As Unix seconds.
+    pub at: i64,
+}
+/// The address that shows the conversation with an agent in OpenBot. `local` is the OpenBot of this PC.
+pub fn link(agent: &str) -> String {
+    format!("openbot://chat/local/{}", segment(agent))
+}
+
 fn text(v: &Value, k: &str) -> String {
     match &v[k] {
         Value::String(s) => s.trim().to_string(),

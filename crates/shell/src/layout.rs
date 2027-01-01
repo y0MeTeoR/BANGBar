@@ -562,7 +562,7 @@ mod tests {
             let margin = st.cfg.bar.distance;
             ctx.w = row.last().unwrap().1.right() - row[0].1.x + 2.0 * margin - 1.0;
             assert!(no_room(&st, &sh, ctx).contains(&i));
-            let size = crate::views::widgets::size(&st, &sh, ctx, &What::Widget(i));
+            let size = crate::views::widgets::size(&st, ctx, &What::Widget(i));
             let open = islands(&st, &sh, &mut ctx, Some((i, size)));
             let panel = open.iter().find(|p| p.0 == i).unwrap().1;
             assert_eq!((panel.w, panel.h), size);

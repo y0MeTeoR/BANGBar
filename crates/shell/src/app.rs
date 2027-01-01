@@ -390,6 +390,12 @@ pub struct App {
     pub soft: bool,
     /// When Bar has started.
     since: Instant,
+    /// Whose conversation a click has opened, where the pointer was, and when.
+    pub visited: Option<(String, (i32, i32), Instant)>,
+    /// The user is speaking to an agent.
+    pub ear: Option<os::speech::Ear>,
+    /// That was all, and is sent once the last words are understood.
+    pub send_heard: bool,
     /// Whose keyboard it was before a panel took it.
     pub before: isize,
     active: bool,
@@ -586,6 +592,9 @@ impl App {
             focus_name: String::new(),
             soft: false,
             since: Instant::now(),
+            visited: None,
+            ear: None,
+            send_heard: false,
             before: 0,
             passing: None,
             active: false,
@@ -2112,6 +2121,8 @@ impl App {
                     self.dirty |= topic::AGENTS;
                 }
             }
+            Msg::Heard(turn, h) if jobs::SPEECH.counts(turn) => self.heard(h),
+            Msg::Heard(..) => {}
             Msg::Reply(id, reply) => self.replied(&id, reply),
             Msg::Answered(request, done) => {
                 let o = &mut st.office;
@@ -2124,7 +2135,7 @@ impl App {
                     o.done.push(request);
                 }
                 self.dirty |= topic::AGENTS;
-                self.look_again();
+                self.look_again(300);
             }
             Msg::Wallpaper(small, accent, blurred) => {
                 let other = replace_pictures(&mut st.desktops, small);
@@ -2940,6 +2951,7 @@ impl App {
         self.show_focus(None);
         self.set_field(None);
         if fresh {
+            self.stop_listening();
             if what == What::Start {
                 self.theirs.opened();
             }
@@ -3052,7 +3064,10 @@ impl App {
             What::Weather => self.st.forecast = 0,
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
-            What::Widget(Island::Agents) => self.after(Tick::Agents, 0),
+            What::Widget(Island::Agents) => {
+                self.st.office.measured.borrow_mut().clear();
+                self.look_again(0);
+            }
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
                 self.screen_time();
@@ -3098,6 +3113,7 @@ impl App {
         }
         self.commit_field();
         self.set_field(None);
+        self.stop_listening();
         self.st.start_folder = None;
         self.forget_password();
         self.st.only = None;
@@ -3570,20 +3586,24 @@ impl App {
         };
         if at != of.at || of.looked.is_none_or(|t| by != Maker::T3 && t.elapsed() > if card && by == Maker::OpenBot { SOON } else { AGAIN }) {
             (of.at, of.looked) = (at, Some(Instant::now()));
-            jobs::agents(&self.link, by, card);
+            // The conversation is read only while somebody looks at it.
+            let looks = by == Maker::OpenBot && self.panel() == Some(&What::Widget(Island::Agents));
+            let with = self.st.mate().filter(|a| looks && a.by == by).map(|a| a.id.clone());
+            jobs::agents(&self.link, by, card, with);
         }
     }
-    /// Ask OpenBot now, whether it has written anything or not.
-    fn look_again(&mut self) {
+    /// Ask OpenBot in `ms`, whether it has written anything or not.
+    pub fn look_again(&mut self, ms: u64) {
         if let Some(t) = &mut self.agents[Maker::OpenBot as usize].looked {
             *t = Instant::now().checked_sub(Duration::from_secs(60)).unwrap_or(*t);
         }
-        self.after(Tick::Agents, 300);
+        self.after(Tick::Agents, ms);
     }
     /// What OpenBot says itself about its agents. A new request turns the card to whoever it is from, unless something is being
-    /// written to another one.
+    /// written to another one, or its conversation is being read.
     fn desk(&mut self, mut now: jobs::Desk) {
-        let writes = !self.st.draft(Field::Ask).trim().is_empty();
+        let reads = self.panel() == Some(&What::Widget(Island::Agents)) && self.st.office.talk.is_some();
+        let writes = reads || self.ear.is_some() || !self.st.draft(Field::Ask).trim().is_empty();
         let o = &mut self.st.office;
         o.done.retain(|id| now.asks.iter().any(|r| r.id == *id));
         now.asks.retain(|r| !o.done.contains(&r.id));
@@ -3592,6 +3612,10 @@ impl App {
         }
         if !now.asks.iter().any(|r| r.id == o.about) {
             (o.about, o.given, o.ticks, o.trouble, o.answering) = Default::default();
+        }
+        if now.talk.is_some() && now.talk != o.talk {
+            o.talk = now.talk.take();
+            self.dirty |= topic::AGENTS;
         }
         if (o.open, &o.mates, &o.asks) != (now.open, &now.mates, &now.asks) {
             (o.open, o.mates, o.asks) = (now.open, now.mates, now.asks);
@@ -3620,7 +3644,8 @@ impl App {
     fn replied(&mut self, id: &str, reply: Reply) {
         let Some(said) = self.st.office.said.as_mut().filter(|s| s.id == id) else { return };
         said.reply = reply;
-        let (name, text) = (
+        let (agent, name, text) = (
+            said.agent.clone(),
             said.name.clone(),
             match &said.reply {
                 Reply::Came(t) => bar_core::office::plain(t).lines().next().unwrap_or_default().chars().take(200).collect::<String>(),
@@ -3628,11 +3653,12 @@ impl App {
             },
         );
         self.dirty |= topic::AGENTS;
-        self.look_again();
-        if !self.on_card(Maker::OpenBot) && !self.quiet() {
+        self.look_again(300);
+        // Those who hear of everybody who is done hear of this one, too.
+        if !self.on_card(Maker::OpenBot) && !self.quiet() && self.st.cfg.alerts.openbot != Agents::All {
             self.say(&tr("{} has answered").replace("{}", &name), &text);
             if let Some(t) = &mut self.st.toast {
-                t.to = To::Crew;
+                t.to = To::Crew(agent);
             }
         }
     }
@@ -3675,13 +3701,16 @@ impl App {
             [] => !app.is_empty() && self.st.owner.get(&self.st.active) == Some(&app),
             _ => self.st.window(&a).is_some_and(|w| w.hwnd == self.st.active),
         };
-        if looking || self.quiet() {
+        // Or its conversation is open already.
+        let reads = by == Maker::OpenBot && self.panel() == Some(&What::Widget(Island::Agents)) && self.st.mate().is_some_and(|m| m.id == a.id);
+        if looking || reads || self.quiet() {
             return;
         }
         let body = [views::bar::doing(a.phase), a.project.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
         self.say(&a.title, &body);
         if let Some(t) = &mut self.st.toast {
-            (t.note.app, t.note.aumid, t.to) = (by.name().into(), app, To::Thread(a.id));
+            (t.note.app, t.note.aumid) = (by.name().into(), app);
+            t.to = if by == Maker::OpenBot { To::Crew(a.id) } else { To::Thread(a.id) };
         }
     }
     // New versions.

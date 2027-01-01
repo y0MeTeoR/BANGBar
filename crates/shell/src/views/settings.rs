@@ -1522,7 +1522,7 @@ fn alerts(l: &mut List) {
         l.section("OpenBot");
         l.pick(
             tr("Agents"),
-            tr("The pill tells, a click opens OpenBot"),
+            tr("The pill tells, a click opens the conversation"),
             picks!(cfg.alerts.openbot, alerts.openbot; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed, tr("Also when done") => Agents::All),
         );
     }

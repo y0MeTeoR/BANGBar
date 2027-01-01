@@ -20,7 +20,7 @@ pub fn whole(t: &Toast) -> (String, Act) {
     let act = match &t.to {
         To::Sender | To::Flash | To::Timer(_) | To::Event(_) => Act::NoteOpen(t.note.id),
         To::Thread(id) => Act::Agent(id.clone()),
-        To::Crew => Act::Open(What::Widget(bar_core::config::Island::Agents)),
+        To::Crew(id) => Act::Crew(Deed::Visit(id.clone())),
         To::File(p) if bar_core::downloads::starts_something(p) => Act::Reveal(p.clone()),
         To::File(p) => Act::Url(p.clone()),
         To::Update | To::Upgrade => Act::Open(What::Update),

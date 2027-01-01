@@ -97,6 +97,8 @@ pub enum Menu {
     SecondCalendar,
     /// The typefaces to choose from.
     Fonts,
+    /// The cursor styles to choose from.
+    CursorStyle,
     /// The screens to change the settings for.
     Screens,
     /// The ways to show the date.

@@ -700,23 +700,24 @@ fn phone(l: &mut List) {
     }
 }
 
+pub const CURSOR_STYLES: [CursorStyle; 6] = [CursorStyle::Default, CursorStyle::Minimal, CursorStyle::Glass, CursorStyle::Mac, CursorStyle::Dot, CursorStyle::Custom];
+
+pub fn cursor_style_name(style: CursorStyle) -> &'static str {
+    match style {
+        CursorStyle::Default => tr("Windows"),
+        CursorStyle::Minimal => tr("Minimal"),
+        CursorStyle::Glass => tr("Glass"),
+        CursorStyle::Mac => "macOS",
+        CursorStyle::Dot => tr("Dot"),
+        CursorStyle::Custom => tr("Custom"),
+    }
+}
+
 fn cursor(l: &mut List) {
     let cfg = &l.ui.st.cfg;
     l.section(tr("Cursor"));
-    l.pick(
-        tr("Cursor style"),
-        tr("Restores the Windows cursor automatically when Bar closes"),
-        picks!(
-            cfg.cursor.style,
-            cursor.style;
-            tr("Windows") => CursorStyle::Default,
-            tr("Minimal") => CursorStyle::Minimal,
-            tr("Glass") => CursorStyle::Glass,
-            "macOS" => CursorStyle::Mac,
-            tr("Dot") => CursorStyle::Dot,
-            tr("Custom") => CursorStyle::Custom
-        ),
-    );
+    let widest = CURSOR_STYLES.iter().map(|&s| l.ui.p.measure(cursor_style_name(s), 13.0, 600)).fold(0.0, f32::max);
+    l.select(tr("Cursor style"), tr("Restores the Windows cursor automatically when Bar closes"), cursor_style_name(cfg.cursor.style), widest, Menu::CursorStyle);
     if cfg.cursor.style != CursorStyle::Default && cfg.cursor.style != CursorStyle::Custom {
         l.pick(tr("Cursor size"), "", picks!(cfg.cursor.size, cursor.size; "24 px" => 24, "32 px" => 32, "40 px" => 40, "48 px" => 48));
     }

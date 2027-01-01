@@ -228,6 +228,12 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             };
             Calendar::MAIN.map(line).into()
         }
+        Menu::CursorStyle => {
+            let line = |style: bar_core::config::CursorStyle| {
+                i(if st.cfg.cursor.style == style { g::CHECK } else { NONE }, super::settings::cursor_style_name(style), Act::Set(std::rc::Rc::new(move |c: &mut Config| c.cursor.style = style)))
+            };
+            super::settings::CURSOR_STYLES.map(line).into()
+        }
         Menu::SecondCalendar => {
             let line = |of: Calendar| {
                 i(

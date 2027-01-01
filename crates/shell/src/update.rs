@@ -81,16 +81,29 @@ fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
     Ok(b)
 }
 
-fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), String> {
-    let (new, old) = (new(exe), old(exe));
-    let write = || {
-        use std::io::Write;
-        let mut f = std::fs::File::create(&new)?;
-        f.write_all(bytes)?;
+fn write_staged(path: &Path, write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>) -> std::io::Result<()> {
+    let done = (|| {
+        let mut f = std::fs::File::create(path)?;
+        write(&mut f)?;
         f.sync_all()
-    };
+    })();
+    if done.is_err() {
+        let _ = std::fs::remove_file(path);
+    }
+    done
+}
+
+fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), String> {
+    if r.version <= release::Version::own() {
+        return Err(tr("This is the newest version").into());
+    }
+    let (new, old) = (new(exe), old(exe));
     // A folder that belongs to administrators, for example.
-    write().map_err(|e| format!("{} {e}", tr("Bar cannot change its own file:")))?;
+    write_staged(&new, |f| {
+        use std::io::Write;
+        f.write_all(bytes)
+    })
+    .map_err(|e| format!("{} {e}", tr("Bar cannot change its own file:")))?;
     if says(&new).as_deref() != Some(&format!("{} {}", bar_core::APP, r.version)) {
         let _ = std::fs::remove_file(&new);
         return Err(tr("The new version does not start on this computer").into());
@@ -98,12 +111,16 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
     make_room(&old, Duration::from_secs(30));
     // Windows lets a program that is running be renamed, but not overwritten.
     let swapped = std::fs::rename(exe, &old).and_then(|_| std::fs::rename(&new, exe).inspect_err(|_| drop(std::fs::rename(&old, exe))));
-    swapped.map_err(|e| format!("{} {e}", tr("Bar cannot change its own file:")))?;
+    swapped.map_err(|e| {
+        let _ = std::fs::remove_file(&new);
+        format!("{} {e}", tr("Bar cannot change its own file:"))
+    })?;
     let mut c = Command::new(&old);
     c.args(["--handover", &std::process::id().to_string(), &r.version.to_string()]).args(trial.then_some("--try"));
     c.creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn().map(drop).map_err(|e| {
         let _ = std::fs::rename(exe, &new);
         let _ = std::fs::rename(&old, exe);
+        let _ = std::fs::remove_file(&new);
         e.to_string()
     })
 }
@@ -209,6 +226,29 @@ mod tests {
         std::fs::write(&exe, "the old one").unwrap();
         let r = Release { version: release::Version(9, 9, 9), notes: vec![], url: String::new(), size: 0, sum: String::new(), page: String::new() };
         assert!(replace(&exe, b"not a program", &r, false).is_err());
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "the old one");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_write_or_older_version_leaves_no_partial_file() {
+        let dir = std::env::temp_dir().join(format!("bar-update-fail-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("bar.exe");
+        std::fs::write(&exe, "the old one").unwrap();
+        // Simulated disk-full failure after creating the staged file.
+        let staged = new(&exe);
+        assert!(write_staged(&staged, |f| {
+            use std::io::Write;
+            f.write_all(b"partial")?;
+            Err(std::io::Error::other("disk full"))
+        })
+        .is_err());
+        assert!(!staged.exists(), "partial staged file must be removed on write failure");
+        // An older version must be rejected before writing anything.
+        let older = Release { version: release::Version(0, 0, 1), notes: vec![], url: String::new(), size: 0, sum: String::new(), page: String::new() };
+        assert!(replace(&exe, b"older", &older, false).is_err());
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "the old one");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(dir).unwrap();

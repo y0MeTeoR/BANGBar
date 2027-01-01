@@ -142,7 +142,15 @@ fn same(c: &Cell, d: &Bluetooth) -> bool {
 
 /// What is connected but does not tell how full it is, in name order.
 pub fn silent(hid: &[Cell], bluetooth: &[Bluetooth]) -> Vec<(DeviceKind, String)> {
-    let mut all: Vec<_> = hid.iter().filter(|c| c.percent.is_none() && !bluetooth.iter().any(|d| d.connected && same(c, d))).map(|c| (c.kind, c.name.clone())).collect();
+    let mut all: Vec<_> = hid
+        .iter()
+        .filter(|c| {
+            c.percent.is_none()
+                && !hid.iter().any(|o| o.percent.is_some() && !o.name.is_empty() && o.name.eq_ignore_ascii_case(&c.name))
+                && !bluetooth.iter().any(|d| d.connected && same(c, d))
+        })
+        .map(|c| (c.kind, c.name.clone()))
+        .collect();
     all.extend(bluetooth.iter().filter(|d| d.connected && d.battery.is_none() && !hid.iter().any(|c| c.percent.is_some() && same(c, d))).map(|d| (d.kind, d.name.clone())));
     all.sort_by_key(|d| d.1.to_lowercase());
     all
@@ -221,6 +229,21 @@ mod tests {
         let unnamed_hid = Cell { container: 0, ..cell("hid:unnamed", "", 70) };
         let unnamed_bt = Bluetooth { name: String::new(), container: 0, ..buds(30) };
         assert_eq!(catalog(&[unnamed_hid], &[unnamed_bt]).len(), 2);
+    }
+
+    #[test]
+    fn silent_usb_receivers_appear_in_settings_but_not_on_the_bar() {
+        let cells = read(
+            r#"[{"key":"steelseries:2269","name":"SteelSeries Arctis Nova 3P Wireless","kind":2,"percent":-1,"charging":false,"container":""},{"key":"receiver:3710:5406","name":"8K Dongle Gen.2","kind":1,"percent":-1,"charging":false,"container":""}]"#,
+        )
+        .unwrap();
+        assert!(on_the_bar(&cells, &[], &[]).is_empty());
+        assert!(every(&cells, &[], &[]).is_empty());
+        assert!(catalog(&cells, &[]).is_empty());
+        assert_eq!(
+            silent(&cells, &[]),
+            vec![(DeviceKind::Mouse, "8K Dongle Gen.2".to_string()), (DeviceKind::Headphones, "SteelSeries Arctis Nova 3P Wireless".to_string())]
+        );
     }
 
     #[test]

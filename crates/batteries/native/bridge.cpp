@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cwctype>
 
 namespace {
 
@@ -22,8 +23,52 @@ std::map<std::wstring, Entry> g_entries;
 battery_state::ChargeSmoother g_smoother;
 size_t g_lastCount = 0;
 
-DevicePollSnapshot Poll() {
+struct PollResult {
     DevicePollSnapshot snapshot;
+    std::set<std::pair<USHORT, USHORT>> presentUsb;
+};
+
+std::wstring Lower(std::wstring s) {
+    for (auto& ch : s) ch = (wchar_t)towlower(ch);
+    return s;
+}
+
+bool IsBluetoothHidPath(const std::wstring& path) {
+    const std::wstring p = Lower(path);
+    return p.find(L"{00001124-0000-1000-8000-00805f9b34fb}") != std::wstring::npos ||
+           p.find(L"{00001812-0000-1000-8000-00805f9b34fb}") != std::wstring::npos;
+}
+
+bool IsBluetoothVia(const std::wstring& via) {
+    const std::wstring v = Lower(via);
+    return v.find(L"bluetooth") != std::wstring::npos || v.find(L"phone") != std::wstring::npos;
+}
+
+bool IsCableVia(const std::wstring& via) {
+    const std::wstring v = Lower(via);
+    return v.find(L"cable") != std::wstring::npos || v.find(L"usb") != std::wstring::npos;
+}
+
+bool IsHexChar(wchar_t c) {
+    return (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f') || (c >= L'A' && c <= L'F');
+}
+
+bool ContainsHex4(const std::wstring& key, USHORT pid) {
+    const std::wstring k = Lower(key);
+    const std::wstring needle = Lower(Hex4(pid));
+    size_t pos = 0;
+    while ((pos = k.find(needle, pos)) != std::wstring::npos) {
+        const bool leftOk = pos == 0 || !IsHexChar(k[pos - 1]);
+        const bool rightOk = pos + needle.size() >= k.size() || !IsHexChar(k[pos + needle.size()]);
+        if (leftOk && rightOk) return true;
+        pos += needle.size();
+    }
+    return false;
+}
+
+PollResult Poll() {
+    PollResult result;
+    DevicePollSnapshot& snapshot = result.snapshot;
     PollContext ctx;
     auto inventory = EnumHidInventory();
     ctx.colls = std::move(inventory.colls);
@@ -183,27 +228,77 @@ DevicePollSnapshot Poll() {
     PollXInput(ctx);
     PollUnsupported(ctx);  // menu only: "No battery info"
     TagBluetoothControllers(ctx);  // for "Disconnect idle Bluetooth controllers"
+    for (const auto& c : ctx.colls) {
+        if (!c.vid || !c.pid || IsBluetoothHidPath(c.path)) continue;
+        if (ctx.btContainers.count(HidContainer(c.path))) continue;
+        result.presentUsb.insert({ c.vid, c.pid });
+    }
+    // Drivers that recognise a plugged-in USB receiver whose device is off or asleep often claim
+    // the product without pushing an entry to ctx.out (e.g. Kysona/Pulsar, Corsair, Bloody, Rawm).
+    // Synthesize a disconnected placeholder so Settings can list it as "Battery not reported".
+    const size_t driverOutCount = ctx.out.size();
+    for (auto [vid, pid] : ctx.claimed) {
+        if (!result.presentUsb.count({ vid, pid })) continue;
+        bool represented = false;
+        for (size_t i = 0; i < driverOutCount; ++i) {
+            const auto& s = ctx.out[i];
+            if ((s.vid == vid && s.pid == pid) || ((s.vid == 0 || s.vid == vid) && ContainsHex4(s.key, pid))) {
+                represented = true;
+                break;
+            }
+        }
+        if (represented) continue;
+        DeviceKind kind = KindFromCollections(ctx.colls, vid, pid);
+        // If the same vendor/kind is already live over a USB cable, this claimed receiver is its paired dongle.
+        bool onCable = false;
+        for (size_t i = 0; i < driverOutCount; ++i) {
+            const auto& s = ctx.out[i];
+            if (s.connected && s.vid == vid && s.kind == kind && IsCableVia(s.via)) {
+                onCable = true;
+                break;
+            }
+        }
+        if (onCable) continue;
+        std::wstring name;
+        for (const auto& c : ctx.colls) {
+            if (c.vid != vid || c.pid != pid || IsBluetoothHidPath(c.path)) continue;
+            if (ctx.btContainers.count(HidContainer(c.path))) continue;
+            name = HidProduct(c);
+            if (!name.empty()) break;
+        }
+        if (name.empty()) continue;
+        DeviceStatus s;
+        s.key = L"receiver:" + Hex4(vid) + L":" + Hex4(pid);
+        s.name = name;
+        s.kind = kind != DeviceKind::Other ? kind : GuessKind(name);
+        s.via = L"2.4 GHz receiver";
+        s.vid = vid;
+        s.pid = pid;
+        s.connected = false;
+        s.percent = -1;
+        ctx.out.push_back(std::move(s));
+    }
     snapshot.transportOutcomes = std::move(ctx.transportOutcomes);
     snapshot.slotOutcomes = std::move(ctx.slotOutcomes);
     snapshot.devices = DedupeByKey(std::move(ctx.out));
-    return snapshot;
+    return result;
 }
 
 // A receiver busy with input reports can miss a single question.
-DevicePollSnapshot PollWithRetry() {
-    DevicePollSnapshot first = Poll();
-    bool incomplete = first.devices.size() < g_lastCount;
-    for (const auto& s : first.devices)
+PollResult PollWithRetry() {
+    PollResult first = Poll();
+    bool incomplete = first.snapshot.devices.size() < g_lastCount;
+    for (const auto& s : first.snapshot.devices)
         if (!s.rawReportPolicy && !s.retryAfterMs && !s.unsupported && s.connected && !s.asleep && s.percent < 0 && s.levelText.empty())
             incomplete = true;
     if (!incomplete) {
-        g_lastCount = first.devices.size();
+        g_lastCount = first.snapshot.devices.size();
         return first;
     }
     Sleep(250);
-    DevicePollSnapshot second = Poll();
-    battery_state::MergeRetry(second, first);
-    g_lastCount = second.devices.size();
+    PollResult second = Poll();
+    battery_state::MergeRetry(second.snapshot, first.snapshot);
+    g_lastCount = second.snapshot.devices.size();
     return second;
 }
 
@@ -226,7 +321,9 @@ const char* Flag(bool on) { return on ? "true" : "false"; }
 
 std::string Json() {
     using namespace battery_state;
-    DevicePollSnapshot poll = PollWithRetry();
+    PollResult polled = PollWithRetry();
+    DevicePollSnapshot& poll = polled.snapshot;
+    const auto& presentUsb = polled.presentUsb;
     const std::uint64_t now = GetTickCount64();
     std::set<std::wstring> here, names;
     for (auto& s : poll.devices) {
@@ -251,17 +348,44 @@ std::string Json() {
                 it = g_entries.erase(it);
                 continue;
             }
-            if (what == MissingAction::KeepBound) MarkMissing(e.st, MissingOutcome(e.reading, poll));
+            if (what == MissingAction::KeepGrace && e.st.vid && e.st.pid && !presentUsb.count({ e.st.vid, e.st.pid })) {
+                it = g_entries.erase(it);
+                continue;
+            }
+            if (what == MissingAction::KeepBound) {
+                MarkMissing(e.st, MissingOutcome(e.reading, poll));
+            } else if (what == MissingAction::KeepGrace) {
+                MarkMissing(e.st, BatteryOutcome::NoResponse);
+            }
+        }
+        ++it;
+    }
+    // Prefer a real driver entry kept across sleep over a synthesized receiver:VID:PID placeholder.
+    std::set<std::pair<USHORT, USHORT>> driverProducts;
+    for (const auto& [key, e] : g_entries) {
+        if (key.rfind(L"receiver:", 0) != 0 && e.st.vid && e.st.pid) driverProducts.insert({ e.st.vid, e.st.pid });
+    }
+    for (auto it = g_entries.begin(); it != g_entries.end();) {
+        if (it->first.rfind(L"receiver:", 0) == 0 && driverProducts.count({ it->second.st.vid, it->second.st.pid })) {
+            it = g_entries.erase(it);
+            continue;
         }
         ++it;
     }
     std::string out = "[";
     for (const auto& [key, e] : g_entries) {
         const View v = Resolve(e.st, e.reading, now, kPollMs, true);
-        if (v.state == State::Disconnected) continue;
+        if (v.state == State::Disconnected) {
+            const bool usbReceiver = e.st.btContainer.empty() && !IsBluetoothVia(e.st.via) &&
+                                     e.st.vid && e.st.pid && presentUsb.count({ e.st.vid, e.st.pid });
+            if (!usbReceiver || names.count(e.st.name)) continue;
+        }
+        const bool live = v.state == State::Current && v.live;
+        const int percent = live ? v.percent : -1;
+        const bool charging = live && v.charging && !v.full;
         if (out.size() > 1) out += ',';
         out += "{\"key\":" + Quote(key) + ",\"name\":" + Quote(e.st.name) + ",\"kind\":" + std::to_string((int)e.st.kind) +
-               ",\"percent\":" + std::to_string(v.percent) + ",\"charging\":" + Flag(v.charging && !v.full) +
+               ",\"percent\":" + std::to_string(percent) + ",\"charging\":" + Flag(charging) +
                ",\"container\":" + Quote(e.st.btContainer) + "}";
     }
     return out + "]";

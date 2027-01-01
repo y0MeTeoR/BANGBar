@@ -578,6 +578,10 @@ impl Update {
     pub fn newer(&self) -> Option<&Release> {
         self.release.as_ref().filter(|r| r.version > Version::own())
     }
+    /// The release to display: this version or a newer one, never an older one.
+    pub fn shown(&self) -> Option<&Release> {
+        self.release.as_ref().filter(|r| r.version >= Version::own())
+    }
     pub fn busy(&self) -> bool {
         matches!(self.stage, Stage::Fetching(_) | Stage::Ready)
     }

@@ -40,7 +40,7 @@ fn trouble(st: &State, sh: &Shared) -> f32 {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
-    let notes = st.update.release.as_ref().map_or(0.0, |r| places(sh, r, W - 2.0 * PAD).1);
+    let notes = st.update.shown().map_or(0.0, |r| places(sh, r, W - 2.0 * PAD).1);
     let notes = if notes > 0.0 { notes.min(NOTES) + 16.0 } else { 0.0 };
     (W, (PAD + HEAD + notes + trouble(st, sh) + 18.0 + FOOT + PAD - 4.0).min(ctx.h - 24.0))
 }
@@ -57,7 +57,7 @@ pub fn draw(ui: &mut Ui) {
     head.cut_left(14.0);
     let own = Version::own();
     let newer = u.newer().is_some();
-    let shown = u.release.as_ref().map_or(own, |r| r.version);
+    let shown = u.shown().map_or(own, |r| r.version);
     ui.text(&format!("{} {shown}", bar_core::APP), rect(head.x, head.y + 1.0, head.w, 25.0), 19.0, 600, c.text);
     let sub = match (&u.stage, newer) {
         (_, true) => tr("You have {}").replace("{}", &own.to_string()),
@@ -72,7 +72,7 @@ pub fn draw(ui: &mut Ui) {
         let r = a.cut_bottom(trouble(st, ui.p.shared()));
         ui.para(e, rect(r.x, r.y + 16.0, r.w, r.h - 16.0), 12.5, c.bad);
     }
-    if let Some(r) = &u.release {
+    if let Some(r) = u.shown() {
         a.cut_top(16.0);
         let h = places(ui.p.shared(), r, a.w).1;
         if h > 0.0 {
@@ -121,7 +121,7 @@ pub fn draw(ui: &mut Ui) {
 
 pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
-    let Some(r) = &st.update.release else { return };
+    let Some(r) = st.update.shown() else { return };
     let w = ui.p.area().w;
     for (n, at) in places(ui.p.shared(), r, w).0 {
         match n {
@@ -132,5 +132,33 @@ pub fn body(ui: &mut Ui) {
                 ui.para(t, at, 13.0, c.text);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bar_compose::Gfx;
+
+    #[test]
+    fn an_older_release_is_not_shown_as_current() {
+        let sh = Gfx::fonts().unwrap();
+        let look = bar_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        let empty = State::new(Default::default(), look);
+        let mut older = State::new(Default::default(), look);
+        older.update.release = Some(Release {
+            version: Version(0, 0, 1),
+            notes: vec![Note::Head("Old".into()), Note::Item("Should not be shown".into())],
+            url: String::new(),
+            size: 1,
+            sum: String::new(),
+            page: "https://github.com/y0MeTeoR/BANGBar/releases/tag/v0.0.1".into(),
+        });
+        assert_eq!(size(&older, &sh, ctx), size(&empty, &sh, ctx), "older release must not render stale notes");
+        assert!(older.update.shown().is_none());
+        let mut same = older;
+        same.update.release.as_mut().unwrap().version = Version::own();
+        assert!(same.update.shown().is_some() && size(&same, &sh, ctx).1 > size(&empty, &sh, ctx).1);
     }
 }

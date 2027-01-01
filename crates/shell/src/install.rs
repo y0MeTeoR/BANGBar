@@ -74,7 +74,10 @@ fn mend_with(
     mut set_run: impl FnMut(&Path),
     mut clear_run: impl FnMut(),
 ) {
-    if let Some((there, true)) = task {
+    if let Some((there, on)) = task {
+        if !on {
+            return;
+        }
         if exists(&there) || set_task(own) {
             // Two entries would start it twice, and the second start opens the settings.
             clear_run();
@@ -401,7 +404,7 @@ mod tests {
     #[test]
     fn mend_autostart_respects_disabled_task_and_falls_back_to_run_key() {
         let own = Path::new(r"C:\Apps\bar.exe");
-        // 1. Disabled task pointing to a missing file must NOT be re-enabled.
+        // 1. Disabled task pointing to a missing file must NOT be re-enabled, even if a Run key is still present.
         let (mut task_set, mut run_set, mut run_cleared) = (false, false, false);
         mend_with(
             Some((r"C:\Old\bar.exe".into(), false)),
@@ -415,7 +418,22 @@ mod tests {
             |_| run_set = true,
             || run_cleared = true,
         );
-        assert!(!task_set && !run_set, "disabled task must not be re-enabled");
+        assert!(!task_set && !run_set && !run_cleared, "disabled task must not be re-enabled");
+
+        let (mut task_set, mut run_set, mut run_cleared) = (false, false, false);
+        mend_with(
+            Some((r"C:\Old\bar.exe".into(), false)),
+            Some(r#""C:\Apps\bar.exe""#.into()),
+            own,
+            |p| p == r"C:\Apps\bar.exe",
+            |_| {
+                task_set = true;
+                true
+            },
+            |_| run_set = true,
+            || run_cleared = true,
+        );
+        assert!(!task_set && !run_set && !run_cleared, "disabled task with active Run key must touch neither task nor Run key");
 
         // 2. Enabled task pointing to a missing file when Task Scheduler refuses must fall back to Run key, not clear it.
         let (mut task_set, mut run_set, mut run_cleared) = (false, false, false);

@@ -398,6 +398,8 @@ pub struct App {
     pub ear: Option<os::speech::Ear>,
     /// That was all, and is sent once it is written down.
     pub send_heard: bool,
+    /// What was spoken was meant only for a question in a side thread, never for the main chat.
+    pub only_answer: bool,
     /// Whose keyboard it was before a panel took it.
     pub before: isize,
     active: bool,
@@ -606,6 +608,7 @@ impl App {
             visited: None,
             ear: None,
             send_heard: false,
+            only_answer: false,
             before: 0,
             passing: None,
             active: false,
@@ -1551,6 +1554,10 @@ impl App {
     }
     /// See what the window in front is typed into with, if anybody can see the answer.
     pub fn look_at_keyboard(&mut self) {
+        // With a second language Win + Space belongs to Windows again.
+        if keys::SPOTLIGHT.load(Relaxed) != self.spotlight_keys() {
+            self.take_keys();
+        }
         let on = self.st.cfg.status.keyboard != Shows::Never && self.st.cfg.status.names_keyboard(&keyboard::ids());
         let seen = on && self.visible && !self.game;
         let two_ways = self.st.keyboard.layouts.iter().any(|l| bar_core::keyboard::writes_two_ways(l.id));
@@ -2484,6 +2491,11 @@ impl App {
             self.volume_shown();
         }
     }
+    /// What opens the quick search now. 0: nothing does.
+    fn spotlight_keys(&self) -> u32 {
+        let on = !self.run.trial && !self.game;
+        self.st.cfg.spotlight.hotkey(os::keyboard::ids().len()).filter(|_| on).map_or(0, |h| h.pack())
+    }
     pub fn take_keys(&self) {
         let g = &self.st.cfg.general;
         let on = !self.run.trial && !self.game;
@@ -2501,13 +2513,13 @@ impl App {
         keys::SEARCH.store(g.search_key, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
         // A game has the whole keyboard.
-        let spotlight = self.st.cfg.spotlight.hotkey(os::keyboard::ids().len()).filter(|_| on);
-        keys::SPOTLIGHT.store(spotlight.map_or(0, |h| h.pack()), Relaxed);
-        let catch = on && self.st.catching.is_some();
+        let spotlight = self.spotlight_keys();
+        keys::SPOTLIGHT.store(spotlight, Relaxed);
+        let catch = on && self.st.cfg.spotlight.on && self.st.catching.is_some();
         keys::CATCH.store(catch, Relaxed);
         let locks = self.st.cfg.pill.changes;
         keys::LOCKS.store(on && locks, Relaxed);
-        if win_only || alt_tab || spotlight.is_some() || catch || on && (g.win_key || g.media_keys || clips || locks) {
+        if win_only || alt_tab || spotlight != 0 || catch || on && (g.win_key || g.media_keys || clips || locks) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -3926,6 +3938,9 @@ impl App {
             if let Some(p) = open {
                 self.open(p.what, Some(p.monitor), None);
             }
+        }
+        if !now.spotlight.on {
+            self.catch_keys(false);
         }
         let g = |c: &Config| {
             let g = &c.general;

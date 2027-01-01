@@ -287,6 +287,8 @@ pub struct Office {
     pub asks: Vec<Request>,
     /// Whose turn it is on the card, if somebody was chosen.
     pub chosen: Option<String>,
+    /// It was not the user who chose, it is only being written to.
+    pub held: bool,
     /// The request the next three are about.
     pub about: String,
     /// The answers to its first questions.
@@ -1746,6 +1748,20 @@ impl State {
         let full = || all.iter().find(|a| o.full(&a.id));
         chosen().or_else(waits).or_else(full).or(all.first()).copied()
     }
+    /// Keep the card on the agent shown now, so typing or speaking never goes to another one that asks meanwhile.
+    pub fn pin_mate(&mut self) {
+        let id = self.mate().map(|a| a.id.clone());
+        if id.is_some() && id != self.office.chosen {
+            (self.office.chosen, self.office.held) = (id, true);
+        }
+    }
+    /// Nothing is being written or said any more, so the card turns to whoever needs the user again.
+    pub fn free_mate(&mut self) {
+        let writes = self.office.hears.is_some() || !self.draft(Field::Ask).trim().is_empty();
+        if self.office.held && !writes {
+            (self.office.chosen, self.office.held) = (None, false);
+        }
+    }
     /// Which of the conversations with an agent is to be seen. Empty: the main one.
     pub fn thread<'a>(&'a self, a: &'a Agent) -> &'a str {
         self.office.thread.as_ref().filter(|t| t.0 == a.id).map_or(&a.thread, |t| &t.1)
@@ -1758,6 +1774,11 @@ impl State {
     /// there by mistake. An answer to a question finds its way from anywhere.
     pub fn only_read(&self, a: &Agent) -> bool {
         !self.thread(a).is_empty() && !self.office.asked(&a.id).next().is_some_and(|r| matches!(r.ask, Ask::Questions(_)))
+    }
+    /// Whether a plain message may go to the main conversation of `a`: never while reading another thread, and never if speech
+    /// was sent only to answer a question in one.
+    pub fn may_say(&self, in_panel: bool, a: &Agent, only_answer: bool) -> bool {
+        self.office.full(&a.id) && !only_answer && (!in_panel || !self.only_read(a))
     }
     /// What is looked for. Start finds everything, apart from files if they are not wanted.
     pub fn sources(&self) -> bar_core::config::Spotlight {

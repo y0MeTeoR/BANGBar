@@ -1110,7 +1110,7 @@ impl App {
                     o.measured.borrow_mut().clear();
                 }
                 let other = self.st.mate().is_some_and(|a| a.id != id);
-                self.st.office.chosen = Some(id);
+                (self.st.office.chosen, self.st.office.held) = (Some(id), false);
                 if other {
                     // What is half written or said was meant for that one.
                     self.stop_listening();
@@ -1175,7 +1175,11 @@ impl App {
     }
     /// The user has said everything.
     fn enough(&mut self, send: bool) {
-        self.send_heard |= send;
+        if send {
+            self.send_heard = true;
+            let side = self.panel() == Some(&What::Widget(Island::Agents)) && self.st.mate().is_some_and(|a| !self.st.thread(a).is_empty());
+            self.only_answer |= side;
+        }
         if let Some(e) = self.ear.as_ref().filter(|_| self.st.office.hears != Some(Hears::Enough)) {
             e.stop();
             self.st.office.hears = Some(Hears::Enough);
@@ -1185,13 +1189,16 @@ impl App {
     /// What was said is forgotten.
     pub fn stop_listening(&mut self) {
         jobs::SPEECH.next();
-        (self.ear, self.st.office.hears, self.send_heard) = (None, None, false);
+        (self.ear, self.st.office.hears, self.send_heard, self.only_answer) = (None, None, false, false);
         self.dirty |= topic::AGENTS;
     }
     /// The panel goes. What was to be sent still is.
     pub fn forget_speech(&mut self) {
         if !self.send_heard {
             self.stop_listening();
+            if self.st.field != Some(Field::Ask) {
+                self.st.free_mate();
+            }
         }
     }
     /// The next time the panel starts with the conversation where the agent has worked last.
@@ -1214,14 +1221,16 @@ impl App {
                 return;
             }
             Heard::Text(s) => {
-                let send = self.send_heard;
+                let (send, only_answer) = (self.send_heard, self.only_answer);
                 self.stop_listening();
                 // Something may have been typed before, or meanwhile.
                 let all = [self.st.draft(Field::Ask).trim(), s.trim()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
                 self.st.drafts.insert(Field::Ask, TextBox::new(&all));
                 self.dirty |= topic::EDIT;
                 if send {
+                    self.only_answer = only_answer;
                     self.submit(Field::Ask);
+                    self.only_answer = false;
                 }
                 return;
             }
@@ -1303,8 +1312,7 @@ impl App {
                     }
                     return;
                 }
-                let reads = self.panel() == Some(&What::Widget(Island::Agents)) && self.st.mate().is_some_and(|a| self.st.only_read(a));
-                if reads {
+                if !self.st.mate().is_some_and(|a| self.st.may_say(self.panel() == Some(&What::Widget(Island::Agents)), a, self.only_answer)) {
                     return;
                 }
                 let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros());
@@ -1312,7 +1320,7 @@ impl App {
                 jobs::say(&self.link, id.clone(), text.clone(), ours.clone());
                 self.st.office.said = Some(Said { id: ours, agent: id.clone(), name, text, reply: Reply::Waits });
                 // The card stays with it, whoever else has something to say meanwhile.
-                self.st.office.chosen = Some(id);
+                (self.st.office.chosen, self.st.office.held) = (Some(id), false);
                 clear(self);
                 self.dirty |= topic::AGENTS;
             }

@@ -741,6 +741,25 @@ mod tests {
         assert_eq!(on(&st), "a");
         st.office.chosen = Some("gone".into());
         assert_eq!(on(&st), "asks");
+        // Once the user starts writing or speaking to the shown agent, another one asking later must not take its place.
+        let mut st = state();
+        st.agents = Some(vec![agent("a", Phase::Idle, Maker::OpenBot), agent("b", Phase::Idle, Maker::OpenBot)]);
+        st.office.mates = vec![mate("a", true), mate("b", true)];
+        assert_eq!(on(&st), "a");
+        st.pin_mate();
+        st.agents.as_mut().unwrap()[1].phase = Phase::Question;
+        assert_eq!(on(&st), "a");
+        // What is half written keeps it there, nothing at all does not.
+        st.drafts.insert(Field::Ask, bar_core::edit::TextBox::new("Hi"));
+        st.free_mate();
+        assert_eq!(on(&st), "a");
+        st.drafts.clear();
+        st.free_mate();
+        assert_eq!(on(&st), "b");
+        st.office.chosen = Some("a".into());
+        st.pin_mate();
+        st.free_mate();
+        assert_eq!(on(&st), "a", "the user chose it");
     }
     /// The acts on the card in Home, or in the panel.
     fn acts(easel: &Easel, st: &State, whole: bool) -> Vec<Act> {
@@ -855,6 +874,10 @@ mod tests {
         st.office.thread = Some(("asks".into(), "gone".into()));
         assert!(st.office.hear(talk("", "In the main one"), Some("asks")));
         assert_eq!(st.thread(st.mate().unwrap()), "");
+        // Speech started to answer a question in a side thread never falls back to the main chat once the panel is closed.
+        let one = st.mate().unwrap();
+        assert!(st.may_say(false, one, false));
+        assert!(!st.may_say(false, one, true));
     }
     /// What can be copied out of the conversation.
     fn acts_alt(easel: &Easel, st: &State) -> Vec<String> {

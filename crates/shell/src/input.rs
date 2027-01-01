@@ -1299,7 +1299,12 @@ impl App {
         }
         self.cancel_ime();
         self.commit_field();
-        self.st.field = f;
+        let before = std::mem::replace(&mut self.st.field, f);
+        if f == Some(Field::Ask) {
+            self.st.pin_mate();
+        } else if before == Some(Field::Ask) {
+            self.st.free_mate();
+        }
         if let Some(f) = f {
             self.st.drafts.entry(f).or_default();
         } else if let Some(h) = self.keyboard.take() {

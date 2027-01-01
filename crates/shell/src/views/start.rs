@@ -438,7 +438,10 @@ fn found(ui: &mut Ui, mut a: Rect) {
         ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Search));
         return;
     }
-    for (i, h) in st.results.iter().take(ROWS).enumerate() {
+    // On a very low screen there is room for a few only, and the list follows the one that is chosen.
+    let room = ((a.h / ROW + 0.01) as usize).clamp(1, ROWS);
+    let first = (st.selected + 1).saturating_sub(room);
+    for (i, h) in st.results.iter().enumerate().take(ROWS).skip(first).take(room) {
         let r = a.cut_top(ROW);
         let q = r.inset(0.0, 1.5);
         if i == st.selected {
@@ -473,7 +476,7 @@ pub fn spotlight_size(st: &State, ctx: Ctx) -> (f32, f32) {
         _ if !searching(st) => 0.0,
         // Room for the words that there is nothing.
         0 => 130.0,
-        n => 8.0 + n as f32 * ROW,
+        n => 8.0 + n.min(((ctx.h - 2.0 * (EDGE + 12.0) - FIELD - 8.0) / ROW) as usize).max(1) as f32 * ROW,
     };
     (680.0f32.min(ctx.w - 24.0), 2.0 * EDGE + FIELD + list)
 }
@@ -576,7 +579,7 @@ mod tests {
     #[test]
     fn the_quick_search_fits_and_its_field_stays() {
         let mut st = state(Config::default());
-        for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (960.0, 540.0), (3440.0, 1440.0)] {
+        for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (960.0, 540.0), (731.0, 411.0), (3440.0, 1440.0)] {
             let ctx = Ctx { apps: 0, monitor: 0, w, h };
             (st.results, _) = (vec![], st.drafts.clear());
             let empty = spotlight_place(ctx, spotlight_size(&st, ctx));

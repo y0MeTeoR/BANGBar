@@ -304,14 +304,15 @@ impl Machine {
             _ => {}
         }
         let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
-        let pressed = Hotkey { win: self.win, ctrl, alt: self.alt, shift: self.shift, key: vk as u8 };
         // AltGr is Ctrl and Alt together, and types.
-        let chosen = on.spotlight != 0 && pressed.pack() == on.spotlight && !(ctrl && self.down[VK_RMENU.0 as usize]);
+        let altgr = ctrl && self.down[VK_RMENU.0 as usize];
+        let pressed = Hotkey { win: self.win, ctrl, alt: self.alt, shift: self.shift, key: vk as u8 };
+        let chosen = on.spotlight != 0 && pressed.pack() == on.spotlight && !altgr;
         if chosen || on.catch {
             // Neither Start nor the menu of a window opens when Win or Alt is let go.
             self.kept |= self.win;
             self.alt_kept |= self.alt && down;
-            let key = if on.catch { Key::Caught(pressed) } else { Key::Spotlight };
+            let key = if on.catch { Key::Caught(if altgr { Hotkey::default() } else { pressed }) } else { Key::Spotlight };
             return Verdict { swallow: true, mask: self.win && down && !was, key: (down && !was).then_some(key) };
         }
         // Together with another key they can be the shortcut of a program, and Windows takes them for the volume if nobody does.
@@ -659,6 +660,7 @@ pub fn stop() {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         SWITCHING.store(false, Relaxed);
+        CATCH.store(false, Relaxed);
     }
 }
 
@@ -697,6 +699,9 @@ mod tests {
         assert_eq!(run(&mut Machine::default(), &on, &[(LWIN, true), (LWIN, false)])[1].key, None, "Win alone is none, and does not open Start");
         let v = run(&mut Machine::default(), &on, &[(VK_LCONTROL.0, true), (ALT, true), (VK_F2.0, true)]);
         assert_eq!(v[2].key.map(|k| if let Key::Caught(h) = k { h.to_string() } else { String::new() }), Some("ctrl+alt+f2".into()));
+        // AltGr types and is never matched by Spotlight, so it must not be caught as a usable shortcut.
+        let v = run(&mut Machine::default(), &on, &[(VK_LCONTROL.0, true), (VK_RMENU.0, true), (0x45, true)]);
+        assert_eq!(v[2].key, Some(Key::Caught(Hotkey::default())));
     }
     const ALL: On = On {
         win_only: false,

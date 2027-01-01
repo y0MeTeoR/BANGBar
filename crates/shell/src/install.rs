@@ -132,9 +132,15 @@ fn stop(file: &Path) -> Done {
     Err(wrong(tr("Bar is still running")))
 }
 
+/// Whether two Windows paths refer to the same file regardless of drive/folder casing or slash direction.
+fn same_path(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    norm(a) == norm(b)
+}
+
 /// Whether this is the installed copy, and not one that runs from where it was downloaded to.
 pub fn installed() -> bool {
-    exe() == home().join("bar.exe")
+    same_path(&exe(), &home().join("bar.exe"))
 }
 /// Install from inside the running program. A second process does it, as this one has to leave for the installed copy.
 pub fn begin() -> Done {
@@ -145,7 +151,7 @@ pub fn install() -> Done {
     // Shortcuts are written by a COM object.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
     let (from, to) = (exe(), home().join("bar.exe"));
-    if from != to {
+    if !same_path(&from, &to) {
         stop(&to)?;
         std::fs::create_dir_all(home()).map_err(wrong)?;
         std::fs::copy(&from, &to).map_err(wrong)?;
@@ -166,7 +172,7 @@ pub fn install() -> Done {
     for (k, v) in [("EstimatedSize", size), ("NoModify", 1), ("NoRepair", 1)] {
         util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, k, v)?;
     }
-    if from != to {
+    if !same_path(&from, &to) {
         // From now on Windows starts the installed copy, not the downloaded one.
         if autostart() {
             start_with_windows(&to)?;
@@ -181,7 +187,7 @@ pub fn install() -> Done {
 /// After an update: *Installed apps* in Windows should show the version that is there now.
 pub fn refresh() {
     let to = home().join("bar.exe");
-    if exe() != to || util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_none() {
+    if !same_path(&exe(), &to) || util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_none() {
         return;
     }
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
@@ -218,7 +224,7 @@ pub fn uninstall() -> Done {
         bar_core::store::forget(&util::data_dir());
     }
     ask(tr("Bar has been removed."), MB_OK | MB_ICONINFORMATION);
-    if exe() == to {
+    if same_path(&exe(), &to) {
         // A running program cannot delete itself, so a command does it a moment later:
         // this one file, and its folder if nothing else is in it.
         let line = format!("/C ping -n 4 127.0.0.1 >nul & del /q \"{}\" & rmdir \"{}\"", to.display(), home().display());
@@ -382,8 +388,15 @@ pub fn claude_line() {
 
 #[cfg(test)]
 mod tests {
-    use super::{copy, mend_with, starts};
+    use super::{copy, mend_with, same_path, starts};
     use std::path::Path;
+
+    #[test]
+    fn installed_path_comparison_is_case_insensitive_on_windows() {
+        assert!(same_path(Path::new(r"C:\Users\Élodie\AppData\Local\Programs\Bar\bar.exe"), Path::new(r"c:\users\élodie\AppData\Local\Programs\Bar\Bar.exe")));
+        assert!(same_path(Path::new(r"C:/Users/O'Connor & Co/Programs/Bar/bar.exe"), Path::new(r"C:\Users\O'Connor & Co\Programs\Bar\bar.exe")));
+        assert!(!same_path(Path::new(r"C:\Downloads\bar.exe"), Path::new(r"C:\Users\A\AppData\Local\Programs\Bar\bar.exe")));
+    }
 
     #[test]
     fn mend_autostart_respects_disabled_task_and_falls_back_to_run_key() {

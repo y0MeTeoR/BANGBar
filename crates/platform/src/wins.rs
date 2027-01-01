@@ -615,7 +615,9 @@ fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT,
     ) {
         return false;
     }
-    if r.left > q.left || r.top > q.top || r.right < q.right || r.bottom < q.bottom {
+    // Chrome, and what is made with it, gives up the last line while another window on that screen has the keyboard.
+    let line = class.starts_with("Chrome_WidgetWin") as i32;
+    if r.left > q.left || r.top > q.top || r.right < q.right || r.bottom < q.bottom - line {
         return false;
     }
     // Programs that draw their own title bar clear `WS_CAPTION`, or resize to `rcWork` without
@@ -1146,6 +1148,16 @@ mod tests {
         assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_THICKFRAME, false, screen, screen, || false));
         assert!(!is_fullscreen_window("IslandWindow", WS_POPUP, false, screen, screen, || false));
         assert!(!is_fullscreen_window("Windows.UI.Core.CoreWindow", WS_POPUP, false, screen, screen, || false));
+    }
+    #[test]
+    fn a_browser_stays_in_full_screen_while_something_else_has_the_keyboard() {
+        let screen = RECT { left: 0, top: 0, right: 2560, bottom: 1440 };
+        let less = |n| RECT { bottom: screen.bottom - n, ..screen };
+        let full = |class, style, r| is_fullscreen_window(class, style, false, r, screen, || false);
+        assert!(full("Chrome_WidgetWin_1", WS_POPUP, less(1)));
+        assert!(!full("Chrome_WidgetWin_1", WS_POPUP, less(2)));
+        assert!(!full("Chrome_WidgetWin_1", WS_CAPTION | WS_THICKFRAME, less(1)), "a window that is only large");
+        assert!(!full("UnityWndClass", WS_POPUP, less(1)));
     }
     #[test]
     fn a_game_that_keeps_its_frame_is_full_screen_when_windows_says_so() {

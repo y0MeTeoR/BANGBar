@@ -651,6 +651,10 @@ impl App {
         self.end_peek();
         self.show_focus(None);
         let hit = self.screens[n].hit(&self.st, x, y);
+        let keys = hit.and_then(|(slot, place)| self.screens[n].spot(slot, place?)).is_some_and(|(s, _)| matches!(s.act, Act::CatchKeys));
+        if !keys {
+            self.catch_keys(false);
+        }
         if let Some(menu) = self.shown.menu.as_ref().filter(|_| !matches!(hit, Some((Slot::Menu, _)))) {
             let open = match &menu.what {
                 What::Menu(Menu::App(id)) => Some(id.as_str()),
@@ -735,7 +739,7 @@ impl App {
             self.resume_tray_input(h);
         }
         // Using a panel that opened by itself makes it stay, and gives it the keyboard.
-        if self.soft && button == Button::Left && matches!(spot.act, Act::Field(_) | Act::Crew(Deed::Speak)) {
+        if button == Button::Left && matches!(spot.act, Act::Field(_) | Act::Crew(Deed::Speak)) && (self.soft || wins::foreground() != h) {
             self.keep_open(h);
         }
         // Back from another window to one of ours that stayed open.

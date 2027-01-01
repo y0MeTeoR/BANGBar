@@ -498,14 +498,24 @@ fn for_dialogs() {
 /// Bring a window to the front and give it the keyboard.
 pub fn foreground(w: HWND) {
     unsafe {
-        // Windows grants the right to do so to whoever sent the last input. While some games run it takes no input from
-        // programs; then only the way Alt+Tab goes is open.
-        let nothing = [INPUT { r#type: INPUT_MOUSE, ..Default::default() }];
-        if SendInput(&nothing, size_of::<INPUT>() as i32) == 1 {
-            let _ = SetForegroundWindow(w);
-        } else if !SetForegroundWindow(w).as_bool() {
-            SwitchToThisWindow(w, true);
+        // Windows grants the right to do so to whoever sent the last input. Between ours and the question the user may have
+        // typed on, and then the keys would go to the window behind for good: so it is asked again.
+        for n in 0..10 {
+            if n > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(4));
+            }
+            let nothing = [INPUT { r#type: INPUT_MOUSE, ..Default::default() }];
+            let sent = SendInput(&nothing, size_of::<INPUT>() as i32) == 1;
+            if SetForegroundWindow(w).as_bool() {
+                return;
+            }
+            // While some games run Windows takes no input from programs.
+            if !sent {
+                break;
+            }
         }
+        // The way Alt+Tab goes is still open.
+        SwitchToThisWindow(w, true);
     }
 }
 

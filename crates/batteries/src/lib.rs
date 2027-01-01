@@ -30,3 +30,22 @@ pub fn list() -> String {
 pub fn end() {
     unsafe { bar_batteries_end() }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::CStr;
+
+    extern "C" {
+        fn bar_batteries_run_policy_tests(err: *mut std::ffi::c_char, err_len: usize) -> std::ffi::c_int;
+    }
+
+    #[test]
+    fn bridge_policy_handles_grace_expiry_unplug_ghosts_and_retry() {
+        let mut buf = [0u8; 256];
+        let rc = unsafe { bar_batteries_run_policy_tests(buf.as_mut_ptr() as *mut std::ffi::c_char, buf.len()) };
+        if rc != 0 {
+            let msg = unsafe { CStr::from_ptr(buf.as_ptr() as *const std::ffi::c_char) }.to_string_lossy();
+            panic!("bridge_policy test failed: {msg}");
+        }
+    }
+}

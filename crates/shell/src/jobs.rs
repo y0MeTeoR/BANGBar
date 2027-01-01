@@ -590,8 +590,8 @@ pub struct Desk {
     pub talk: Option<Talk>,
 }
 /// `all`: asks every agent of OpenBot what it waits for. Otherwise only those that say they do. `with`: reads the conversation with
-/// this one.
-pub fn agents(link: &Link, by: Maker, all: bool, with: Option<String>) {
+/// this one, in this thread.
+pub fn agents(link: &Link, by: Maker, all: bool, with: Option<(String, String)>) {
     let link = link.clone();
     thread("agents", move || {
         let mut desk = Desk::default();
@@ -601,7 +601,7 @@ pub fn agents(link: &Link, by: Maker, all: bool, with: Option<String>) {
             Maker::Copilot => os::copilot::root().map(|r| os::copilot::read(&r)).map_or((None, vec![]), |(all, files)| (Some(all), files)),
             Maker::OpenBot => (
                 os::openbot::root().and_then(|r| {
-                    desk.talk = with.and_then(|id| os::openbot::talk(&r, &id));
+                    desk.talk = with.and_then(|(id, thread)| os::openbot::talk(&r, &id, &thread));
                     openbot(&r, all, &mut desk)
                 }),
                 vec![],

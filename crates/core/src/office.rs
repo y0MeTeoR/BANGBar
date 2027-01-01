@@ -74,9 +74,22 @@ pub enum Reply {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Talk {
     pub agent: String,
+    /// Which of the conversations with it this is. Empty: the main one.
+    pub thread: String,
+    /// All of them, the main one first, and then the latest.
+    pub threads: Vec<Thread>,
     pub lines: Vec<Line>,
     /// What the agent says it is doing, while it works on an answer.
     pub now: String,
+}
+/// One of the conversations with an agent. The main one has neither a name nor a title.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Thread {
+    pub id: String,
+    pub title: String,
+    /// When something last began there, as Unix seconds.
+    pub at: i64,
+    pub works: bool,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Line {
@@ -87,9 +100,10 @@ pub struct Line {
     /// As Unix seconds.
     pub at: i64,
 }
-/// The address that shows the conversation with an agent in OpenBot. `local` is the OpenBot of this PC.
-pub fn link(agent: &str) -> String {
-    format!("openbot://chat/local/{}", segment(agent))
+/// The address that shows a conversation with an agent in OpenBot. `local` is the OpenBot of this PC.
+pub fn link(agent: &str, thread: &str) -> String {
+    let of = |t: &str| if t.is_empty() { String::new() } else { format!("?thread={}", segment(t)) };
+    format!("openbot://chat/local/{}{}", segment(agent), of(thread))
 }
 
 fn text(v: &Value, k: &str) -> String {

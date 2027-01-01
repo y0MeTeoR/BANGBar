@@ -1,8 +1,8 @@
-//! The agents of OpenBot, from the database it keeps on this computer. Nothing is written there, and no message is read.
+//! The agents of OpenBot, from the database it keeps on this computer. Nothing is written there.
 use crate::image::{self, Pixels};
 use crate::sqlite::Db;
 use bar_core::agents::{Agent, Maker, Phase};
-use bar_core::office::{self, Line, Mate, Reply, Request, Talk};
+use bar_core::office::{self, Line, Mate, Reply, Request, Talk, Thread};
 use std::ffi::CString;
 use std::path::{Path, PathBuf};
 
@@ -26,7 +26,8 @@ SELECT a.agent_id, json_extract(a.agent_json, '$.name'), json_extract(a.agent_js
     SELECT 1 FROM projection_thread_activities p
     WHERE p.thread_id = t.thread AND p.activity_type = 'prompt.requested' AND json_extract(p.payload_json, '$.turnId') = t.turn
       AND NOT EXISTS (SELECT 1 FROM projection_thread_activities q WHERE q.thread_id = t.thread AND q.activity_type = 'prompt.resolved'
-        AND json_extract(q.payload_json, '$.requestId') = json_extract(p.payload_json, '$.requestId'))) END
+        AND json_extract(q.payload_json, '$.requestId') = json_extract(p.payload_json, '$.requestId'))) END,
+  CASE WHEN t.thread <> a.thread_id THEN t.thread END
 FROM projection_agents a LEFT JOIN turns t ON t.agent = a.agent_id AND t.nth = 1 ORDER BY a.sort_order";
 /// `None` when there is no such database, or one of a version this does not understand.
 pub fn read(root: &Path) -> Option<Vec<Agent>> {
@@ -41,7 +42,7 @@ pub fn runs(root: &Path) -> bool {
 fn agents(db: &Db, tables: &str, alive: bool) -> Option<Vec<Agent>> {
     let rows = db.rows(&CString::new(format!("WITH {tables}{AGENTS}")).ok()?, 0)?;
     let agent = |v: Vec<String>| {
-        let [id, title, hue, model, run, status, at, project, asks] = <[String; 9]>::try_from(v).ok()?;
+        let [id, title, hue, model, run, status, at, project, asks, thread] = <[String; 10]>::try_from(v).ok()?;
         let phase = match status.as_str() {
             "running" if !alive => Phase::Idle,
             "running" if asks == "1" => Phase::Question,
@@ -50,31 +51,52 @@ fn agents(db: &Db, tables: &str, alive: bool) -> Option<Vec<Agent>> {
             "failed" => Phase::Failed,
             _ => Phase::Idle,
         };
-        Some(Agent { id, title, project, run, phase, by: Maker::OpenBot, model, since: at.parse().unwrap_or(0), hue: hue.parse().ok(), within: vec![] })
+        Some(Agent { id, title, project, thread, run, phase, by: Maker::OpenBot, model, since: at.parse().unwrap_or(0), hue: hue.parse().ok(), within: vec![] })
     };
     rows.into_iter().map(agent).collect()
 }
 
 /// What the user and the agent have said to each other, the oldest first. What the agent says to itself on the way is left out.
 const TALK: &str = "
-thread AS (SELECT m.* FROM projection_thread_messages m JOIN projection_agents a ON a.thread_id = m.thread_id WHERE a.agent_id = '{}'),
+thread AS (SELECT * FROM projection_thread_messages WHERE thread_id = {}),
 said AS (SELECT * FROM thread WHERE author = 'user' AND item_type IS NULL
   OR author = 'assistant' AND COALESCE(item_type, 'final_answer') IN ('final_answer', 'agentMessage', 'question_prompt') ORDER BY ordinal DESC LIMIT 24),
 now AS (SELECT * FROM thread WHERE item_type = 'commentary' AND ordinal > COALESCE((SELECT MAX(ordinal) FROM said), -1) ORDER BY ordinal DESC LIMIT 1)
 SELECT ordinal, message_id, author, strftime('%s', created_at), json_extract(message_json, '$.text') FROM said
 UNION ALL SELECT ordinal, message_id, 'now', strftime('%s', created_at), json_extract(message_json, '$.text') FROM now ORDER BY 1";
 
-/// The conversation with an agent; only when somebody wants to see it.
-pub fn talk(root: &Path, agent: &str) -> Option<Talk> {
-    talk_in(&Db::open(&database(root))?, "", agent)
+/// The conversations with an agent. Those a routine or a workflow has with it are left out, as nobody talks there.
+const THREADS: &str = "
+own AS (SELECT thread_id AS thread, '' AS id, '' AS title FROM projection_agents WHERE agent_id = '{}'
+  UNION ALL SELECT thread_id, thread_id, title FROM projection_agent_threads
+  WHERE agent_id = '{}' AND archived_at IS NULL AND routine_id IS NULL AND workflow_id IS NULL AND thread_id NOT IN (SELECT thread_id FROM projection_agents)),
+seen AS (SELECT o.id, o.title, (SELECT strftime('%s', MAX(COALESCE(t.started_at, t.completed_at))) FROM projection_turns t WHERE t.thread_id = o.thread) AS at,
+  EXISTS (SELECT 1 FROM projection_turns t WHERE t.thread_id = o.thread AND t.status = 'running') AS works FROM own o)
+SELECT id, title, at, works FROM seen ORDER BY id <> '', works DESC, CAST(at AS INTEGER) DESC LIMIT 30";
+
+/// One of the conversations with an agent, the main one if there is no such `thread`; only when somebody wants to see it.
+pub fn talk(root: &Path, agent: &str, thread: &str) -> Option<Talk> {
+    talk_in(&Db::open(&database(root))?, "", agent, thread)
 }
-fn talk_in(db: &Db, tables: &str, agent: &str) -> Option<Talk> {
-    // It becomes a part of the question to the database.
-    if !agent.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
+fn talk_in(db: &Db, tables: &str, agent: &str, thread: &str) -> Option<Talk> {
+    // They become a part of the question to the database.
+    if !agent.bytes().chain(thread.bytes()).all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
         return None;
     }
-    let rows = db.rows(&CString::new(format!("WITH {tables}{}", TALK.replace("{}", agent))).ok()?, 0)?;
-    let mut talk = Talk { agent: agent.into(), ..Default::default() };
+    let ask = |q: &str, of: &str| db.rows(&CString::new(format!("WITH {tables}{}", q.replace("{}", of))).ok()?, 0);
+    let known = |v: Vec<String>| {
+        let [id, title, at, works] = <[String; 4]>::try_from(v).ok()?;
+        Some(Thread { id, title: title.trim().into(), at: at.parse().unwrap_or(0), works: works == "1" })
+    };
+    // An OpenBot that does not know of any has the main one.
+    let threads: Vec<Thread> = ask(THREADS, agent).unwrap_or_default().into_iter().filter_map(known).collect();
+    let thread = if threads.iter().any(|t| t.id == thread) { thread } else { "" };
+    let of = match thread {
+        "" => format!("(SELECT thread_id FROM projection_agents WHERE agent_id = '{agent}')"),
+        t => format!("'{t}'"),
+    };
+    let rows = ask(TALK, &of)?;
+    let mut talk = Talk { agent: agent.into(), thread: thread.into(), threads, ..Default::default() };
     for v in rows {
         let [_, id, author, at, text] = <[String; 5]>::try_from(v).ok()?;
         // Nobody reads more than that in a small panel.
@@ -177,6 +199,7 @@ projection_thread_activities(thread_id, activity_type, payload_json) AS (VALUES
         let told: Vec<_> = v.iter().map(|a| (a.title.as_str(), a.phase, a.project.as_str(), a.since)).collect();
         // What still goes on counts more than what ended later. Somebody who has never worked is there, too.
         assert_eq!(told, [("Bob", Phase::Question, "", 1798797600), ("Ada", Phase::Working, "Side job", 1798797600), ("Cy", Phase::Idle, "", 0), ("Di", Phase::Failed, "", 1798804801)]);
+        assert_eq!([v[0].thread.as_str(), v[1].thread.as_str()], ["", "ta2"]);
         assert_eq!((v[0].hue, v[1].hue), (None, Some(30)));
         let v = agents(&db, TABLES, false).unwrap();
         assert!(v[0].phase == Phase::Idle && v[1].phase == Phase::Idle, "OpenBot was closed in the middle of it");
@@ -186,6 +209,10 @@ projection_thread_activities(thread_id, activity_type, payload_json) AS (VALUES
         let db = Db::open(Path::new(":memory:")).unwrap();
         let tables = r#"
 projection_agents(agent_id, thread_id) AS (VALUES ('a', 'ta'), ('b', 'tb')),
+projection_agent_threads(thread_id, agent_id, title, archived_at, routine_id, workflow_id) AS (VALUES ('ta2', 'a', 'Side job', NULL, NULL, NULL), ('ta3', 'a', 'Later one', NULL, NULL, NULL),
+  ('ta4', 'a', 'Put away', '2027-01-01T10:00:00.000Z', NULL, NULL), ('ta5', 'a', 'Every morning', NULL, 'r', NULL), ('tb2', 'b', 'Of Bob', NULL, NULL, NULL)),
+projection_turns(thread_id, status, started_at, completed_at) AS (VALUES ('ta', 'completed', '2027-01-01T10:00:00.000Z', NULL), ('ta2', 'running', '2027-01-01T09:00:00.000Z', NULL),
+  ('ta3', 'completed', '2027-01-01T10:00:00.000Z', NULL)),
 projection_thread_messages(thread_id, message_id, ordinal, author, item_type, created_at, message_json) AS (VALUES
   ('ta', '1', 1, 'user', 'agent_welcome', '2027-01-01T10:00:00.000Z', '{"text":"You are new"}'),
   ('ta', '2', 2, 'user', NULL, '2027-01-01T10:00:00.000Z', '{"text":"Hi"}'),
@@ -193,12 +220,24 @@ projection_thread_messages(thread_id, message_id, ordinal, author, item_type, cr
   ('ta', '4', 4, 'assistant', 'final_answer', '2027-01-01T10:00:02.000Z', '{"text":"**Hello**"}'),
   ('ta', '5', 5, 'system', 'memory-changes', '2027-01-01T10:00:02.000Z', '{"text":"kept"}'),
   ('tb', '6', 6, 'user', NULL, '2027-01-01T10:00:03.000Z', '{"text":"Not for you"}'),
+  ('ta2', '8', 8, 'user', NULL, '2027-01-01T10:00:03.000Z', '{"text":"Besides"}'),
   ('ta', '7', 7, 'assistant', 'commentary', '2027-01-01T10:00:04.000Z', '{"text":"Looking further"}')),"#;
-        let t = talk_in(&db, tables, "a").unwrap();
+        let t = talk_in(&db, tables, "a", "").unwrap();
         assert_eq!(t.lines.iter().map(|l| (l.mine, l.text.as_str(), l.at)).collect::<Vec<_>>(), [(true, "Hi", 1798797600), (false, "Hello", 1798797602)]);
         assert_eq!(t.now, "Looking further");
-        assert_eq!(talk_in(&db, tables, "nobody").unwrap().lines, []);
-        assert!(talk_in(&db, tables, "a' OR 1=1 --").is_none());
+        let all: Vec<_> = t.threads.iter().map(|t| (t.id.as_str(), t.title.as_str(), t.at, t.works)).collect();
+        assert_eq!(all, [("", "", 1798797600, false), ("ta2", "Side job", 1798794000, true), ("ta3", "Later one", 1798797600, false)]);
+        let of = |agent, thread| talk_in(&db, tables, agent, thread).map(|t| (t.thread, t.lines.into_iter().map(|l| l.text).collect::<Vec<_>>().join(" / ")));
+        assert_eq!(of("a", "ta2"), Some(("ta2".into(), "Besides".into())));
+        assert_eq!(of("a", "ta3"), Some(("ta3".into(), "".into())));
+        for other in ["tb2", "tb", "ta4", "gone"] {
+            assert_eq!(of("a", other), Some(("".into(), "Hi / Hello".into())), "{other} is not one of them");
+        }
+        assert_eq!(of("nobody", ""), Some(Default::default()));
+        assert!(of("a' OR 1=1 --", "").is_none() && of("a", "ta' OR 1=1 --").is_none());
+        // One that keeps no such list still has the main conversation.
+        let old = tables.replace("projection_agent_threads", "something_else");
+        assert_eq!(talk_in(&db, &old, "a", "ta2").map(|t| (t.threads.len(), t.lines.len())), Some((0, 2)));
     }
     #[test]
     fn a_database_of_another_kind_is_none() {

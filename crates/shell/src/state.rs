@@ -245,6 +245,10 @@ pub enum Deed {
     Choose(String),
     /// Show the conversation with it. Twice in a row: in its own program.
     Visit(String),
+    /// Show this one of the conversations with it. Empty: the main one.
+    Thread(String),
+    /// Show all of them, or no longer.
+    Threads,
     /// One of the answers that it offers.
     Take {
         request: String,
@@ -296,6 +300,10 @@ pub struct Office {
     pub said: Option<Said>,
     /// The conversation with the one in the panel.
     pub talk: Option<Talk>,
+    /// An agent, and which of the conversations with it is to be seen. Otherwise it is the one where it has worked last.
+    pub thread: Option<(String, String)>,
+    /// All of them are shown, to choose from.
+    pub threads: bool,
     /// The width and height of what was said, as measuring it takes long: by its id and the width there is.
     pub measured: RefCell<HashMap<(String, u32), (f32, f32)>>,
     /// The user is speaking.
@@ -352,6 +360,20 @@ impl Office {
     /// Whether one can write to it and answer it from here.
     pub fn full(&self, id: &str) -> bool {
         self.mate(id).is_some_and(|m| m.full)
+    }
+    /// Takes a conversation with `mate`, who is in the panel, as it is now. `true` if that is something new. The one that is shown
+    /// stays the same then, wherever the agent goes on.
+    pub fn hear(&mut self, t: Talk, mate: Option<&str>) -> bool {
+        let wants = self.thread.as_ref().filter(|w| w.0 == t.agent && w.1 != t.thread);
+        // Another one has been chosen since it was asked for.
+        let late = wants.is_some_and(|w| t.threads.iter().any(|o| o.id == w.1));
+        if late || mate != Some(&t.agent) {
+            return false;
+        }
+        let at = Some((t.agent.clone(), t.thread.clone()));
+        let new = self.thread != at || self.talk.as_ref() != Some(&t);
+        (self.thread, self.talk) = (at, Some(t));
+        new
     }
     /// What an agent waits for.
     pub fn asked<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a Request> {
@@ -1713,6 +1735,19 @@ impl State {
         let waits = || all.iter().find(|a| a.phase.waits());
         let full = || all.iter().find(|a| o.full(&a.id));
         chosen().or_else(waits).or_else(full).or(all.first()).copied()
+    }
+    /// Which of the conversations with an agent is to be seen. Empty: the main one.
+    pub fn thread<'a>(&'a self, a: &'a Agent) -> &'a str {
+        self.office.thread.as_ref().filter(|t| t.0 == a.id).map_or(&a.thread, |t| &t.1)
+    }
+    /// What is known of that conversation.
+    pub fn talk(&self, a: &Agent) -> Option<&Talk> {
+        self.office.talk.as_ref().filter(|t| t.agent == a.id && t.thread == self.thread(a))
+    }
+    /// A thread of an agent can be read here, but OpenBot takes what is written only for the main conversation. Nothing may end up
+    /// there by mistake. An answer to a question finds its way from anywhere.
+    pub fn only_read(&self, a: &Agent) -> bool {
+        !self.thread(a).is_empty() && !self.office.asked(&a.id).next().is_some_and(|r| matches!(r.ask, Ask::Questions(_)))
     }
     /// What an app wears on its icon: the picture of its first window that has one, or else its number.
     pub fn badge(&self, t: &Task) -> Option<Badge> {

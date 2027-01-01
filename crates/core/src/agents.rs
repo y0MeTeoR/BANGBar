@@ -79,6 +79,8 @@ pub struct Agent {
     pub id: String,
     pub title: String,
     pub project: String,
+    /// For an agent that has several conversations: the one it has worked in last, if that is not the main one.
+    pub thread: String,
     pub run: String,
     pub phase: Phase,
     pub by: Maker,

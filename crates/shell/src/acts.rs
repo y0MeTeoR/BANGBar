@@ -417,7 +417,8 @@ impl App {
                 let session = self.st.agents.iter().flatten().find(|a| a.id == id && a.by != Maker::T3);
                 let shows = self.st.app_by(Maker::OpenCode).filter(|_| session.is_some_and(|a| a.by == Maker::OpenCode));
                 if session.is_some_and(|a| a.by == Maker::OpenBot) {
-                    self.act(Act::Url(bar_core::office::link(&id)), at);
+                    let thread = session.map_or(String::new(), |a| self.st.thread(a).to_string());
+                    self.act(Act::Url(bar_core::office::link(&id, &thread)), at);
                 } else if let Some(app) = shows {
                     self.act(Act::Url(bar_platform::opencode::link(&app.name, &id)), at);
                 } else if let Some(a) = session {
@@ -1085,7 +1086,18 @@ impl App {
                     self.stop_listening();
                     self.set_field(None);
                     self.st.drafts.remove(&Field::Ask);
+                    (self.st.office.thread, self.st.office.threads) = (None, false);
                 }
+                self.look_again(0);
+            }
+            Deed::Threads => o.threads = !o.threads,
+            Deed::Thread(thread) => {
+                o.threads = false;
+                let Some(id) = self.st.mate().map(|a| a.id.clone()) else { return };
+                // What is written stays for the main one, which is where it goes.
+                self.stop_listening();
+                self.set_field(None);
+                self.st.office.thread = Some((id, thread));
                 self.look_again(0);
             }
             Deed::Speak if self.ear.is_some() => self.enough(false),
@@ -1151,6 +1163,13 @@ impl App {
         if !self.send_heard {
             self.stop_listening();
         }
+    }
+    /// The next time the panel starts with the conversation where the agent has worked last.
+    pub fn forget_thread(&mut self) {
+        let last = self.st.mate().map(|a| (a.id.clone(), a.thread.clone()));
+        let o = &mut self.st.office;
+        (o.thread, o.threads) = (None, false);
+        o.talk = o.talk.take().filter(|t| last.is_some_and(|l| l == (t.agent.clone(), t.thread.clone())));
     }
     pub fn heard(&mut self, h: Heard) {
         let trouble = match h {
@@ -1252,6 +1271,10 @@ impl App {
                     if self.give(&r, Some(text)) {
                         clear(self);
                     }
+                    return;
+                }
+                let reads = self.panel() == Some(&What::Widget(Island::Agents)) && self.st.mate().is_some_and(|a| self.st.only_read(a));
+                if reads {
                     return;
                 }
                 let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros());

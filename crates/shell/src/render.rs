@@ -16,7 +16,7 @@ use bar_core::feeds::{Day, Hour, Sky, Town, Weather};
 use bar_core::i18n::tr;
 use bar_core::ics::Event;
 use bar_core::layout::Seat;
-use bar_core::office::{self, Ask, Choice, Line, Mate, Question, Reply, Request, Talk, Wish};
+use bar_core::office::{self, Ask, Choice, Line, Mate, Question, Reply, Request, Talk, Thread, Wish};
 use bar_core::release::{Note, Release, Version};
 use bar_core::removal::{Entry, Remove};
 use bar_core::stash::{Picture, Sort, StashKind};
@@ -146,8 +146,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     Some(vec![match name {
         "bar" => return Some(vec![]),
         // The panel of the agents, its page in the settings, and the bar with their island.
-        "crew" | "crew-ask" | "crew-allow" | "crew-reply" | "crew-off" | "crew-now" | "crew-speak" | "home-crew" | "home-crew-ask" | "home-crew-allow" | "home-crew-reply" | "home-crew-off"
-        | "crew-settings" | "bar-crew" | "bar-crew-busy" => {
+        "crew" | "crew-ask" | "crew-allow" | "crew-reply" | "crew-off" | "crew-now" | "crew-speak" | "crew-thread" | "crew-threads" | "home-crew" | "home-crew-ask" | "home-crew-allow"
+        | "home-crew-reply" | "home-crew-off" | "crew-settings" | "bar-crew" | "bar-crew-busy" => {
             crew(st);
             desk(st, name.rsplit('-').next().unwrap_or_default());
             match name {
@@ -863,9 +863,16 @@ fn desk(st: &mut State, what: &str) {
             agent: "Writer".into(),
             lines: fixes,
             now: "I am reading what has changed since the last version, and sort it by what people will notice first when they open it, then by what was fixed".into(),
+            ..Default::default()
         },
         _ => Talk { agent: "Bug Fixer".into(), lines: fixes, ..Default::default() },
     });
+    if let (Some(t), "thread" | "threads") = (&mut o.talk, what) {
+        let one = |id: &str, title: &str, ago: i64, works| Thread { id: id.into(), title: title.into(), at: now - ago, works };
+        t.thread = "1".into();
+        t.threads = vec![one("", "", 90_000, false), one("1", "Two bugs from this morning", 480, true), one("2", "What is left for the next version, and who takes care of it", 200_000, false)];
+        (o.thread, o.threads) = (Some(("Bug Fixer".into(), "1".into())), what == "threads");
+    }
     match what {
         "off" | "speak" => o.chosen = Some("Bug Fixer".into()),
         "now" => o.chosen = Some("Writer".into()),

@@ -9,7 +9,7 @@ use bar_core::agents::{Agent, Maker, Phase};
 use bar_core::color::{Color, Palette};
 use bar_core::config::Island;
 use bar_core::i18n::{span, tr};
-use bar_core::office::{self, Ask, Reply, Request};
+use bar_core::office::{self, Ask, Reply, Request, Thread};
 use bar_core::{rect, Rect};
 
 const W: f32 = 420.0;
@@ -21,6 +21,9 @@ const EDGE: f32 = 12.0;
 const ROW: f32 = 54.0;
 const LINE: f32 = 26.0;
 const FOOT: f32 = 38.0;
+/// What names the conversation that is shown, and one of them in the list.
+const SWITCH: f32 = 34.0;
+const CHOICE: f32 = 46.0;
 const GAP: f32 = 8.0;
 /// More do not fit next to each other on the card. Who waits or works comes first.
 const ABREAST: usize = 9;
@@ -339,7 +342,8 @@ fn pieces<'a>(st: &'a State, sh: &Shared, w: f32) -> Vec<Piece<'a>> {
         Piece::Bubble { text, mine, w: (tw.ceil() + 2.0 * EDGE + 1.0).min(most), h: th.ceil() + 16.0 }
     };
     let mut out = vec![];
-    let lines = o.talk.iter().filter(|t| t.agent == one.id).flat_map(|t| &t.lines);
+    let talk = st.talk(one);
+    let lines = talk.iter().flat_map(|t| &t.lines);
     let mut last = 0;
     for l in lines.clone() {
         if l.at - last > 3600 {
@@ -351,7 +355,7 @@ fn pieces<'a>(st: &'a State, sh: &Shared, w: f32) -> Vec<Piece<'a>> {
     // What was sent from here, until it is in the list.
     let listed = |t: &str, mine| lines.clone().any(|l| l.mine == mine && l.text == t);
     let mut waits = false;
-    if let Some(s) = o.said.as_ref().filter(|s| s.agent == one.id) {
+    if let Some(s) = o.said.as_ref().filter(|s| s.agent == one.id && st.thread(one).is_empty()) {
         let there = listed(&office::plain(&s.text), true);
         if !there {
             out.push(bubble(&s.id, Cow::Borrowed(&s.text), true));
@@ -379,8 +383,9 @@ fn pieces<'a>(st: &'a State, sh: &Shared, w: f32) -> Vec<Piece<'a>> {
         request(st, &mut pen, one, r, asks.len());
         out.push(Piece::Plate(pen.plate));
     } else {
-        // It can be at work on something else, in a thread of its own. Then there is nothing to wait for here.
-        let now = o.talk.iter().find(|t| t.agent == one.id && !t.now.is_empty() && (waits || one.phase == Phase::Working));
+        // It can be at work on something else, in another thread. Then there is nothing to wait for here.
+        let here = one.phase == Phase::Working && one.thread == st.thread(one);
+        let now = talk.filter(|t| !t.now.is_empty() && (waits || here));
         let now = now.map(|t| two_lines(sh, &t.now.replace('\n', " "), w - 8.0));
         out.extend(now.or_else(|| waits.then(|| tr("Waiting for the reply…").into())).map(Piece::Now));
     }
@@ -428,6 +433,8 @@ fn row(ui: &mut Ui, a: &mut Rect, whole: bool) {
     ui.icon_button(l.cut_right(24.0), g::WINDOW, &tr("Open {}").replace("{}", program(st, one)), Act::Agent(one.id.clone()));
     l.cut_right(6.0);
     let says = match one.project.as_str() {
+        // Its name is right below.
+        _ if one.by == Maker::OpenBot && one.thread == st.thread(one) && threads(st, one).len() > 1 => status(one, now),
         "" => status(one, now),
         p => format!("{} · {p}", status(one, now)),
     };
@@ -436,15 +443,72 @@ fn row(ui: &mut Ui, a: &mut Rect, whole: bool) {
     l.cut_left(8.0);
     ui.text(&says, l, 12.5, 400, state_colour(&c, one.phase).filter(|_| one.phase != Phase::Working).unwrap_or(c.dim));
 }
+/// The conversations with it, if they are known already.
+fn threads<'a>(st: &'a State, one: &Agent) -> &'a [Thread] {
+    st.office.talk.as_ref().filter(|t| t.agent == one.id).map_or(&[], |t| &t.threads)
+}
+fn thread_title(t: &Thread) -> &str {
+    match (t.id.as_str(), t.title.as_str()) {
+        ("", _) => tr("Main chat"),
+        (_, "") => tr("Thread without a title"),
+        (_, s) => s,
+    }
+}
+/// Which of the conversations is shown. A click lists them all.
+fn switch(ui: &mut Ui, r: Rect, all: &[Thread], on: &str) {
+    let (st, c) = (ui.st, ui.c);
+    let title = all.iter().find(|t| t.id == on).map_or("", thread_title);
+    ui.plate(r, 12.0, c.well);
+    let mut a = r.inset(EDGE, 0.0);
+    ui.p.icon(g::CHAT, a.cut_left(16.0), 13.0, c.dim);
+    a.cut_left(8.0);
+    ui.p.icon(if st.office.threads { g::UP } else { g::DOWN }, a.cut_right(14.0), 10.0, c.dim);
+    a.cut_right(6.0);
+    ui.right(&all.len().to_string(), a.cut_right(24.0), 12.0, 400, c.faint);
+    a.cut_right(6.0);
+    ui.text(title, a, 13.0, 600, c.text);
+    let s = ui.spot(r, title, 12.0, Act::Crew(Deed::Threads));
+    (s.detail, s.tip) = (tr("Threads").into(), Some(tr("Show the other threads").into()));
+}
+fn choices(ui: &mut Ui, a: &mut Rect, all: &[Thread], on: &str) {
+    let (st, c) = (ui.st, ui.c);
+    for t in all {
+        let r = a.cut_top(CHOICE);
+        let here = t.id == on;
+        if here {
+            ui.plate(r, 12.0, c.track);
+            ui.out.centre = Some(r);
+        }
+        let works = t.works && st.office.open;
+        let says = match t.at {
+            _ if works => doing(Phase::Working).to_string(),
+            0 => String::new(),
+            at => super::home::ago(st, at),
+        };
+        let mut i = r.inset(EDGE, 6.0);
+        if here {
+            ui.p.icon(g::CHECK, i.cut_right(16.0), 12.0, c.text);
+            i.cut_right(6.0);
+        }
+        let title = thread_title(t);
+        let first = if says.is_empty() { i } else { i.cut_top(19.0) };
+        ui.text(title, first, 13.0, if here { 600 } else { 400 }, c.text);
+        if !says.is_empty() {
+            ui.text(&says, i, 11.5, 400, if works { c.good } else { c.dim });
+        }
+        let s = ui.spot(r, title, 12.0, Act::Crew(Deed::Thread(t.id.clone())));
+        (s.role, s.detail) = (Role::Radio(here), says);
+    }
+}
 fn program<'a>(st: &'a State, a: &Agent) -> &'a str {
     st.app_by(a.by).map_or(a.by.name(), |p| p.name.as_str())
 }
-/// Where one writes to the one on the card, or why that does not work from here.
-fn foot(ui: &mut Ui, r: Rect) {
+/// Where one writes to the one on the card, or why that does not work from here. `reads`: this conversation can only be read.
+fn foot(ui: &mut Ui, r: Rect, reads: bool) {
     let (st, c) = (ui.st, ui.c);
     let Some(one) = st.mate() else { return };
     let o = &st.office;
-    if one.by == Maker::OpenBot && o.full(&one.id) {
+    if one.by == Maker::OpenBot && o.full(&one.id) && !reads {
         let hint = match o.asked(&one.id).next().map(|r| &r.ask) {
             Some(Ask::Questions(_)) => tr("Answer {}…"),
             _ => tr("Ask {}…"),
@@ -489,13 +553,14 @@ fn foot(ui: &mut Ui, r: Rect) {
     }
     let why = match one.by {
         Maker::OpenBot if !o.open => tr("OpenBot is closed").to_string(),
+        Maker::OpenBot if reads => tr("You can read this thread here and write in it in OpenBot").to_string(),
         Maker::OpenBot => tr("OpenBot does not let Bar write to {} yet").replace("{}", &one.title),
         _ => tr("Works in {}").replace("{}", program(st, one)),
     };
     let mut r = r;
     let (label, act) = match one.by {
         // What to do is the same for all of them, so it is said in one place.
-        Maker::OpenBot if o.open => (tr("Show me how"), Act::Open(What::Settings(Page::Ai))),
+        Maker::OpenBot if o.open && !reads => (tr("Show me how"), Act::Open(What::Settings(Page::Ai))),
         _ => (tr("Open"), Act::Agent(one.id.clone())),
     };
     let w = ui.p.measure(label, 13.0, 600) + 28.0;
@@ -525,7 +590,7 @@ pub fn card(ui: &mut Ui, r: Rect, whole: bool) {
         a.cut_top(GAP);
         let all = plates(ui.st, ui.p.shared(), a.w);
         paint(ui, &mut a, all);
-        foot(ui, rect(a.x, a.y, a.w, FOOT));
+        foot(ui, rect(a.x, a.y, a.w, FOOT), false);
     }
 }
 
@@ -548,21 +613,38 @@ pub fn draw(ui: &mut Ui) {
     }
     row(ui, &mut a, true);
     a.cut_top(GAP);
+    let st = ui.st;
+    let Some(one) = st.mate() else { return };
     let f = a.cut_bottom(FOOT);
-    foot(ui, f);
+    foot(ui, f, one.by == Maker::OpenBot && st.only_read(one));
     a.cut_bottom(GAP);
-    let Some(one) = ui.st.mate().filter(|_| a.h > 40.0) else { return };
+    let several = threads(st, one);
+    if several.len() > 1 {
+        switch(ui, a.cut_top(SWITCH), several, st.thread(one));
+        a.cut_top(GAP);
+        if st.office.threads {
+            ui.out.body = Some((a, several.len() as f32 * CHOICE));
+            return;
+        }
+    }
+    if a.h <= 40.0 {
+        return;
+    }
     let all = pieces(ui.st, ui.p.shared(), a.w);
     if !all.is_empty() {
         ui.out.body = Some((a, all.iter().map(|p| p.height() + GAP).sum::<f32>() - GAP));
     } else if one.by != Maker::OpenBot {
         ui.empty(a, g::ROBOT, &one.title, &tr("Works in {}").replace("{}", program(ui.st, one)));
-    } else if ui.st.office.talk.as_ref().is_some_and(|t| t.agent == one.id) {
+    } else if st.talk(one).is_some() {
         ui.empty(a, g::ROBOT, tr("Nothing said yet"), tr("What you write to each other shows here"));
     }
 }
 pub fn body(ui: &mut Ui) {
-    let (mut a, c) = (ui.p.area(), ui.c);
+    let (mut a, c, st) = (ui.p.area(), ui.c, ui.st);
+    let several = st.mate().filter(|_| st.office.threads).map(|one| (threads(st, one), st.thread(one))).filter(|s| s.0.len() > 1);
+    if let Some((all, on)) = several {
+        return choices(ui, &mut a, all, on);
+    }
     let all = pieces(ui.st, ui.p.shared(), a.w);
     // The end comes into sight when something is added, and not when the last part only changes.
     ui.out.centre = Some(rect(0.0, a.h + 1e5, all.len() as f32, 0.0));
@@ -719,7 +801,7 @@ mod tests {
         st.office.mates = vec![mate("a", true), mate("b", true)];
         st.office.chosen = Some("a".into());
         let line = |id: &str, mine, text: &str| Line { id: id.into(), mine, text: text.into(), at: 5000 };
-        st.office.talk = Some(Talk { agent: "a".into(), lines: vec![line("1", true, "Hello"), line("2", false, "Hello to you")], now: String::new() });
+        st.office.talk = Some(Talk { agent: "a".into(), lines: vec![line("1", true, "Hello"), line("2", false, "Hello to you")], ..Default::default() });
         let said = |st: &State| acts_alt(&easel, st).join(" / ");
         assert_eq!(said(&st), "Hello / Hello to you");
         // What was just sent is there at once, and not twice when the list has it.
@@ -731,6 +813,48 @@ mod tests {
         assert_eq!(said(&st), "", "nobody else's words");
         let visits = acts(&easel, &st, true).iter().filter(|a| matches!(a, Act::Crew(Deed::Visit(_)))).count();
         assert_eq!(visits, 2);
+    }
+    #[test]
+    fn a_thread_can_be_read_and_nothing_gets_into_the_main_chat_from_there() {
+        let easel = Easel::new();
+        let mut st = state();
+        st.agents = Some(vec![Agent { thread: "t1".into(), project: "Side job".into(), ..agent("asks", Phase::Done, Maker::OpenBot) }]);
+        (st.office.mates, st.office.open) = (vec![mate("asks", true)], true);
+        let line = |text: &str| Line { id: text.into(), mine: false, text: text.into(), at: 5000 };
+        let one = |id: &str, title: &str| Thread { id: id.into(), title: title.into(), ..Default::default() };
+        let all = vec![one("", ""), one("t1", "Side job"), one("t2", "")];
+        let talk = |thread: &str, text: &str| Talk { agent: "asks".into(), thread: thread.into(), threads: all.clone(), lines: vec![line(text)], ..Default::default() };
+        let can = |st: &State| {
+            let all = acts(&easel, st, true);
+            [all.iter().any(|a| matches!(a, Act::Field(Field::Ask))), all.iter().any(|a| matches!(a, Act::Crew(Deed::Speak)))]
+        };
+        // It opens where the agent has worked last, and that is no place to write before it is read, either.
+        assert_eq!(can(&st), [false; 2]);
+        assert!(st.office.hear(talk("t1", "In the thread"), Some("asks")));
+        assert_eq!((acts_alt(&easel, &st).join(" / ").as_str(), can(&st)), ("In the thread", [false; 2]));
+        assert!(!st.office.hear(talk("t1", "In the thread"), Some("asks")), "nothing new");
+        // A question is answered from anywhere.
+        asks(&mut st, Ask::Questions(vec![question(&["One"], false)]));
+        assert_eq!(can(&st), [true; 2]);
+        st.office.asks.clear();
+        // All of them to choose from.
+        let listed = |st: &State| acts(&easel, st, true).into_iter().filter_map(|a| if let Act::Crew(Deed::Thread(t)) = a { Some(t) } else { None }).collect::<Vec<_>>();
+        assert_eq!(listed(&st), [""; 0]);
+        st.office.threads = true;
+        assert_eq!(listed(&st), ["", "t1", "t2"]);
+        // The main one is chosen: what was asked for before that comes too late.
+        (st.office.threads, st.office.thread) = (false, Some(("asks".into(), String::new())));
+        assert!(!st.office.hear(talk("t1", "In the thread"), Some("asks")));
+        assert!(!st.office.hear(talk("", "Of somebody else"), Some("other")));
+        assert_eq!(acts_alt(&easel, &st), [""; 0]);
+        assert!(st.office.hear(talk("", "In the main one"), Some("asks")));
+        assert_eq!((acts_alt(&easel, &st).join(" / ").as_str(), can(&st)), ("In the main one", [true; 2]));
+        // It stays there when the agent goes on elsewhere. One that was put away gives way to the main one.
+        st.agents.as_mut().unwrap()[0].thread = "t2".into();
+        assert_eq!(st.thread(st.mate().unwrap()), "");
+        st.office.thread = Some(("asks".into(), "gone".into()));
+        assert!(st.office.hear(talk("", "In the main one"), Some("asks")));
+        assert_eq!(st.thread(st.mate().unwrap()), "");
     }
     /// What can be copied out of the conversation.
     fn acts_alt(easel: &Easel, st: &State) -> Vec<String> {

@@ -498,10 +498,19 @@ fn shared(apps: &[os::apps::App]) -> Vec<&str> {
     apps.iter().map(|a| if a.shared { a.name.as_str() } else { "" }).collect()
 }
 
+/// Another version than the last time: the settings as that one has left them are kept next to those in use, before anything is saved.
+fn keep_settings(dir: &Path, m: &Memory, own: Version) {
+    if let Some(v) = Version::parse(&m.ran).filter(|v| *v != own) {
+        let _ = std::fs::copy(dir.join(CONFIG), dir.join(format!("config.{v}.toml")));
+    }
+}
+
 impl App {
     pub fn new(run: Run) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
         let config_at = written(&file(CONFIG));
+        let memory: Memory = store::load(&crate::update::memory_file());
+        keep_settings(&util::data_dir(), &memory, Version::own());
         let cfg = Config::load(&file(CONFIG));
         let look = util::system_look();
         win::register()?;
@@ -638,7 +647,7 @@ impl App {
             apps_again: vec![],
             config_at,
             devices: Devices { watched: false, fresh: false, next: Instant::now() },
-            memory: store::load(&crate::update::memory_file()),
+            memory,
             pins_were: vec![],
             quit: false,
             pinned_settings: None,
@@ -2952,6 +2961,7 @@ impl App {
         self.set_field(None);
         if fresh {
             self.forget_speech();
+            self.forget_thread();
             if what == What::Start {
                 self.theirs.opened();
             }
@@ -3114,6 +3124,7 @@ impl App {
         self.commit_field();
         self.set_field(None);
         self.forget_speech();
+        self.forget_thread();
         self.st.start_folder = None;
         self.forget_password();
         self.st.only = None;
@@ -3588,7 +3599,7 @@ impl App {
             (of.at, of.looked) = (at, Some(Instant::now()));
             // The conversation is read only while somebody looks at it.
             let looks = by == Maker::OpenBot && self.panel() == Some(&What::Widget(Island::Agents));
-            let with = self.st.mate().filter(|a| looks && a.by == by).map(|a| a.id.clone());
+            let with = self.st.mate().filter(|a| looks && a.by == by).map(|a| (a.id.clone(), self.st.thread(a).to_string()));
             jobs::agents(&self.link, by, card, with);
         }
     }
@@ -3613,12 +3624,12 @@ impl App {
         if !now.asks.iter().any(|r| r.id == o.about) {
             (o.about, o.given, o.ticks, o.trouble, o.answering) = Default::default();
         }
-        if now.talk.is_some() && now.talk != o.talk {
-            o.talk = now.talk.take();
-            self.dirty |= topic::AGENTS;
-        }
         if (o.open, &o.mates, &o.asks) != (now.open, &now.mates, &now.asks) {
             (o.open, o.mates, o.asks) = (now.open, now.mates, now.asks);
+            self.dirty |= topic::AGENTS;
+        }
+        let mate = self.st.mate().map(|a| a.id.clone());
+        if now.talk.is_some_and(|t| self.st.office.hear(t, mate.as_deref())) {
             self.dirty |= topic::AGENTS;
         }
     }
@@ -4297,6 +4308,24 @@ mod tests {
         assert_eq!(retries.on_failure("Microsoft.Windows.Explorer", t0), Some(t0 + Duration::from_secs(1)));
     }
 
+    #[test]
+    fn the_settings_of_the_version_before_are_kept() {
+        let dir = std::env::temp_dir().join(format!("bar-keep-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let of = |ran: &str| Memory { ran: ran.into(), ..Default::default() };
+        let there = || std::fs::read_dir(&dir).unwrap().count();
+        // Somebody new has none.
+        keep_settings(&dir, &of("0.8.3"), Version(0, 9, 0));
+        assert_eq!(there(), 0);
+        std::fs::write(dir.join(CONFIG), "[look]").unwrap();
+        for same in ["", "0.9.0", "../away"] {
+            keep_settings(&dir, &of(same), Version(0, 9, 0));
+            assert_eq!(there(), 1, "{same}");
+        }
+        keep_settings(&dir, &of("0.8.3"), Version(0, 9, 0));
+        assert_eq!(std::fs::read_to_string(dir.join("config.0.8.3.toml")).unwrap(), "[look]");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn reserve_icon_slot_never_clobbers_already_loaded_icon() {
         let mut icons = HashMap::new();

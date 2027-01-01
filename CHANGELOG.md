@@ -3,6 +3,28 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Bar: what they will notice, in plain words.
 
+## 0.9.0
+
+### Nouveau
+
+- **Recherche rapide** : Win+Espace ouvre une barre de recherche au milieu de l'écran, comme Spotlight sur Mac. Applications, fenêtres ouvertes, fichiers, réglages, calculs, minuteurs et web dans votre navigateur par défaut.
+- Son raccourci se change dans **Démarrer et recherche**, et chaque source s'active ou se coupe : sans le web, seul ce PC est cherché. Si votre clavier a plusieurs langues, Win+Espace reste à Windows tant que vous ne le choisissez pas.
+- Page **IA** : les limites y restent, et les applications d'IA trouvées sur ce PC s'y affichent.
+- Îlot **Agents** : vos agents OpenBot sur la barre, avec leur vrai visage et ce qu'ils font. Un clic ouvre la conversation, un double-clic ouvre OpenBot sur cet agent.
+- Depuis Bar, vous pouvez écrire à un agent, lui parler au micro, répondre à ses questions et accepter ou refuser ses demandes. Une notification prévient quand il a terminé.
+- Les fils d'un agent se lisent aussi dans ce panneau. Ils se continuent dans OpenBot.
+- Le menu Démarrer peut s'ouvrir **en bas**, au milieu, juste au-dessus de la barre.
+
+### Amélioré
+
+- Une mise à jour garde tous vos réglages, et une copie de ceux d'avant est conservée à côté.
+- La page des icônes de notification s'appelle maintenant **Icônes cachées**, et leur îlot se replie avec la même flèche que les autres panneaux.
+- La page **Barre** explique que la barre se retire d'elle-même en plein écran et revient ensuite.
+
+### Corrigé
+
+- Les notifications dans un coin de l'écran s'affichent aussi quand la pilule n'est pas sur la barre, et se ferment quand on clique dessus.
+
 ## 0.8.3
 
 ### Nouveau

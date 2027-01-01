@@ -133,7 +133,11 @@ fn gather(hid: &[Cell], bluetooth: &[Bluetooth], off: &[String]) -> Vec<Reading>
 }
 
 fn same(c: &Cell, d: &Bluetooth) -> bool {
-    c.container != 0 && c.container == d.container || c.name.eq_ignore_ascii_case(&d.name)
+    if c.container != 0 && d.container != 0 {
+        c.container == d.container
+    } else {
+        !c.name.is_empty() && c.name.eq_ignore_ascii_case(&d.name)
+    }
 }
 
 /// What is connected but does not tell how full it is, in name order.
@@ -206,6 +210,17 @@ mod tests {
     fn a_dongle_and_bluetooth_with_the_same_name_are_one_device() {
         let hid = [cell("hid:1", "Buds", 50)];
         assert_eq!(catalog(&hid, &[buds(10)]).len(), 1);
+    }
+
+    #[test]
+    fn two_identical_devices_with_distinct_containers_stay_separate() {
+        let first = Cell { container: 1, ..cell("hid:1", "Buds", 80) };
+        let second = Bluetooth { container: 2, ..buds(40) };
+        assert_eq!(catalog(&[first.clone()], &[second.clone()]).len(), 2);
+        assert_eq!(every(&[first.clone()], &[second.clone()], &[]).len(), 2);
+        let unnamed_hid = Cell { container: 0, ..cell("hid:unnamed", "", 70) };
+        let unnamed_bt = Bluetooth { name: String::new(), container: 0, ..buds(30) };
+        assert_eq!(catalog(&[unnamed_hid], &[unnamed_bt]).len(), 2);
     }
 
     #[test]

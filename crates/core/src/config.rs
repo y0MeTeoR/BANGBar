@@ -787,7 +787,7 @@ impl Bar {
     }
     /// Which of the ready-made layouts this is, in whatever order the islands are.
     pub fn layout(&self) -> Option<Layout> {
-        if self.left.is_empty() && self.right.iter().all(|i| *i == Island::ShowDesktop) {
+        if self.left.is_empty() && self.right.iter().all(|i| matches!(i, Island::ShowDesktop | Island::Shelf | Island::Batteries)) {
             return Some(Layout::Middle);
         }
         let at = [Island::Apps, Island::Pill, Island::Status].map(|i| self.zone(i));
@@ -1417,7 +1417,8 @@ impl Default for Status {
             calendar: false,
             hidden: vec![],
             battery_percent: Percentage::Always,
-            devices: false,
+            // Nothing is drawn where no device tells its battery, so a new user does not have to find the switch.
+            devices: true,
             battery_island: false,
             hub_off: vec![],
             keyboard: Shows::Auto,
@@ -1709,6 +1710,17 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn batteries_show_for_a_new_user_and_a_choice_is_kept() {
+        for new in [Config::default(), Config::parse(""), Config::parse("[status]\nseconds = true")] {
+            assert!(new.status.devices && new.bar.zone(Island::Batteries).is_none());
+        }
+        assert!(!Config::parse("[status]\ndevices = false").status.devices);
+        // The islands that place themselves on the right do not make it another layout.
+        let mut b = Bar::default();
+        b.place_batteries(true);
+        assert_eq!((b.zone(Island::Batteries), b.layout()), (Some(Zone::Right), Some(Layout::Middle)));
+    }
     #[test]
     fn a_reset_touches_only_what_it_names() {
         let mut c = Config::default();

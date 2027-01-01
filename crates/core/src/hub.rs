@@ -145,9 +145,7 @@ pub fn silent(hid: &[Cell], bluetooth: &[Bluetooth]) -> Vec<(DeviceKind, String)
     let mut all: Vec<_> = hid
         .iter()
         .filter(|c| {
-            c.percent.is_none()
-                && !hid.iter().any(|o| o.percent.is_some() && !o.name.is_empty() && o.name.eq_ignore_ascii_case(&c.name))
-                && !bluetooth.iter().any(|d| d.connected && same(c, d))
+            c.percent.is_none() && !hid.iter().any(|o| o.percent.is_some() && !o.name.is_empty() && o.name.eq_ignore_ascii_case(&c.name)) && !bluetooth.iter().any(|d| d.connected && same(c, d))
         })
         .map(|c| (c.kind, c.name.clone()))
         .collect();
@@ -240,10 +238,7 @@ mod tests {
         assert!(on_the_bar(&cells, &[], &[]).is_empty());
         assert!(every(&cells, &[], &[]).is_empty());
         assert!(catalog(&cells, &[]).is_empty());
-        assert_eq!(
-            silent(&cells, &[]),
-            vec![(DeviceKind::Mouse, "8K Dongle Gen.2".to_string()), (DeviceKind::Headphones, "SteelSeries Arctis Nova 3P Wireless".to_string())]
-        );
+        assert_eq!(silent(&cells, &[]), vec![(DeviceKind::Mouse, "8K Dongle Gen.2".to_string()), (DeviceKind::Headphones, "SteelSeries Arctis Nova 3P Wireless".to_string())]);
     }
 
     #[test]

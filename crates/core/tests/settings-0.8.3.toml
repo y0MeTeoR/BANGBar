@@ -1,0 +1,257 @@
+[ai]
+ask_claude = true
+ask_codex = true
+both = true
+claude = false
+codex = false
+count = "used"
+detail = "names"
+grouped = true
+number = "week"
+orca = true
+sources = ["claude-work"]
+t3 = false
+warn = false
+
+[ai.accounts]
+claude-work = "hidden"
+
+[alerts]
+agents = "all"
+card = "bottom-right"
+codes = false
+copilot = "all"
+do_not_disturb = true
+downloads = true
+flashing = true
+in_pill = false
+muted = ["chat"]
+no_flash = ["mail"]
+only_ours = true
+opencode = "all"
+over_full = true
+quiet_shared = false
+screen = "used"
+seconds = 5
+shots = false
+
+[bar]
+pins = ["mail", "chat"]
+start_pins = ["mail", { id = 1, name = "Work", apps = ["chat", "notes"] }]
+tray_shelf = ["update"]
+gone = ["wallpaper"]
+adapter = "Something else"
+all_screens = false
+always_show = ["chat"]
+apps_on = "own"
+backing = "always"
+badges = false
+bits = true
+by_tray = ["chat", "mail"]
+card = "Something else"
+desktops = "numbers"
+disk = "activity"
+distance = 6.0
+drive = "Something else"
+edge = "right"
+edge_glow = false
+floating_panels = true
+gear = true
+gpu = "temperature"
+growth = 1.11
+hidden_apps = ["game"]
+hide = "always"
+hop = false
+icon_size = 21.0
+jumps = false
+labels = false
+left = ["gpu", "github"]
+line = true
+locked = true
+magnify = false
+marks = "none"
+meters = "number"
+middle_click_closes = true
+on_alert = true
+order = ["apps", "tray", "status", "pill"]
+peek = true
+previews = "never"
+recent = 3
+recycle_bin = true
+reserve_space = false
+right = ["batteries", "shelf", "show-desktop"]
+round_icons = true
+scrolling = "desktops"
+several = "apart"
+start_button = "hidden"
+system_cpu = false
+system_disk = false
+system_gpu = true
+system_memory = false
+system_network = true
+titles = true
+tray_arrow = true
+tray_hidden = ["old"]
+tray_order = ["vpn", "chat"]
+tray_pins = ["vpn"]
+wheel = "volume"
+
+[bar.icons]
+chat = 'C:\icons\chat.png'
+
+[bar.profiles.mail]
+app = "browser"
+name = "Work"
+icon = ""
+command = '"C:\b.exe" --profile=2'
+
+[bar.screens.second]
+off = false
+hide = "always"
+without = ["tray"]
+
+[cursor]
+color = "Something else"
+file = "Something else"
+size = 31
+style = "custom"
+
+[feeds]
+calendars = ["https://example.com/a.ics"]
+clipboard = false
+forget_days = 1
+github = "Something else"
+remember = 149
+skip_secrets = false
+
+[games]
+exes = ["play.exe"]
+step_aside = false
+
+[general]
+alt_tab = false
+calendar = "persian"
+clips_key = false
+clock = "h12"
+language = "de"
+media_keys = false
+name = "Something else"
+replace_taskbar = false
+search_key = false
+second_calendar = "korean"
+size = 80.0
+updates = false
+week = "sunday"
+welcomed = true
+win_key = false
+
+[home]
+break_minutes = 1
+calculator = false
+calendar = false
+focus_minutes = 24
+media = false
+new_songs = true
+notifications = false
+quick_notes = false
+remind_minutes = 1
+ring = true
+stash = false
+timer = false
+timers = [7, 90]
+todo = false
+
+[look]
+accent = "#ff8800"
+album_colour = true
+animations = "off"
+border = "off"
+corners = 80.0
+font = "Something else"
+glass = "solid"
+marquee = false
+saving = "never"
+shadows = 80.0
+speed = "snappy"
+style = "calm"
+theme = "light"
+tint = 0.70
+
+[phone]
+bind = "Something else"
+clipboard = false
+enabled = true
+files = false
+port = 38420
+token = "Something else"
+
+[pill]
+at_rest = "nothing"
+brightness = false
+changes = true
+keys = false
+lyrics = true
+music = false
+player = true
+progress = true
+quiet = ["player"]
+words = "Something else"
+
+[quick]
+all_screens = true
+chime = true
+drives = false
+percent = true
+tiles = ["sound", "network", "cast"]
+
+[search]
+all_apps = false
+apps_as = "list"
+engine = "own"
+everything = true
+files = false
+folders = true
+hidden = ["game"]
+own = "Something else"
+pinned = false
+places = true
+recent = false
+start_at = "middle"
+start_size = "large"
+windows_start = true
+
+[status]
+battery_island = true
+battery_percent = "never"
+calendar = true
+date = "off"
+devices = false
+hidden = ["sound"]
+keyboard = "never"
+keyboard_pill = false
+seconds = true
+two_lines = true
+
+[switcher]
+by_click = true
+desktops = "all"
+group_by_app = true
+instant = true
+place = "bar"
+same_app = true
+show_minimized = false
+show_numbers = false
+show_previews = false
+size = "large"
+style = "strip"
+this_screen = true
+
+[tools]
+file_manager = "Something else"
+settings = "Something else"
+task_manager = "Something else"
+
+[weather]
+town = { name = "Łódź", region = "PL", lat = 51.7, lon = 19.4 }
+air = true
+units = "fahrenheit"

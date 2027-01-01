@@ -4,6 +4,7 @@ use super::welcome::mark;
 use crate::ask::{Outcome, Who};
 use crate::state::*;
 use crate::ui::*;
+use bar_core::agents::{Maker, Phase};
 use bar_core::config::*;
 use bar_core::date::minutes;
 use bar_core::i18n::{capital, english, percent, plural, tr, weekday_alone};
@@ -34,7 +35,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
-        Page::Ai => (g::BOLT, tr("AI limits")),
+        Page::Ai => (g::ROBOT, tr("AI")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
@@ -389,6 +390,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Disk => tr("Disks"),
         Island::Network => tr("Network"),
         Island::Ai => tr("AI limits"),
+        Island::Agents => tr("Agents"),
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
@@ -547,11 +549,12 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.agents",
             "alerts.copilot",
             "alerts.opencode",
+            "alerts.openbot",
             "alerts.shots",
             "alerts.downloads",
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
-        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
+        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn", "ai.without", "ai.busy"],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => {
             &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember", "phone.enabled", "phone.bind", "phone.port", "phone.token", "phone.clipboard", "phone.files"]
@@ -612,6 +615,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "ai.detail",
             "ai.grouped",
             "ai.warn",
+            "ai.without",
+            "ai.busy",
             "weather.units",
             "weather.air",
             "feeds.clipboard",
@@ -1508,6 +1513,14 @@ fn alerts(l: &mut List) {
     l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
     l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
     l.toggle(tr("Downloads"), tr("A file waits in the pill once it is complete, to be opened or dragged away"), cfg.alerts.downloads, |c| c.alerts.downloads ^= true);
+    if st.found.openbot || cfg.alerts.openbot != Agents::Off {
+        l.section("OpenBot");
+        l.pick(
+            tr("Agents"),
+            tr("The pill tells, a click opens OpenBot"),
+            picks!(cfg.alerts.openbot, alerts.openbot; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed, tr("Also when done") => Agents::All),
+        );
+    }
     l.section("T3 Code");
     l.pick(
         tr("Agents"),
@@ -1602,18 +1615,64 @@ fn asked(o: Outcome, who: Who) -> String {
     }
     .into()
 }
-fn ai(l: &mut List) {
+/// Programs for working with AI that Bar knows by name only.
+const OTHERS: [&str; 11] = ["Antigravity", "ChatGPT", "Claude", "Codex", "Conductor", "Cursor", "Hermes", "OpenChamber", "Orca", "Windsurf", "Zed"];
+/// The ones of them that are installed.
+fn others<'a>(names: impl Iterator<Item = &'a str> + Clone) -> Vec<&'static str> {
+    // `Hermes Agent` is Hermes, `Cursor` on its own is not `Cursors`.
+    let is = |name: &str, o: &str| name.strip_prefix(o).is_some_and(|rest| rest.is_empty() || rest.starts_with(' '));
+    OTHERS.into_iter().filter(|o| names.clone().any(|n| is(n, o))).collect()
+}
+/// What is on this PC, and the agents in it.
+fn agents(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
-    l.section(tr("Where the numbers come from"));
-    match st.found.t3 {
-        Some(n) => {
-            let sub = if cfg.ai.t3 { format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits")) } else { tr("Nothing is read").into() };
-            l.toggle("T3 Code", &sub, cfg.ai.t3, |c| c.ai.t3 ^= true)
-        }
-        None => {
-            l.row("T3 Code", tr("Not on this PC. It knows the limits of all accounts you use in it"), 0.0);
-        }
+    l.section(tr("Your AI apps"));
+    let here = |by: Maker| match by {
+        Maker::OpenBot => st.found.openbot,
+        Maker::T3 => st.t3().is_some(),
+        Maker::Copilot => st.found.copilot,
+        Maker::OpenCode => st.found.opencode,
+    };
+    let found: Vec<Maker> = [Maker::OpenBot, Maker::T3, Maker::OpenCode, Maker::Copilot].into_iter().filter(|m| here(*m)).collect();
+    for by in found.iter().copied() {
+        let on = cfg.ai.with(by);
+        let all = || st.agents.iter().flatten().filter(|a| a.by == by);
+        let (n, busy) = (all().count(), all().filter(|a| a.phase == Phase::Working).count() as u64);
+        let sub = match (on, n) {
+            (false, _) => tr("Nothing is read").to_string(),
+            (_, 0) => tr("No agents at the moment").into(),
+            _ if busy > 0 => format!("{} · {}", tr("Agents: {}").replace("{}", &n.to_string()), plural(busy, "agent at work", "agents at work")),
+            _ => tr("Agents: {}").replace("{}", &n.to_string()),
+        };
+        l.switch(by.name(), &sub, on, Act::Set(Rc::new(move |c: &mut Config| c.ai.toggle(by))));
+    }
+    let more = others(st.apps.iter().map(|a| a.name.as_str()));
+    if !more.is_empty() {
+        l.row(tr("Also on this PC"), &more.join(bar_core::i18n::comma()), 0.0);
+    } else if found.is_empty() {
+        l.note(tr("None was found on this PC. OpenBot, T3 Code, OpenCode and GitHub Copilot show up here by themselves."));
+    }
+    l.section(tr("Agents"));
+    let on = cfg.bar.zone(Island::Agents).is_some();
+    let sub = match l.room(Island::Agents) {
+        "" => tr("Who works, who waits for you, and who is done"),
+        full => full,
+    };
+    l.switch(tr("Show the agents on the bar"), sub, on, Act::Set(Rc::new(move |c| c.bar.put(Island::Agents, (!on).then_some(Zone::Middle)))));
+    if on {
+        l.toggle(tr("Only those at work"), tr("And those that wait for you"), cfg.ai.busy, |c| c.ai.busy ^= true);
+    }
+    l.button(tr("Tell me when an agent needs me"), "", tr("Notifications"), Act::Open(What::Settings(Page::Alerts)));
+}
+fn ai(l: &mut List) {
+    agents(l);
+    let st = l.ui.st;
+    let cfg = &st.cfg;
+    l.section(tr("Limits of your accounts"));
+    if let Some(n) = st.found.t3 {
+        let sub = if cfg.ai.t3 { format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits")) } else { tr("Nothing is read").into() };
+        l.toggle("T3 Code", &sub, cfg.ai.t3, |c| c.ai.t3 ^= true);
     }
     if cfg.ai.orca || st.found.orca.is_some() {
         let sub = match st.found.orca {
@@ -1833,6 +1892,10 @@ fn short_url(u: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn programs_are_known_by_their_whole_name() {
+        assert_eq!(others(["Hermes Agent", "Cursors", "Codex", "Notes", "Claude Code"].into_iter()), ["Claude", "Codex", "Hermes"]);
+    }
     #[test]
     fn every_setting_is_on_one_page_or_stays_when_all_start_over() {
         // What people have put together themselves, or what is not on a page at all.

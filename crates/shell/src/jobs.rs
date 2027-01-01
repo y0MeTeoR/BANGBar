@@ -1,6 +1,6 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
 use crate::ask::{self, Audience, Outcome, Who};
-use bar_core::agents::{Agent, Maker};
+use bar_core::agents::{Agent, Maker, Today};
 use bar_core::color::Color;
 use bar_core::config::{Ai, Config, Tool};
 use bar_core::date::{self, Date};
@@ -121,7 +121,7 @@ pub enum Msg {
     /// It is in place, or what went wrong.
     Updated(Result<(), String>),
     /// The agents of a program, if they could be read, and the files that tell about them where they are not always the same.
-    Agents(Maker, Option<Vec<Agent>>, Vec<PathBuf>),
+    Agents(Maker, Option<Vec<Agent>>, Vec<PathBuf>, Option<Today>),
     /// The desktop picture of every screen, the accent colour of the main one, and blurred pictures for the glass.
     Wallpaper(Vec<(isize, Pixels)>, Option<Color>, Vec<(isize, Pixels)>),
     /// The wallpaper may have changed.
@@ -565,6 +565,7 @@ pub struct Found {
     /// GitHub Copilot has been used on this PC, and OpenCode.
     pub copilot: bool,
     pub opencode: bool,
+    pub openbot: bool,
     /// What came of asking Claude Code and Codex.
     pub asked: [Outcome; 2],
 }
@@ -572,12 +573,17 @@ pub struct Found {
 pub fn agents(link: &Link, by: Maker) {
     let link = link.clone();
     thread("agents", move || {
+        let mut today = None;
         let (all, files) = match by {
             Maker::T3 => (os::agents::root().and_then(|r| os::agents::read(&r)).map(|r| bar_core::agents::agents(&r, by)), vec![]),
             Maker::OpenCode => (os::opencode::database().and_then(|f| os::opencode::read(&f)).map(|r| bar_core::agents::agents(&r, by)), vec![]),
             Maker::Copilot => os::copilot::root().map(|r| os::copilot::read(&r)).map_or((None, vec![]), |(all, files)| (Some(all), files)),
+            Maker::OpenBot => {
+                let all = os::openbot::root().and_then(|r| os::openbot::read(&r));
+                (all.map(|(agents, day)| (today = Some(day), agents).1), vec![])
+            }
         };
-        link.send(Msg::Agents(by, all, files));
+        link.send(Msg::Agents(by, all, files, today));
     });
 }
 /// Tells the limits, and asks the programs themselves if what they left is old and somebody would see the answer.
@@ -641,6 +647,7 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
         own: vec![],
         copilot: os::copilot::root().is_some(),
         opencode: os::opencode::database().is_some(),
+        openbot: os::openbot::root().is_some(),
         asked: [Who::Claude, Who::Codex].map(|w| ask::known(w).1),
     };
     all.extend(t3);

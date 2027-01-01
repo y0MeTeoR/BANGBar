@@ -1,6 +1,7 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
 pub mod clips;
+pub mod crew;
 pub mod home;
 pub mod marks;
 pub mod menu;
@@ -48,6 +49,7 @@ pub mod topic {
     pub const DISKS: u32 = 1 << 26;
     pub const TRAFFIC: u32 = 1 << 27;
     pub const GPU: u32 = 1 << 30;
+    pub const AGENTS: u32 = 1 << 31;
     pub const STATS: u32 = CPU | MEMORY | DISKS | TRAFFIC | GPU;
     pub const KEYBOARD: u32 = 1 << 28;
     /// Another second on the clock of the bar.
@@ -106,6 +108,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Network) => TRAFFIC,
         What::Widget(I::System | I::Memory | I::Cpu | I::Gpu | I::Disk | I::Network) => STATS | ICONS,
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
+        What::Island(I::Agents) | What::Widget(I::Agents) => AGENTS | CLOCK | ICONS,
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
@@ -128,6 +131,7 @@ pub fn topics(w: &What) -> u32 {
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
         What::Note => NOTES | ICONS,
+        What::Settings(Page::Ai) => VIEW | EDIT | ICONS | AGENTS | LIMITS,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | PLAYERS,
     }
 }
@@ -291,6 +295,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),
         What::Menu(m) => menu::body(ui, m),
+        What::Widget(bar_core::config::Island::Agents) => crew::body(ui),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
         _ => {}
     }

@@ -1220,7 +1220,8 @@ impl App {
             }
             Tick::Agents => {
                 Maker::ALL.into_iter().for_each(|by| self.look_at_agents(by));
-                if self.st.cfg.alerts.any_agents() {
+                // Once more after the last one, to forget them.
+                if self.follows_any() || self.agents.iter().any(|a| a.looked.is_some()) {
                     self.after(Tick::Agents, self.pause());
                 }
             }
@@ -1367,7 +1368,7 @@ impl App {
                 if on {
                     self.after(Tick::Display, 1500);
                     self.after(Tick::Look, 0);
-                    if self.st.cfg.alerts.any_agents() {
+                    if self.follows_any() {
                         self.after(Tick::Agents, 0);
                     }
                 }
@@ -2078,9 +2079,13 @@ impl App {
                 self.st.update.stage = Stage::Failed(e);
                 self.dirty |= topic::UPDATE;
             }
-            Msg::Agents(by, now, files) => {
-                if st.cfg.alerts.of(by) != Agents::Off {
+            Msg::Agents(by, now, files, today) => {
+                if self.follows(by) {
                     self.agents[by as usize].files = files;
+                    if by == Maker::OpenBot && self.st.today != today {
+                        self.st.today = today;
+                        self.dirty |= topic::AGENTS;
+                    }
                     self.agents(by, now);
                 }
             }
@@ -3009,6 +3014,7 @@ impl App {
             What::Weather => self.st.forecast = 0,
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
+            What::Widget(Island::Agents) => self.after(Tick::Agents, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
                 self.screen_time();
@@ -3020,6 +3026,9 @@ impl App {
             What::Settings(p) => {
                 if *p == Page::Hub {
                     self.device_came(0);
+                }
+                if *p == Page::Ai {
+                    self.after(Tick::Agents, 0);
                 }
                 self.st.drafts.remove(&Field::Find);
                 let c = &self.st.cfg;
@@ -3473,12 +3482,21 @@ impl App {
             }
         }
     }
+    /// Whether the agents of a program are of interest: the pill tells about them, or their island or its settings show them.
+    fn follows(&self, by: Maker) -> bool {
+        let shown = || self.st.cfg.bar.zone(Island::Agents).is_some() || matches!(self.panel(), Some(What::Widget(Island::Agents) | What::Settings(Page::Ai)));
+        self.st.cfg.alerts.of(by) != Agents::Off || self.st.cfg.ai.with(by) && shown()
+    }
+    fn follows_any(&self) -> bool {
+        Maker::ALL.into_iter().any(|m| self.follows(m))
+    }
     /// Asks for the agents of a program when it has written something, or forgets them when nobody wants to know.
     fn look_at_agents(&mut self, by: Maker) {
         /// How often to look without a sign. A session of GitHub Copilot may be new, and one of any program may have died without a word.
         const AGAIN: Duration = Duration::from_secs(15);
+        let wanted = self.follows(by);
         let of = &mut self.agents[by as usize];
-        if self.st.cfg.alerts.of(by) == Agents::Off {
+        if !wanted {
             if of.looked.is_some() {
                 *of = Default::default();
                 self.agents(by, None);
@@ -3489,6 +3507,7 @@ impl App {
             Maker::T3 => vec![os::agents::root().and_then(|r| os::agents::stamp(&r))],
             Maker::Copilot => os::copilot::stamp(&of.files),
             Maker::OpenCode => vec![os::opencode::database().and_then(|f| os::opencode::stamp(&f))],
+            Maker::OpenBot => vec![os::openbot::root().and_then(|r| os::opencode::stamp(&os::openbot::database(&r)))],
         };
         if at != of.at || of.looked.is_none_or(|t| by != Maker::T3 && t.elapsed() > AGAIN) {
             (of.at, of.looked) = (at, Some(Instant::now()));
@@ -3506,7 +3525,7 @@ impl App {
         if was == now {
             return;
         }
-        self.dirty |= topic::APPS | topic::PILL;
+        self.dirty |= topic::APPS | topic::PILL | topic::AGENTS;
         // What was there at the first look is no news.
         if !known {
             return;
@@ -3776,7 +3795,7 @@ impl App {
             self.apps_at = None;
             self.refresh_apps();
         }
-        if Maker::ALL.iter().any(|m| was.alerts.of(*m) != now.alerts.of(*m)) {
+        if Maker::ALL.iter().any(|m| was.alerts.of(*m) != now.alerts.of(*m)) || was.ai.without != now.ai.without || was.bar.zone(Island::Agents) != now.bar.zone(Island::Agents) {
             self.after(Tick::Agents, 0);
         }
         if was.ai != now.ai {

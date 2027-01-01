@@ -31,6 +31,7 @@ pub mod net;
 pub mod night;
 pub mod notify;
 pub mod ocr;
+pub mod openbot;
 pub mod opencode;
 pub mod place;
 pub mod power;

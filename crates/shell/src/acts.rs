@@ -414,7 +414,10 @@ impl App {
                 }
                 let session = self.st.agents.iter().flatten().find(|a| a.id == id && a.by != Maker::T3);
                 let shows = self.st.app_by(Maker::OpenCode).filter(|_| session.is_some_and(|a| a.by == Maker::OpenCode));
-                if let Some(app) = shows {
+                let theirs = self.st.app_by(Maker::OpenBot).filter(|_| session.is_some_and(|a| a.by == Maker::OpenBot)).map(|a| a.id.clone());
+                if let Some(app) = theirs {
+                    self.show(&app);
+                } else if let Some(app) = shows {
                     self.act(Act::Url(bar_platform::opencode::link(&app.name, &id)), at);
                 } else if let Some(a) = session {
                     let (window, title) = (self.st.window(a).map(|w| w.hwnd), a.title.clone());

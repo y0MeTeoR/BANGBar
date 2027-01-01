@@ -6,7 +6,7 @@ use crate::ui::*;
 use crate::{layout, views};
 use bar_compose::painter::Shared;
 use bar_compose::{Bitmap, Gfx, Painter};
-use bar_core::agents::{Agent, Maker, Phase};
+use bar_core::agents::{Agent, Maker, Phase, Today};
 use bar_core::bluetooth::DeviceKind;
 use bar_core::color::{rgb, Color, Contrast};
 use bar_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Island, Layout, Several, Showing, StartButton, StartSize};
@@ -144,6 +144,22 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        // The panel of the agents, its page in the settings, and the bar with their island.
+        "crew" | "crew-settings" | "bar-crew" | "bar-crew-busy" => {
+            crew(st);
+            match name {
+                "crew" => What::Widget(Island::Agents),
+                "crew-settings" => What::Settings(Page::Ai),
+                _ => {
+                    st.cfg.ai.busy = name.ends_with("busy");
+                    for i in [Island::Wallpaper, Island::Github] {
+                        st.cfg.bar.put(i, None);
+                    }
+                    st.cfg.bar.move_to(Island::Agents, bar_core::config::Zone::Middle, Some(Island::Apps));
+                    return Some(vec![]);
+                }
+            }
+        }
         "bar-squares" => {
             st.cfg.bar.start_button = StartButton::Squares;
             return Some(vec![]);
@@ -794,7 +810,33 @@ fn new_version(newer: bool) -> Update {
 }
 
 fn agent(title: &str, phase: Phase) -> Agent {
-    Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase, by: Maker::T3, within: vec![] }
+    Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase, ..Default::default() }
+}
+/// Those of OpenBot, in every state.
+fn crew(st: &mut State) {
+    let now = os::util::now();
+    let one = |name: &str, model: &str, phase, project: &str, ago: i64, hue| Agent {
+        id: name.into(),
+        title: name.into(),
+        project: project.into(),
+        phase,
+        by: Maker::OpenBot,
+        model: model.into(),
+        since: if ago > 0 { now - ago } else { 0 },
+        hue,
+        ..Default::default()
+    };
+    st.agents = Some(vec![
+        one("Bug Fixer", "gemini-4-neon", Phase::Done, "", 11_500, Some(30)),
+        one("QA Tester", "gemini-4-neon", Phase::Question, "", 95, Some(320)),
+        one("Writer", "gpt-6-luna", Phase::Working, "Release notes", 190, None),
+        one("Scout", "claude-opus-5-6", Phase::Failed, "", 7200, Some(185)),
+        one("Maestro", "gemini-helium", Phase::Done, "", 90_000, None),
+        one("Mods", "claude-opus-5-6", Phase::Idle, "", 0, Some(250)),
+        one("Six", "grok-4.7-build-fast", Phase::Done, "", 200_000, Some(100)),
+    ]);
+    st.today = Some(Today { done: 67, tokens: 6_688_283, next: Some((now + 3 * 86400, "Weekly report".into())) });
+    st.found.openbot = true;
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {

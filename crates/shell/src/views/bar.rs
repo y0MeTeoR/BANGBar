@@ -147,7 +147,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         };
         s.tip = match i {
             // A number alone says neither which limit it is nor whether that much is used or left.
-            Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
+            Island::Ai | Island::Agents => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             Island::ShowDesktop => Some(s.label.clone()),
             Island::Batteries => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             // What was left out, and which number it is.
@@ -265,6 +265,7 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
                 .collect();
             all.join(comma())
         }
+        Island::Agents => super::crew::detail(st),
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
         Island::Pill if st.pill(monitor) == Pill::Idle => match &st.weather {
             Some(w) if st.cfg.pill.at_rest == AtRest::Weather => degrees(st, w.temp) + comma() + super::widgets::sky_name(w.sky),
@@ -299,6 +300,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
+        Island::Agents => Some((tr("Agents").into(), super::crew::open())),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
@@ -630,6 +632,29 @@ fn batteries(f: &mut Flow, st: &State) {
     f.gap(8.0);
 }
 
+/// A face for each agent, and how many more there are.
+fn agents(f: &mut Flow, st: &State) {
+    let (all, c) = (super::crew::on_bar(st), f.c);
+    let edge = if f.down { 8.0 } else { 10.0 };
+    f.gap(edge);
+    if all.is_empty() {
+        f.icon(g::ROBOT, 15.0, c.dim);
+        if !f.down {
+            f.gap(7.0);
+            f.text(tr("Agents"), 12.5, 400, c.dim);
+        }
+    }
+    for (i, a) in all.iter().take(super::crew::MOST).enumerate() {
+        f.gap(if i > 0 { 5.0 } else { 0.0 });
+        f.add(25.0, |ui, r| super::crew::face(ui, a, r.center(25.0, 25.0)));
+    }
+    if let Some(more) = all.len().checked_sub(super::crew::MOST).filter(|n| *n > 0) {
+        f.gap(5.0);
+        f.text(&format!("+{more}"), 12.0, 600, c.dim);
+    }
+    f.gap(edge);
+}
+
 /// What a virtual desktop is called.
 pub fn desk_name(st: &State, n: usize) -> String {
     match st.desks.all.get(n).map_or("", |d| &d.name) {
@@ -711,6 +736,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::Shelf => return shelf(f, st),
         Island::Batteries => return batteries(f, st),
+        Island::Agents => return agents(f, st),
         Island::Desktops => return desks(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {

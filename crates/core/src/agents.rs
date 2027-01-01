@@ -1,4 +1,5 @@
-//! What agents are doing. Those of T3 Code and OpenCode are worked out from their own records here, those of GitHub Copilot in `copilot`.
+//! What agents are doing. Those of T3 Code and OpenCode are worked out from their own records here, those of GitHub Copilot in `copilot`, and
+//! those of OpenBot by the one who reads its database.
 use crate::config::Agents;
 use serde_json::Value;
 
@@ -9,9 +10,10 @@ pub enum Maker {
     T3,
     Copilot,
     OpenCode,
+    OpenBot,
 }
 impl Maker {
-    pub const ALL: [Maker; 3] = [Maker::T3, Maker::Copilot, Maker::OpenCode];
+    pub const ALL: [Maker; 4] = [Maker::T3, Maker::Copilot, Maker::OpenCode, Maker::OpenBot];
     pub fn name(self) -> &'static str {
         self.apps()[0]
     }
@@ -21,6 +23,7 @@ impl Maker {
             Maker::T3 => &["T3 Code"],
             Maker::Copilot => &["GitHub Copilot"],
             Maker::OpenCode => &["OpenCode", "OpenChamber"],
+            Maker::OpenBot => &["OpenBot"],
         }
     }
 }
@@ -44,9 +47,10 @@ pub struct Row {
     pub background: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Phase {
     /// Stopped by the user, or never started.
+    #[default]
     Idle,
     Working,
     /// It has asked something.
@@ -70,7 +74,7 @@ impl Phase {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Agent {
     pub id: String,
     pub title: String,
@@ -78,8 +82,53 @@ pub struct Agent {
     pub run: String,
     pub phase: Phase,
     pub by: Maker,
+    /// What it thinks with, as its program calls that, if it says so.
+    pub model: String,
+    /// When its run began, or ended if it is over, as Unix seconds; 0 if that is not known.
+    pub since: i64,
+    /// The colour its program gives it, in degrees.
+    pub hue: Option<u16>,
     /// The process that runs it and those that started that one, the nearest first, if they are known.
     pub within: Vec<u32>,
+}
+
+/// What a program with agents says about the day.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Today {
+    /// Runs that came to their end.
+    pub done: u64,
+    /// Read for the first time and written. What was only read again is left out.
+    pub tokens: u64,
+    /// The next routine: when, as Unix seconds, and its name.
+    pub next: Option<(i64, String)>,
+}
+
+/// Whether OpenBot still runs, by the file it writes to every minute.
+pub fn beats(marker: &str, now: i64) -> bool {
+    let Ok(v) = serde_json::from_str::<Value>(marker) else { return true };
+    let seen = v["heartbeatAt"].as_f64().unwrap_or(0.0) / 1000.0;
+    v["state"].as_str() == Some("running") && now as f64 - seen < 180.0
+}
+
+/// `claude-opus-5-6` the way people say it: `Claude Opus 5.6`.
+pub fn model_name(id: &str) -> String {
+    let id = id.rsplit('/').next().unwrap_or(id);
+    let number = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || c == '.');
+    let mut out = String::new();
+    let mut after_number = false;
+    for part in id.split(['-', '_', ' ']).filter(|p| !p.is_empty()) {
+        // A date is no version.
+        let short = number(part) && part.len() < 6;
+        if !out.is_empty() {
+            out.push(if after_number && short { '.' } else { ' ' });
+        }
+        match part {
+            "gpt" => out.push_str("GPT"),
+            _ => out.push_str(&crate::i18n::capital(part)),
+        }
+        after_number = short;
+    }
+    out
 }
 
 /// The same rules T3 Code itself goes by.
@@ -108,7 +157,7 @@ fn phase(r: &Row) -> Phase {
 
 /// The threads the user has started. When a helper of one of them waits, the thread does.
 pub fn agents(rows: &[Row], by: Maker) -> Vec<Agent> {
-    let agent = |r: &Row| Agent { id: r.id.clone(), title: r.title.trim().into(), project: r.project.clone(), run: r.run.clone(), phase: phase(r), by, within: vec![] };
+    let agent = |r: &Row| Agent { id: r.id.clone(), title: r.title.trim().into(), project: r.project.clone(), run: r.run.clone(), phase: phase(r), by, ..Default::default() };
     let mut out: Vec<Agent> = rows.iter().filter(|r| r.parent.is_empty()).map(agent).collect();
     for r in rows.iter().filter(|r| !r.parent.is_empty()) {
         let asks = phase(r);
@@ -196,6 +245,26 @@ mod tests {
         assert_eq!((v.len(), v[0].phase, v[0].title.as_str()), (1, Phase::Approval, "a"));
         // One that goes in circles.
         assert!(agents(&[Row { parent: "c".into(), ..row("b", "running") }, asks], Maker::T3).is_empty());
+    }
+    #[test]
+    fn models_have_names() {
+        for (id, name) in [
+            ("claude-opus-5-6", "Claude Opus 5.6"),
+            ("gpt-6-luna", "GPT 6 Luna"),
+            ("gemini-4-neon", "Gemini 4 Neon"),
+            ("grok-4.7-build-fast", "Grok 4.7 Build Fast"),
+            ("xai/auto", "Auto"),
+            ("m-4-20270101", "M 4 20270101"),
+            ("", ""),
+        ] {
+            assert_eq!(model_name(id), name);
+        }
+    }
+    #[test]
+    fn a_program_that_was_closed_does_not_work() {
+        let at = |state: &str, at: i64| beats(&format!(r#"{{"state":"{state}","heartbeatAt":{}}}"#, at * 1000), 1000);
+        assert!(at("running", 900) && !at("running", 800) && !at("clean", 999));
+        assert!(beats("not what it was", 1000), "without a sign the database is believed");
     }
     #[test]
     fn it_can_work_in_a_distribution() {

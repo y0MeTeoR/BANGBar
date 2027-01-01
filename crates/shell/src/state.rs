@@ -1,7 +1,7 @@
 //! Everything the interface can show, and everything it can ask for.
 use crate::ui::Badge;
 use bar_compose::Bitmap;
-use bar_core::agents::{Agent, Maker, Phase};
+use bar_core::agents::{Agent, Maker, Phase, Today};
 use bar_core::calendars::{self, Day};
 use bar_core::color::{Color, Contrast, Palette};
 use bar_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
@@ -769,8 +769,10 @@ pub struct State {
     /// The sender whose notifications are all listed.
     pub unfolded: Option<String>,
     pub toast: Option<Toast>,
-    /// The threads of T3 Code, once they are known.
+    /// The agents of all programs that are asked for them, once they are known.
     pub agents: Option<Vec<Agent>>,
+    /// What OpenBot says about the day.
+    pub today: Option<Today>,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
@@ -950,6 +952,7 @@ impl State {
             progress: Default::default(),
             numbers: Default::default(),
             agents: None,
+            today: None,
             tasks: vec![],
             jumps: vec![],
             in_tray: false,
@@ -1516,13 +1519,27 @@ impl State {
     }
     /// The agents that wait for the user, or else those at work, if that is of interest.
     pub fn busy_agents(&self) -> Vec<&Agent> {
-        let all = || self.agents.iter().flatten();
+        // The island can know more than the pill is to tell.
+        let all = || self.agents.iter().flatten().filter(|a| self.cfg.alerts.of(a.by) != Agents::Off);
         let waiting: Vec<_> = all().filter(|a| a.phase.waits()).collect();
         if waiting.is_empty() {
             all().filter(|a| a.phase == Phase::Working && self.cfg.alerts.of(a.by) == Agents::All).collect()
         } else {
             waiting
         }
+    }
+    /// The agents for their island: who waits for the user first, then who is at work, and the others as their program has them.
+    /// Of T3 Code something can be left on a PC that it is gone from.
+    pub fn crew(&self) -> Vec<&Agent> {
+        let here = |by: Maker| self.cfg.ai.with(by) && (by != Maker::T3 || self.t3().is_some());
+        // A thread that was stopped is no news, but somebody in OpenBot stays even while idle.
+        let mut all: Vec<_> = self.agents.iter().flatten().filter(|a| here(a.by) && (a.phase != Phase::Idle || a.by == Maker::OpenBot)).collect();
+        all.sort_by_key(|a| match a.phase {
+            p if p.waits() => 0,
+            Phase::Working => 1,
+            _ => 2,
+        });
+        all
     }
     /// What an app wears on its icon: the picture of its first window that has one, or else its number.
     pub fn badge(&self, t: &Task) -> Option<Badge> {
@@ -1544,7 +1561,9 @@ impl State {
             [] => !t.windows.is_empty() && self.app_by(a.by).is_some_and(|p| p.id == t.id),
             _ => self.window(a).is_some_and(|w| t.windows.contains(&w.hwnd)),
         };
-        self.blinking.contains_key(&t.id) || t.windows.iter().any(|w| self.attention.contains(w)) || self.agents.iter().flatten().any(|a| a.phase.waits() && here(a))
+        self.blinking.contains_key(&t.id)
+            || t.windows.iter().any(|w| self.attention.contains(w))
+            || self.agents.iter().flatten().any(|a| a.phase.waits() && self.cfg.alerts.of(a.by) != Agents::Off && here(a))
     }
     /// Does any of those on the bar there, or one that only has an icon in the notification area?
     pub fn alerts(&self, monitor: isize) -> bool {

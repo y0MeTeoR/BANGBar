@@ -238,6 +238,8 @@ pub enum Island {
     Disk,
     Network,
     Ai,
+    /// The agents of the programs on this PC, and what they are doing.
+    Agents,
     Github,
     ScreenTime,
     Wallpaper,
@@ -262,6 +264,7 @@ impl Island {
         Island::Disk,
         Island::Network,
         Island::Ai,
+        Island::Agents,
         Island::Github,
         Island::ScreenTime,
         Island::Wallpaper,
@@ -1221,6 +1224,7 @@ pub struct Alerts {
     /// The sessions of GitHub Copilot, and those of OpenCode.
     pub copilot: Agents,
     pub opencode: Agents,
+    pub openbot: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
     /// So do files that were downloaded.
@@ -1274,6 +1278,10 @@ pub struct Ai {
     /// In the panel one card for each service, with its accounts in short lines.
     pub grouped: bool,
     pub warn: bool,
+    /// Programs whose agents are left out of the island, by name.
+    pub without: Vec<String>,
+    /// On the bar only the agents that work or wait.
+    pub busy: bool,
     /// By account. For the others see `usage::seats`.
     pub accounts: BTreeMap<String, Showing>,
 }
@@ -1482,6 +1490,7 @@ impl Alerts {
             Maker::T3 => self.agents,
             Maker::Copilot => self.copilot,
             Maker::OpenCode => self.opencode,
+            Maker::OpenBot => self.openbot,
         }
     }
     pub fn any_agents(&self) -> bool {
@@ -1504,6 +1513,7 @@ impl Default for Alerts {
             agents: Agents::Off,
             copilot: Agents::Off,
             opencode: Agents::Off,
+            openbot: Agents::Off,
             shots: true,
             downloads: false,
             muted: vec![],
@@ -1538,11 +1548,24 @@ impl Default for Ai {
             detail: Detail::Rings,
             grouped: false,
             warn: true,
+            without: vec![],
+            busy: false,
             accounts: BTreeMap::new(),
         }
     }
 }
 impl Ai {
+    /// Whether the agents of this program are among those of the island.
+    pub fn with(&self, by: Maker) -> bool {
+        !self.without.iter().any(|n| n == by.name())
+    }
+    pub fn toggle(&mut self, by: Maker) {
+        if self.with(by) {
+            self.without.push(by.name().into());
+        } else {
+            self.without.retain(|n| n != by.name());
+        }
+    }
     /// What to show for a limit of which this share, 0–1, is used.
     pub fn shown(&self, used: f32) -> f32 {
         match self.count {

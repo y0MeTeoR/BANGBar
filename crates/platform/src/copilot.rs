@@ -59,7 +59,7 @@ pub fn read(root: &Path) -> (Vec<Agent>, Vec<PathBuf>) {
         };
         let (title, project) = about(&std::fs::read_to_string(dir.join("workspace.yaml")).unwrap_or_default());
         let id = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        agents.push(Agent { id, title, project, run: k.session.run().into(), phase: k.session.phase(pid.is_some()), by: Maker::Copilot, within: within.clone() });
+        agents.push(Agent { id, title, project, run: k.session.run().into(), phase: k.session.phase(pid.is_some()), by: Maker::Copilot, within: within.clone(), ..Default::default() });
         kept.insert(file.clone(), Kept { within, ..k });
         files.push(file);
     }

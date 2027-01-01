@@ -1,7 +1,9 @@
 //! The agents of OpenBot, from the database it keeps on this computer. Nothing is written there, and no message is read.
+use crate::image::{self, Pixels};
 use crate::sqlite::Db;
-use bar_core::agents::{Agent, Maker, Phase, Today};
-use std::ffi::{CStr, CString};
+use bar_core::agents::{Agent, Maker, Phase};
+use bar_core::office::{self, Mate, Reply, Request};
+use std::ffi::CString;
 use std::path::{Path, PathBuf};
 
 /// Its folder, if OpenBot has been used on this computer.
@@ -26,28 +28,14 @@ SELECT a.agent_id, json_extract(a.agent_json, '$.name'), json_extract(a.agent_js
       AND NOT EXISTS (SELECT 1 FROM projection_thread_activities q WHERE q.thread_id = t.thread AND q.activity_type = 'prompt.resolved'
         AND json_extract(q.payload_json, '$.requestId') = json_extract(p.payload_json, '$.requestId'))) END
 FROM projection_agents a LEFT JOIN turns t ON t.agent = a.agent_id AND t.nth = 1 ORDER BY a.sort_order";
-/// Since `?1`. The SQLite of Windows does not know local time.
-const TODAY: &CStr = c"
-WITH day AS (SELECT strftime('%Y-%m-%dT%H:%M:%fZ', ?1, 'unixepoch') AS began)
-SELECT (SELECT COUNT(*) FROM projection_turns, day WHERE status = 'completed' AND completed_at >= began),
-  (SELECT SUM(COALESCE(json_extract(tokens_json, '$.uncachedInput'), 0) + COALESCE(json_extract(tokens_json, '$.output'), 0))
-    FROM agent_usage_records, day WHERE occurred_at >= began)";
-const ROUTINE: &CStr = c"
-SELECT strftime('%s', t.next_run_at), r.name FROM projection_routine_triggers t JOIN projection_agent_routines r ON r.routine_id = t.routine_id
-WHERE r.active = 1 AND t.next_run_at IS NOT NULL ORDER BY t.next_run_at LIMIT 1";
-
 /// `None` when there is no such database, or one of a version this does not understand.
-pub fn read(root: &Path) -> Option<(Vec<Agent>, Today)> {
-    let db = Db::open(&database(root))?;
+pub fn read(root: &Path) -> Option<Vec<Agent>> {
+    agents(&Db::open(&database(root))?, "", runs(root))
+}
+/// Whether OpenBot is open at the moment.
+pub fn runs(root: &Path) -> bool {
     let marker = crate::util::read(root.join("openbot-run-marker-v1.json"));
-    let agents = agents(&db, "", marker.is_none_or(|m| bar_core::agents::beats(&m, crate::util::now())))?;
-    // These are extras: without them the agents are still worth showing.
-    let now = crate::util::now();
-    let midnight = now - crate::util::to_local(now).rem_euclid(86400);
-    let sums = db.rows(TODAY, midnight).and_then(|r| r.into_iter().next()).unwrap_or_default();
-    let sum = |i: usize| sums.get(i).and_then(|s| s.parse().ok()).unwrap_or(0);
-    let next = db.rows(ROUTINE, 0).and_then(|r| r.into_iter().next()).and_then(|r| Some((r[0].parse().ok()?, r[1].clone())));
-    Some((agents, Today { done: sum(0), tokens: sum(1), next }))
+    marker.is_none_or(|m| bar_core::agents::beats(&m, crate::util::now()))
 }
 /// `tables`: takes the place of those in the database. `alive`: OpenBot runs, so a run that has not ended goes on.
 fn agents(db: &Db, tables: &str, alive: bool) -> Option<Vec<Agent>> {
@@ -65,6 +53,74 @@ fn agents(db: &Db, tables: &str, alive: bool) -> Option<Vec<Agent>> {
         Some(Agent { id, title, project, run, phase, by: Maker::OpenBot, model, since: at.parse().unwrap_or(0), hue: hue.parse().ok(), within: vec![] })
     };
     rows.into_iter().map(agent).collect()
+}
+
+/// The local access of OpenBot, which a person has to open for each agent (`Local scripts` in its settings). Its key is made anew
+/// each time OpenBot starts, so this is read before each use and never kept.
+pub struct Door {
+    port: u16,
+    key: String,
+}
+/// The pictures of one agent in one state, which follow each other.
+pub struct Faces {
+    pub frames: Vec<Pixels>,
+}
+/// How a picture is asked for: as many steps as look alive, at twice the size they are shown in.
+pub const STEPS: usize = 12;
+const SIZE: u32 = 96;
+impl Door {
+    /// `None` while no agent is open to this PC, or OpenBot does not run.
+    pub fn open(root: &Path) -> Option<Door> {
+        let read = |name: &str| crate::util::read(root.join("automation").join(name));
+        Some(Door { port: office::port(&read("url")?)?, key: read("token")?.trim().to_string() })
+    }
+    fn ask(&self, path: &str, body: Option<&str>) -> Result<String, String> {
+        let (code, answer) = crate::web::ask_local(self.port, path, &self.key, body, 8 << 20).map_err(|e| e.message())?;
+        let answer = String::from_utf8_lossy(&answer).into_owned();
+        match code {
+            200..=299 => Ok(answer),
+            _ => Err(Some(office::trouble(&answer)).filter(|t| !t.is_empty()).unwrap_or(format!("HTTP {code}"))),
+        }
+    }
+    pub fn mates(&self) -> Option<Vec<Mate>> {
+        office::mates(&self.ask("/v1/agents", None).ok()?)
+    }
+    /// What an agent waits for. It has to be open all the way.
+    pub fn requests(&self, agent: &str) -> Option<Vec<Request>> {
+        Some(office::requests(agent, &self.ask(&format!("/v1/agents/{}/pending", office::segment(agent)), None).ok()?))
+    }
+    /// `state`: as OpenBot calls it.
+    pub fn faces(&self, agent: &str, state: &str) -> Option<Faces> {
+        let path = format!("/v1/agents/{}/avatar?size={SIZE}&state={state}&frames={STEPS}", office::segment(agent));
+        let (code, png) = crate::web::ask_local(self.port, &path, &self.key, None, 8 << 20).ok()?;
+        (code == 200).then(|| strip(image::decode(&png, 0).ok()?)).flatten()
+    }
+    /// Sends a message. `id` is ours, so that it is not taken twice. Returns by what to ask for the reply.
+    pub fn say(&self, agent: &str, text: &str, id: &str) -> Result<String, String> {
+        let answer = self.ask(&format!("/v1/agents/{}/messages", office::segment(agent)), Some(&office::message(text, id)))?;
+        office::delivery(&answer).ok_or_else(String::new)
+    }
+    pub fn reply(&self, agent: &str, delivery: &str) -> Result<Reply, String> {
+        self.ask(&format!("/v1/agents/{}/deliveries/{}", office::segment(agent), office::segment(delivery)), None).map(|r| office::reply(&r))
+    }
+    pub fn answer(&self, r: &str, agent: &str, given: &[(String, Vec<String>)]) -> Result<(), String> {
+        self.ask(&format!("/v1/agents/{}/prompts/{}/answer", office::segment(agent), office::segment(r)), Some(&office::answers(given))).map(drop)
+    }
+    pub fn decide(&self, r: &str, agent: &str, accept: bool) -> Result<(), String> {
+        self.ask(&format!("/v1/agents/{}/approvals/{}/respond", office::segment(agent), office::segment(r)), Some(&office::decision(accept))).map(drop)
+    }
+}
+/// Squares side by side in one picture, each on its own.
+fn strip(p: Pixels) -> Option<Faces> {
+    let (side, row) = (p.h as usize, p.w as usize * 4);
+    if side == 0 || !p.w.is_multiple_of(p.h) || p.bgra.len() != row * side {
+        return None;
+    }
+    let one = |i: usize| {
+        let part = |y: usize| &p.bgra[y * row + i * side * 4..][..side * 4];
+        Pixels { w: p.h, h: p.h, bgra: (0..side).flat_map(part).copied().collect() }
+    };
+    Some(Faces { frames: (0..(p.w / p.h) as usize).map(one).collect() })
 }
 
 #[cfg(test)]
@@ -95,5 +151,75 @@ projection_thread_activities(thread_id, activity_type, payload_json) AS (VALUES
     #[test]
     fn a_database_of_another_kind_is_none() {
         assert!(agents(&Db::open(Path::new(":memory:")).unwrap(), "", true).is_none());
+    }
+
+    /// Answers each request in turn with what belongs to its path, and gives back what was asked.
+    fn stand_in(answers: Vec<(&'static str, &'static str)>) -> (Door, std::thread::JoinHandle<Vec<String>>) {
+        use std::io::{Read, Write};
+        let at = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = at.local_addr().unwrap().port();
+        let serves = std::thread::spawn(move || {
+            let mut asked = vec![];
+            for (status, body) in answers {
+                let (mut s, _) = at.accept().unwrap();
+                let (mut all, mut b) = (vec![], [0u8; 4096]);
+                loop {
+                    let n = s.read(&mut b).unwrap();
+                    all.extend_from_slice(&b[..n]);
+                    let text = String::from_utf8_lossy(&all).into_owned();
+                    let Some((head, rest)) = text.split_once("\r\n\r\n") else { continue };
+                    let size = head.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length:")?.trim().parse().ok()).unwrap_or(0);
+                    if n == 0 || rest.len() >= size {
+                        asked.push(text);
+                        break;
+                    }
+                }
+                write!(s, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+            asked
+        });
+        (Door { port, key: "secret".into() }, serves)
+    }
+    #[test]
+    fn it_speaks_with_openbot() {
+        let (door, serves) = stand_in(vec![
+            ("200 OK", r#"[{"id":"a","name":"Ada","access":"full","avatarVersion":"1","status":"ready"}]"#),
+            ("202 Accepted", r#"{"messageId":"m","deliveries":[{"id":"d 1","status":"queued"}]}"#),
+            ("200 OK", r#"{"status":"completed","answer":"Hi"}"#),
+            ("200 OK", r#"{"ok":true}"#),
+            ("429 Too Many Requests", r#"{"error":"Try later."}"#),
+            ("302 Found\r\nLocation: http://127.0.0.1:1/", ""),
+        ]);
+        assert_eq!(door.mates().unwrap()[0].name, "Ada");
+        assert_eq!(door.say("a", "hé", "1").as_deref(), Ok("d 1"));
+        assert_eq!(door.reply("a", "d 1"), Ok(Reply::Came("Hi".into())));
+        assert_eq!(door.answer("r", "a", &[("q".into(), vec!["One".into()])]), Ok(()));
+        assert_eq!(door.decide("r", "a", true), Err("Try later.".into()));
+        assert_eq!(door.reply("a", "d"), Err("HTTP 302".into()), "the key goes nowhere else");
+        let asked = serves.join().unwrap();
+        let first: Vec<_> = asked.iter().map(|a| a.lines().next().unwrap()).collect();
+        assert_eq!(
+            first[..5],
+            [
+                "GET /v1/agents HTTP/1.1",
+                "POST /v1/agents/a/messages HTTP/1.1",
+                "GET /v1/agents/a/deliveries/d%201 HTTP/1.1",
+                "POST /v1/agents/a/prompts/r/answer HTTP/1.1",
+                "POST /v1/agents/a/approvals/r/respond HTTP/1.1"
+            ]
+        );
+        // OpenBot refuses whatever comes from a web page or for another host.
+        for a in &asked {
+            assert!(a.contains("Authorization: Bearer secret\r\n") && a.contains(&format!("Host: 127.0.0.1:{}\r\n", door.port)) && !a.contains("Origin:"), "{a}");
+        }
+        assert!(asked[1].contains("Content-Type: application/json") && asked[1].ends_with(r#"{"text":"hé","clientMessageId":"1"}"#), "{}", asked[1]);
+    }
+    #[test]
+    fn a_strip_is_cut_into_squares() {
+        let px = |n: u8| [n; 4];
+        let p = Pixels { w: 4, h: 2, bgra: [1, 1, 2, 2, 1, 1, 2, 2].into_iter().flat_map(px).collect() };
+        let f = strip(p).unwrap().frames;
+        assert_eq!((f.len(), f[0].bgra.clone(), f[1].bgra.clone()), (2, vec![1; 16], vec![2; 16]));
+        assert!(strip(Pixels { w: 3, h: 2, bgra: vec![0; 24] }).is_none());
     }
 }

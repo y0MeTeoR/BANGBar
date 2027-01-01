@@ -1,7 +1,9 @@
 //! The pill's main panel: music, timer, things kept, the day.
 use super::bar::{greeting, music_color};
+use super::crew;
 use crate::state::*;
 use crate::ui::*;
+use bar_compose::painter::Shared;
 use bar_compose::Align;
 use bar_core::date::{countdown, minutes, part, Part};
 use bar_core::i18n::{capital, pair, tr, weekday_short};
@@ -48,6 +50,8 @@ fn weeks(st: &State) -> usize {
 struct Parts {
     media: bool,
     timer: bool,
+    /// How tall the card of the agents is, and whether that is all of it.
+    agents: Option<(f32, bool)>,
     /// How tall the list under the tabs is.
     list: Option<f32>,
     events: usize,
@@ -61,6 +65,9 @@ impl Parts {
         if self.timer {
             y += 52.0 + 10.0;
         }
+        if let Some((h, _)) = self.agents {
+            y += h + 10.0;
+        }
         if let Some(list) = self.list {
             // A single list needs no switch above it.
             y += if tabs(st).len() > 1 { 36.0 + 10.0 } else { 0.0 } + list + 10.0;
@@ -73,12 +80,13 @@ impl Parts {
 }
 /// The field for a new event is at the very end. To keep it in reach on a low screen the day shows fewer events and the
 /// list gets shorter. What is above the calendar leaves only for the whole month, and is back when that is closed.
-fn parts(st: &State, ctx: Ctx) -> Parts {
+fn parts(st: &State, sh: &Shared, ctx: Ctx) -> Parts {
     let (h, room) = (&st.cfg.home, crate::layout::room(st, ctx));
-    let mut p = Parts { media: h.media && st.track.is_some(), timer: h.timer, list: tab(st).map(|_| SHORT), events: 1 };
+    let mut p = Parts { media: h.media && st.track.is_some(), timer: h.timer, agents: None, list: tab(st).map(|_| SHORT), events: 1 };
+    agents(&mut p, st, sh, room);
     if h.calendar && st.month {
         // As for the longest month, so that nothing comes and goes from one to the next.
-        let leaving: [fn(&mut Parts); 3] = [|p| p.list = None, |p| p.timer = false, |p| p.media = false];
+        let leaving: [fn(&mut Parts); 4] = [|p| p.agents = None, |p| p.list = None, |p| p.timer = false, |p| p.media = false];
         for leave in leaving {
             if p.height(st, 6) > room {
                 leave(&mut p);
@@ -94,18 +102,32 @@ fn parts(st: &State, ctx: Ctx) -> Parts {
     p.list = p.list.map(|_| most.min(LIST).max(roomy).max(SHORT));
     p
 }
+/// The agents come last: what is there already keeps its place. Only when one of them waits for the user does the list give way.
+fn agents(p: &mut Parts, st: &State, sh: &Shared, room: f32) {
+    let w = W - PAD * 2.0;
+    let Some(whole) = crew::card_height(st, sh, w, true) else { return };
+    let small = crew::card_height(st, sh, w, false).unwrap_or(whole);
+    let urgent = st.mate().is_some_and(|a| a.phase.waits());
+    let list = p.list;
+    for (height, list) in [(Some((whole, true)), list), (urgent.then_some((whole, true)), None), (Some((small, false)), list), (urgent.then_some((small, false)), None), (None, list)] {
+        (p.agents, p.list) = (height, list);
+        if height.is_some() && p.height(st, weeks(st)) <= room {
+            return;
+        }
+    }
+}
 /// How tall the list has to be for all that waits there. The same for every tab, so that they stay where they are when
 /// another one is chosen. What was copied is always a lot, and has a window of its own.
 fn needs(st: &State) -> f32 {
     tabs(st).into_iter().map(|t| if t == Tab::Stash { 0.0 } else { rows(st, t) as f32 * row_height(t) + if t == Tab::Todo { 42.0 } else { 34.0 } }).fold(0.0, f32::max)
 }
 /// Whether the whole month leaves no room for the lists.
-pub fn crowded_out(st: &State, ctx: Ctx) -> bool {
-    tab(st).is_some() && parts(st, ctx).list.is_none()
+pub fn crowded_out(st: &State, sh: &Shared, ctx: Ctx) -> bool {
+    tab(st).is_some() && parts(st, sh, ctx).list.is_none()
 }
 
-pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
-    (W, parts(st, ctx).height(st, weeks(st)).min(ctx.h - 24.0))
+pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
+    (W, parts(st, sh, ctx).height(st, weeks(st)).min(ctx.h - 24.0))
 }
 
 pub fn player_size(st: &State) -> (f32, f32) {
@@ -132,7 +154,7 @@ fn no_words(ui: &mut Ui, list: Rect) {
 pub fn draw(ui: &mut Ui) {
     super::widgets::fold(ui);
     let (st, c) = (ui.st, ui.c);
-    let parts = parts(st, ui.ctx);
+    let parts = parts(st, ui.p.shared(), ui.ctx);
     let mut a = ui.p.area().inset(PAD, PAD);
     let mut head = a.cut_top(50.0);
     a.cut_top(12.0);
@@ -162,6 +184,10 @@ pub fn draw(ui: &mut Ui) {
     }
     if parts.timer {
         timer(ui, a.cut_top(52.0));
+        a.cut_top(10.0);
+    }
+    if let Some((h, whole)) = parts.agents {
+        crew::card(ui, a.cut_top(h), whole);
         a.cut_top(10.0);
     }
     if let (Some(on), Some(height)) = (tab(st), parts.list) {
@@ -757,6 +783,12 @@ pub fn day(ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn shared() -> Shared {
+        bar_compose::Gfx::fonts().unwrap()
+    }
+    fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+        super::size(st, &shared(), ctx)
+    }
     use crate::ui::tests::{screen, state, Easel};
     use bar_core::config::Edge;
     use bar_platform::notify::Note;
@@ -821,7 +853,7 @@ mod tests {
     #[test]
     fn the_list_grows_with_what_waits_in_it() {
         let mut st = state();
-        let list = |st: &State, h: f32| parts(st, screen(h)).list.unwrap();
+        let list = |st: &State, h: f32| parts(st, &shared(), screen(h)).list.unwrap();
         let few = size(&st, screen(1080.0)).1;
         assert_eq!(list(&st, 1080.0), LIST);
         st.notes = notes(5);
@@ -832,6 +864,27 @@ mod tests {
         st.notes = notes(40);
         assert_eq!(list(&st, 1080.0), LIST_MOST);
         assert_eq!(list(&st, 680.0), LIST, "a low screen keeps it as it was");
+    }
+    #[test]
+    fn agents_take_only_the_room_that_is_left() {
+        use bar_core::agents::{Agent, Maker, Phase};
+        let (sh, mut st) = (shared(), state());
+        let card = |st: &State, h: f32| {
+            let p = parts(st, &sh, screen(h));
+            assert!(p.height(st, 1) <= crate::layout::room(st, screen(h)) || p.agents.is_none(), "on {h}");
+            (p.agents.map(|a| a.1), p.list.is_some())
+        };
+        assert_eq!(card(&st, 1080.0), (None, true), "there are none");
+        st.agents = Some(vec![Agent { id: "a".into(), by: Maker::OpenBot, ..Default::default() }]);
+        assert_eq!(card(&st, 1080.0), (Some(true), true));
+        let low = (500..1080).rev().map(|h| card(&st, h as f32)).collect::<Vec<_>>();
+        assert!(low.iter().all(|c| c.1), "the list stays");
+        assert!(low.contains(&(Some(false), true)) && low.last() == Some(&(None, true)), "first the faces alone, then nothing");
+        // Somebody who needs an answer comes before the list.
+        st.agents.as_mut().unwrap()[0].phase = Phase::Question;
+        assert!((500..1080).any(|h| card(&st, h as f32) == (Some(true), false)));
+        st.month = true;
+        assert!(parts(&st, &sh, screen(720.0)).agents.is_none(), "the month needs all of it");
     }
     #[test]
     fn every_event_of_a_full_day_can_be_reached() {
@@ -890,7 +943,7 @@ mod tests {
             for (month, floating, edge) in [false, true].into_iter().flat_map(|m| [(m, false, Edge::Bottom), (m, true, Edge::Bottom), (m, false, Edge::Left)]) {
                 (st.month, st.cfg.bar.floating_panels, st.cfg.bar.edge) = (month, floating, edge);
                 let ctx = screen(h);
-                assert!(month || !crowded_out(&st, ctx), "only the month takes the place of the list");
+                assert!(month || !crowded_out(&st, &shared(), ctx), "only the month takes the place of the list");
                 if !month && h < 730.0 {
                     continue;
                 }

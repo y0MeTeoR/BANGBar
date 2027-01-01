@@ -512,6 +512,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.notifications",
             "home.quick_notes",
             "home.calculator",
+            "home.agents",
             "home.calendar",
             "home.focus_minutes",
             "home.break_minutes",
@@ -573,6 +574,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.notifications",
             "home.quick_notes",
             "home.calculator",
+            "home.agents",
             "home.calendar",
             "home.focus_minutes",
             "home.break_minutes",
@@ -1392,6 +1394,9 @@ fn home(l: &mut List) {
     l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
     l.toggle(tr("Quick notes"), "", cfg.home.quick_notes, |c| c.home.quick_notes ^= true);
     l.toggle(tr("Calculator"), tr("With calculation history"), cfg.home.calculator, |c| c.home.calculator ^= true);
+    if st.found.openbot {
+        l.toggle(tr("Agents"), tr("Write to those of OpenBot, and answer them"), cfg.home.agents, |c| c.home.agents ^= true);
+    }
     l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
     l.section(tr("Timer and focus"));
     l.toggle(tr("Ring when the time is up"), "", cfg.home.ring, |c| c.home.ring ^= true);
@@ -1663,6 +1668,19 @@ fn agents(l: &mut List) {
     l.switch(tr("Show the agents on the bar"), sub, on, Act::Set(Rc::new(move |c| c.bar.put(Island::Agents, (!on).then_some(Zone::Middle)))));
     if on {
         l.toggle(tr("Only those at work"), tr("And those that wait for you"), cfg.ai.busy, |c| c.ai.busy ^= true);
+    }
+    if st.found.openbot {
+        l.toggle(tr("Show the agents in Home"), tr("Write to those of OpenBot, and answer them"), cfg.home.agents, |c| c.home.agents ^= true);
+        let full = st.office.mates.iter().filter(|m| m.full).count();
+        let sub = match full {
+            0 => tr("In OpenBot, open the settings of an agent and set “Local scripts” to Full").to_string(),
+            n => tr("Agents that can be written to from here: {}").replace("{}", &n.to_string()),
+        };
+        if let Some(app) = st.app_by(Maker::OpenBot).filter(|_| full == 0) {
+            l.button(tr("Write to your agents from here"), &sub, tr("Open"), Act::Launch(app.id.clone()));
+        } else {
+            l.row(tr("Write to your agents from here"), &sub, 0.0);
+        }
     }
     l.button(tr("Tell me when an agent needs me"), "", tr("Notifications"), Act::Open(What::Settings(Page::Alerts)));
 }

@@ -1,6 +1,7 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
 use crate::ask::{self, Audience, Outcome, Who};
-use bar_core::agents::{Agent, Maker, Today};
+use crate::state::Look;
+use bar_core::agents::{Agent, Maker, Phase};
 use bar_core::color::Color;
 use bar_core::config::{Ai, Config, Tool};
 use bar_core::date::{self, Date};
@@ -8,6 +9,7 @@ use bar_core::feeds::{self, Town, Weather};
 use bar_core::i18n::tr;
 use bar_core::ics::{self, Event};
 use bar_core::lyrics::{self, Song};
+use bar_core::office::{self, Mate, Reply, Request};
 use bar_core::removal::Remove;
 use bar_core::stash::{is_shot, read_text, Picture, StashKind};
 use bar_core::usage::{self, Plan};
@@ -121,7 +123,13 @@ pub enum Msg {
     /// It is in place, or what went wrong.
     Updated(Result<(), String>),
     /// The agents of a program, if they could be read, and the files that tell about them where they are not always the same.
-    Agents(Maker, Option<Vec<Agent>>, Vec<PathBuf>, Option<Today>),
+    Agents(Maker, Option<Vec<Agent>>, Vec<PathBuf>, Desk),
+    /// The pictures of an agent of OpenBot; none if there are none.
+    Face(String, Look, Vec<Pixels>),
+    /// What has become of the message with that id.
+    Reply(String, Reply),
+    /// Whether OpenBot has taken the answer to that request.
+    Answered(String, Result<(), String>),
     /// The desktop picture of every screen, the accent colour of the main one, and blurred pictures for the glass.
     Wallpaper(Vec<(isize, Pixels)>, Option<Color>, Vec<(isize, Pixels)>),
     /// The wallpaper may have changed.
@@ -570,21 +578,89 @@ pub struct Found {
     pub asked: [Outcome; 2],
 }
 
-pub fn agents(link: &Link, by: Maker) {
+/// What OpenBot says itself: whether it runs, who may be seen from here, and what those wait for who can be answered.
+#[derive(Default)]
+pub struct Desk {
+    pub open: bool,
+    pub mates: Vec<Mate>,
+    pub asks: Vec<Request>,
+}
+/// `all`: asks every agent of OpenBot what it waits for. Otherwise only those that say they do.
+pub fn agents(link: &Link, by: Maker, all: bool) {
     let link = link.clone();
     thread("agents", move || {
-        let mut today = None;
+        let mut desk = Desk::default();
         let (all, files) = match by {
             Maker::T3 => (os::agents::root().and_then(|r| os::agents::read(&r)).map(|r| bar_core::agents::agents(&r, by)), vec![]),
             Maker::OpenCode => (os::opencode::database().and_then(|f| os::opencode::read(&f)).map(|r| bar_core::agents::agents(&r, by)), vec![]),
             Maker::Copilot => os::copilot::root().map(|r| os::copilot::read(&r)).map_or((None, vec![]), |(all, files)| (Some(all), files)),
-            Maker::OpenBot => {
-                let all = os::openbot::root().and_then(|r| os::openbot::read(&r));
-                (all.map(|(agents, day)| (today = Some(day), agents).1), vec![])
-            }
+            Maker::OpenBot => (os::openbot::root().and_then(|r| openbot(&r, all, &mut desk)), vec![]),
         };
-        link.send(Msg::Agents(by, all, files, today));
+        link.send(Msg::Agents(by, all, files, desk));
     });
+}
+fn openbot(root: &Path, all: bool, desk: &mut Desk) -> Option<Vec<Agent>> {
+    let kept = os::openbot::read(root);
+    desk.open = os::openbot::runs(root);
+    let Some(door) = os::openbot::Door::open(root).filter(|_| desk.open) else { return kept };
+    let Some(mates) = door.mates() else { return kept };
+    for m in mates.iter().filter(|m| m.full && (all || m.phase == Phase::Question)) {
+        desk.asks.extend(door.requests(&m.id).unwrap_or_default());
+    }
+    desk.mates = mates;
+    Some(office::join(kept.unwrap_or_default(), &desk.mates))
+}
+fn door() -> Option<os::openbot::Door> {
+    os::openbot::Door::open(&os::openbot::root()?)
+}
+/// Gets the pictures of an agent of OpenBot in one state.
+pub fn face(link: &Link, id: String, look: Look) {
+    let link = link.clone();
+    thread("face", move || {
+        let frames = door().and_then(|d| d.faces(&id, look.name().0)).map_or(vec![], |f| f.frames);
+        link.send(Msg::Face(id, look, frames));
+    });
+}
+/// Sends a message to an agent of OpenBot, and waits for the reply for as long as it takes. `id`: ours for the message.
+pub fn say(link: &Link, agent: String, text: String, id: String) {
+    /// An agent can be at it for long. After this the reply is only in OpenBot.
+    const MOST: Duration = Duration::from_secs(3 * 3600);
+    let link = link.clone();
+    thread("say", move || {
+        let sent = door().map_or(Err(tr("OpenBot is closed").into()), |d| d.say(&agent, &text, &id));
+        let delivery = match sent {
+            Ok(d) => d,
+            Err(e) => return link.send(Msg::Reply(id, Reply::Failed(e))),
+        };
+        let from = Instant::now();
+        while from.elapsed() < MOST {
+            // In a hurry only while the answer may be a quick one.
+            std::thread::sleep(Duration::from_secs(if from.elapsed().as_secs() < 120 { 1 } else { 5 }));
+            // OpenBot may have been restarted meanwhile, and has another key then.
+            match door().map(|d| d.reply(&agent, &delivery)) {
+                Some(Ok(Reply::Waits)) | Some(Err(_)) | None => {}
+                Some(Ok(r)) => return link.send(Msg::Reply(id, r)),
+            }
+        }
+        link.send(Msg::Reply(id, Reply::Failed(String::new())));
+    });
+}
+/// Answers what an agent of OpenBot has asked.
+pub fn answer(link: &Link, agent: String, request: String, what: Answer) {
+    let link = link.clone();
+    thread("answer", move || {
+        let done = match (door(), &what) {
+            (None, _) => Err(tr("OpenBot is closed").into()),
+            (Some(d), Answer::Words(given)) => d.answer(&request, &agent, given),
+            (Some(d), Answer::Allow(yes)) => d.decide(&request, &agent, *yes),
+        };
+        link.send(Msg::Answered(request, done));
+    });
+}
+pub enum Answer {
+    /// For each question, by its id.
+    Words(Vec<(String, Vec<String>)>),
+    Allow(bool),
 }
 /// Tells the limits, and asks the programs themselves if what they left is old and somebody would see the answer.
 pub fn limits(link: &Link, cfg: &Ai, by: Audience) {

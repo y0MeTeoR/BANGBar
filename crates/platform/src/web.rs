@@ -40,7 +40,7 @@ fn status(code: u32) -> HRESULT {
 }
 
 /// What is longer than `limit` bytes is an error: a part of it could be taken for the whole. `so_far` hears how many there are.
-pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+pub fn fetch(url: &str, limit: usize, so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
     unsafe {
         let wide: Vec<u16> = url.encode_utf16().collect();
         // A length of 0 tells WinHTTP to look for a terminating NUL, which wide does not have.
@@ -64,27 +64,61 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
         let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
         let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
         WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
-        WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
-        let (mut code, mut n) = (0u32, 4u32);
-        WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut())?;
+        let code = answered(&r)?;
         if code != 200 {
             return Err(Error::new(status(code), format!("HTTP {code}")));
         }
-        let mut out = vec![];
-        let mut b = [0u8; 16384];
-        loop {
-            let mut n = 0;
-            WinHttpReadData(r.0, b.as_mut_ptr() as _, b.len() as u32, &mut n)?;
-            if n == 0 {
-                break;
-            }
-            if out.len() + n as usize > limit {
-                return Err(ERROR_FILE_TOO_LARGE.into());
-            }
-            out.extend_from_slice(&b[..n as usize]);
-            so_far(out.len());
+        read_all(&r, limit, so_far)
+    }
+}
+/// Waits for the answer and says what the server made of it.
+unsafe fn answered(r: &Handle) -> Result<u32> {
+    let (mut code, mut n) = (0u32, 4u32);
+    unsafe {
+        WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
+        WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut())?;
+    }
+    Ok(code)
+}
+unsafe fn read_all(r: &Handle, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+    let mut out = vec![];
+    let mut b = [0u8; 16384];
+    loop {
+        let mut n = 0;
+        unsafe { WinHttpReadData(r.0, b.as_mut_ptr() as _, b.len() as u32, &mut n)? };
+        if n == 0 {
+            return Ok(out);
         }
-        Ok(out)
+        if out.len() + n as usize > limit {
+            return Err(ERROR_FILE_TOO_LARGE.into());
+        }
+        out.extend_from_slice(&b[..n as usize]);
+        so_far(out.len());
+    }
+}
+
+/// Asks a program on this PC, which wants to see its own key: what it made of it, and its answer. Nothing of it leaves the PC,
+/// neither through a proxy nor because the program sends us elsewhere. `body`: sends that as JSON.
+pub fn ask_local(port: u16, path: &str, key: &str, body: Option<&str>, limit: usize) -> Result<(u32, Vec<u8>)> {
+    // Another line in the key would be another header.
+    if key.is_empty() || !key.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(E_INVALIDARG.into());
+    }
+    let head = format!("Authorization: Bearer {key}\r\n{}", if body.is_some() { "Content-Type: application/json\r\n" } else { "" });
+    let head: Vec<u16> = head.encode_utf16().collect();
+    let sent = body.unwrap_or_default().as_bytes();
+    unsafe {
+        let agent = HSTRING::from(concat!("Bar/", env!("CARGO_PKG_VERSION")));
+        let s = Handle::new(WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_NO_PROXY, None, None, 0))?;
+        WinHttpSetTimeouts(s.0, 2000, 2000, 5000, 10000)?;
+        let c = Handle::new(WinHttpConnect(s.0, w!("127.0.0.1"), port, 0))?;
+        let verb = if body.is_some() { w!("POST") } else { w!("GET") };
+        let r = Handle::new(WinHttpOpenRequest(c.0, verb, &HSTRING::from(path), None, None, std::ptr::null(), WINHTTP_OPEN_REQUEST_FLAGS(0)))?;
+        WinHttpSetOption(Some(r.0), WINHTTP_OPTION_REDIRECT_POLICY, Some(&WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes()))?;
+        let n = sent.len() as u32;
+        WinHttpSendRequest(r.0, Some(&head), (n > 0).then_some(sent.as_ptr() as _), n, n, 0)?;
+        let code = answered(&r)?;
+        Ok((code, read_all(&r, limit, |_| {})?))
     }
 }
 
@@ -121,6 +155,12 @@ mod tests {
     fn paths_stay_and_fragments_go() {
         assert_eq!(path("/a/b?x=1#frag"), "/a/b?x=1");
         assert_eq!(path(":443/cal.ics#top"), "/cal.ics");
+    }
+    #[test]
+    fn a_key_is_one_line() {
+        for bad in ["", "a\r\nHost: b", "a b", "é"] {
+            assert!(ask_local(1, "/", bad, None, 10).is_err());
+        }
     }
     #[test]
     fn only_https_is_fetched() {

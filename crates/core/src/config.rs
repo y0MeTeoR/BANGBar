@@ -1152,6 +1152,8 @@ pub struct Home {
     pub notifications: bool,
     pub quick_notes: bool,
     pub calculator: bool,
+    /// The agents of OpenBot, for those who have it.
+    pub agents: bool,
     pub calendar: bool,
     pub focus_minutes: i64,
     /// The break that starts by itself afterwards; 0 for none.
@@ -1450,6 +1452,7 @@ impl Default for Home {
             notifications: true,
             quick_notes: true,
             calculator: true,
+            agents: true,
             calendar: true,
             focus_minutes: 25,
             break_minutes: 0,

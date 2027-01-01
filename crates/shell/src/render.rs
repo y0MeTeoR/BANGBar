@@ -6,7 +6,7 @@ use crate::ui::*;
 use crate::{layout, views};
 use bar_compose::painter::Shared;
 use bar_compose::{Bitmap, Gfx, Painter};
-use bar_core::agents::{Agent, Maker, Phase, Today};
+use bar_core::agents::{Agent, Maker, Phase};
 use bar_core::bluetooth::DeviceKind;
 use bar_core::color::{rgb, Color, Contrast};
 use bar_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Island, Layout, Several, Showing, StartButton, StartSize};
@@ -16,6 +16,7 @@ use bar_core::feeds::{Day, Hour, Sky, Town, Weather};
 use bar_core::i18n::tr;
 use bar_core::ics::Event;
 use bar_core::layout::Seat;
+use bar_core::office::{self, Ask, Choice, Mate, Question, Reply, Request, Wish};
 use bar_core::release::{Note, Release, Version};
 use bar_core::removal::{Entry, Remove};
 use bar_core::stash::{Picture, Sort, StashKind};
@@ -145,10 +146,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     Some(vec![match name {
         "bar" => return Some(vec![]),
         // The panel of the agents, its page in the settings, and the bar with their island.
-        "crew" | "crew-settings" | "bar-crew" | "bar-crew-busy" => {
+        "crew" | "crew-ask" | "crew-allow" | "crew-reply" | "crew-off" | "home-crew" | "home-crew-ask" | "home-crew-allow" | "home-crew-reply" | "home-crew-off" | "crew-settings" | "bar-crew"
+        | "bar-crew-busy" => {
             crew(st);
+            desk(st, name.rsplit('-').next().unwrap_or_default());
             match name {
-                "crew" => What::Widget(Island::Agents),
+                n if n.starts_with("home-") => What::Home,
+                n if n.starts_with("crew") && n != "crew-settings" => What::Widget(Island::Agents),
                 "crew-settings" => What::Settings(Page::Ai),
                 _ => {
                     st.cfg.ai.busy = name.ends_with("busy");
@@ -835,8 +839,40 @@ fn crew(st: &mut State) {
         one("Mods", "claude-opus-5-6", Phase::Idle, "", 0, Some(250)),
         one("Six", "grok-4.7-build-fast", Phase::Done, "", 200_000, Some(100)),
     ]);
-    st.today = Some(Today { done: 67, tokens: 6_688_283, next: Some((now + 3 * 86400, "Weekly report".into())) });
     st.found.openbot = true;
+}
+
+/// What OpenBot lets one do with them: nothing, if it is `off`.
+fn desk(st: &mut State, what: &str) {
+    let o = &mut st.office;
+    o.open = true;
+    if what == "off" {
+        return;
+    }
+    let mate = |name: &str, full| Mate { id: name.into(), name: name.into(), full, ..Default::default() };
+    o.mates = vec![mate("QA Tester", true), mate("Bug Fixer", true), mate("Writer", false)];
+    let choice = |label: &str, about: &str| Choice { label: label.into(), about: about.into() };
+    let ask = match what {
+        "ask" => Ask::Questions(vec![Question {
+            id: "q".into(),
+            text: "The update test needs a restart. When may I do it?".into(),
+            detail: "It takes about two minutes. Nothing that is open gets lost.".into(),
+            options: vec![choice("Now", "Restarts at once"), choice("Tonight at 23:00", ""), choice("Leave this test out", "")],
+            many: false,
+        }]),
+        "allow" => {
+            Ask::Approval(Wish { kind: office::Kind::Command, reason: "Publish the branch with the fix".into(), command: "git push origin fix/tray-clicks".into(), folder: r"C:\Code\Notes".into() })
+        }
+        _ => {
+            o.chosen = Some("Bug Fixer".into());
+            if what == "reply" {
+                let reply = "**Both are fixed.**\n\n- The icon no longer jumps when the bar hides\n- A click on the edge of the screen counts again\n\nI have added a test for each. The full run takes `42 s` and passes. One thing is left to decide: the old setting has no use any more, so it could go in the next version. I would keep it for now and hide it, because somebody may still have it in their settings file.";
+                o.said = Some(Said { id: "1".into(), agent: "Bug Fixer".into(), name: "Bug Fixer".into(), text: "How far are you with the two bugs?".into(), reply: Reply::Came(reply.into()) });
+            }
+            return;
+        }
+    };
+    o.asks = vec![Request { agent: "QA Tester".into(), id: "r".into(), ask }];
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {

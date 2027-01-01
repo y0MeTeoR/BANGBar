@@ -1,7 +1,7 @@
 //! Everything the interface can show, and everything it can ask for.
 use crate::ui::Badge;
 use bar_compose::Bitmap;
-use bar_core::agents::{Agent, Maker, Phase, Today};
+use bar_core::agents::{Agent, Maker, Phase};
 use bar_core::calendars::{self, Day};
 use bar_core::color::{Color, Contrast, Palette};
 use bar_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
@@ -13,6 +13,7 @@ use bar_core::i18n::{self, tr};
 use bar_core::ics::Event;
 use bar_core::jumps::Group;
 use bar_core::lyrics::{self, Line};
+use bar_core::office::{Ask, Mate, Question, Reply, Request};
 use bar_core::release::{Release, Version};
 use bar_core::start::{Folder, StartPins, Tile};
 use bar_core::stash::{Sort, Stash};
@@ -234,6 +235,131 @@ pub enum Field {
     Memo,
     /// Calculator expression in the Home panel.
     Calc,
+    /// What to say to an agent, or the answer to its question.
+    Ask,
+}
+
+/// What one can do with an agent without leaving the bar. What answers a request names it: another one may have taken its place.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Deed {
+    Choose(String),
+    /// The same, in the panel: where it was chosen there was no room for more.
+    Visit(String),
+    /// One of the answers that it offers.
+    Take {
+        request: String,
+        label: String,
+    },
+    /// Those that were chosen are all.
+    Enough(String),
+    Allow {
+        request: String,
+        accept: bool,
+    },
+    /// Its reply was read.
+    Read,
+}
+
+/// What OpenBot lets programs on this PC know and do. Each agent has a switch for that in OpenBot.
+#[derive(Default)]
+pub struct Office {
+    /// OpenBot runs.
+    pub open: bool,
+    pub mates: Vec<Mate>,
+    pub asks: Vec<Request>,
+    /// Whose turn it is on the card, if somebody was chosen.
+    pub chosen: Option<String>,
+    /// The request the next three are about.
+    pub about: String,
+    /// The answers to its first questions.
+    pub given: Vec<(String, Vec<String>)>,
+    /// What is chosen so far where several answers are possible.
+    pub ticks: Vec<String>,
+    /// The answer is on its way.
+    pub answering: bool,
+    /// What OpenBot had against the last answer.
+    pub trouble: String,
+    /// Answered already, even if OpenBot still has it on its list.
+    pub done: Vec<String>,
+    pub said: Option<Said>,
+    /// Pictures, by agent and what it does.
+    pub faces: HashMap<(String, Look), Face>,
+    /// Seconds since Bar has started, as long as the pictures move.
+    pub beat: f32,
+}
+/// What an agent was told from here, and its reply.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Said {
+    /// Ours, to know the reply by.
+    pub id: String,
+    pub agent: String,
+    pub name: String,
+    pub text: String,
+    pub reply: Reply,
+}
+/// What an agent looks like.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Look {
+    Rests,
+    Works,
+    Waits,
+}
+impl Look {
+    pub fn of(p: Phase) -> Look {
+        match p {
+            Phase::Working => Look::Works,
+            p if p.waits() => Look::Waits,
+            _ => Look::Rests,
+        }
+    }
+    /// As OpenBot calls it, and the seconds until it starts over.
+    pub fn name(self) -> (&'static str, f32) {
+        match self {
+            Look::Rests => ("idle", 2.4),
+            Look::Works => ("working", 1.5),
+            Look::Waits => ("needs-person", 1.5),
+        }
+    }
+}
+pub struct Face {
+    pub version: String,
+    /// When it was asked for. Empty until it is there.
+    pub at: Instant,
+    pub frames: Vec<Rc<Bitmap>>,
+}
+impl Office {
+    pub fn mate(&self, id: &str) -> Option<&Mate> {
+        self.mates.iter().find(|m| m.id == id)
+    }
+    /// Whether one can write to it and answer it from here.
+    pub fn full(&self, id: &str) -> bool {
+        self.mate(id).is_some_and(|m| m.full)
+    }
+    /// What an agent waits for.
+    pub fn asked<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a Request> {
+        self.asks.iter().filter(move |r| r.agent == id)
+    }
+    /// The question of a request that is to be answered next.
+    pub fn question(&self, request: &str) -> Option<&Question> {
+        let Ask::Questions(all) = &self.asks.iter().find(|r| r.id == request)?.ask else { return None };
+        all.get(if self.about == request { self.given.len() } else { 0 })
+    }
+    /// What was chosen for another request is not for this one.
+    pub fn turn_to(&mut self, request: &str) {
+        if self.about != request {
+            (self.about, self.given, self.ticks, self.trouble, self.answering) = (request.into(), vec![], vec![], String::new(), false);
+        }
+    }
+    /// The picture of an agent as it is at the moment. `still`: always the same one.
+    pub fn face(&self, id: &str, p: Phase, still: bool) -> Option<&Rc<Bitmap>> {
+        let look = Look::of(p);
+        let of = |l: Look| self.faces.get(&(id.to_string(), l)).filter(|f| !f.frames.is_empty());
+        // Until the right one is there, another one will do.
+        let (l, f) = [look, Look::Rests, Look::Works, Look::Waits].into_iter().find_map(|l| Some((l, of(l)?)))?;
+        let n = f.frames.len();
+        let i = if still || l != look { 0 } else { (self.beat / l.name().1 * n as f32) as usize % n };
+        f.frames.get(i)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -386,6 +512,8 @@ pub enum Act {
     RegenPhoneToken,
     /// Show a thread of T3 Code.
     Agent(String),
+    /// On the card of the agents.
+    Crew(Deed),
     NoteDismiss(u32),
     NotesDismiss(Vec<u32>),
     /// Show all notifications of a sender, or only the newest again.
@@ -544,6 +672,8 @@ pub enum To {
     Flash,
     /// A thread of T3 Code.
     Thread(String),
+    /// The reply of an agent, which is on the card of the agents.
+    Crew,
     /// A file that was downloaded.
     File(String),
     /// What a version brought, or why it did not work.
@@ -771,8 +901,8 @@ pub struct State {
     pub toast: Option<Toast>,
     /// The agents of all programs that are asked for them, once they are known.
     pub agents: Option<Vec<Agent>>,
-    /// What OpenBot says about the day.
-    pub today: Option<Today>,
+    /// What can be done with those of OpenBot from here.
+    pub office: Office,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
@@ -952,7 +1082,7 @@ impl State {
             progress: Default::default(),
             numbers: Default::default(),
             agents: None,
-            today: None,
+            office: Default::default(),
             tasks: vec![],
             jumps: vec![],
             in_tray: false,
@@ -1542,6 +1672,14 @@ impl State {
             _ => 2,
         });
         all
+    }
+    /// Who is on the card of the agents: the one that was chosen, or whoever needs the user most.
+    pub fn mate(&self) -> Option<&Agent> {
+        let (all, o) = (self.crew(), &self.office);
+        let chosen = || all.iter().find(|a| Some(&a.id) == o.chosen.as_ref());
+        let waits = || all.iter().find(|a| a.phase.waits());
+        let full = || all.iter().find(|a| o.full(&a.id));
+        chosen().or_else(waits).or_else(full).or(all.first()).copied()
     }
     /// What an app wears on its icon: the picture of its first window that has one, or else its number.
     pub fn badge(&self, t: &Task) -> Option<Badge> {

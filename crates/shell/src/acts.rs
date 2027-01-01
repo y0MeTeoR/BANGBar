@@ -11,6 +11,7 @@ use bar_core::config::{Island, Several, Tool, Tools};
 use bar_core::edit::TextBox;
 use bar_core::i18n::tr;
 use bar_core::layout::Seat;
+use bar_core::office::{Ask, Reply};
 use bar_core::removal::Remove;
 use bar_core::start::{StartPins, Tile};
 use bar_core::stash::StashKind;
@@ -363,7 +364,7 @@ impl App {
             Act::Tab(t) => {
                 self.set_field(None);
                 self.st.tab = t;
-                if self.screen(at.monitor).is_some_and(|s| crate::views::crowded_out(&self.st, s.ctx)) {
+                if self.screen(at.monitor).is_some_and(|s| crate::views::crowded_out(&self.st, &self.gfx.shared, s.ctx)) {
                     self.st.month = false;
                 }
                 self.dirty |= topic::VIEW;
@@ -499,6 +500,11 @@ impl App {
                 self.set(|c| c.phone.token = tok);
                 self.say(tr("iPhone & Tailscale"), tr("New token generated"));
             }
+            Act::Crew(Deed::Visit(id)) => {
+                self.crew(Deed::Choose(id));
+                self.act(Act::Open(What::Widget(Island::Agents)), at);
+            }
+            Act::Crew(d) => self.crew(d),
             Act::NoteDismiss(id) => self.dismiss(id),
             Act::NotesDismiss(ids) => ids.into_iter().for_each(|id| self.dismiss(id)),
             Act::Unfold(from) => {
@@ -1056,6 +1062,53 @@ impl App {
         self.dirty |= topic::VIEW;
     }
 
+    /// On the card of the agents.
+    fn crew(&mut self, d: Deed) {
+        let o = &mut self.st.office;
+        match d {
+            Deed::Choose(id) | Deed::Visit(id) => o.chosen = Some(id),
+            Deed::Read => o.said = None,
+            Deed::Allow { request, accept } => {
+                let Some(r) = o.asks.iter().find(|r| r.id == request) else { return };
+                if o.answering {
+                    return;
+                }
+                jobs::answer(&self.link, r.agent.clone(), request.clone(), jobs::Answer::Allow(accept));
+                (o.about, o.given, o.ticks, o.trouble, o.answering) = (request, vec![], vec![], String::new(), true);
+            }
+            Deed::Take { request, label } => {
+                if !o.question(&request).is_some_and(|q| q.many) {
+                    self.give(&request, Some(label));
+                } else {
+                    o.turn_to(&request);
+                    match o.ticks.iter().position(|t| *t == label) {
+                        Some(i) => drop(o.ticks.remove(i)),
+                        None => o.ticks.push(label),
+                    }
+                }
+            }
+            Deed::Enough(request) => drop(self.give(&request, None)),
+        }
+        self.dirty |= topic::AGENTS;
+    }
+    /// The answer to the question of a request that comes next: `last`, and what was chosen before. After the last question all
+    /// of them are sent. `false` when there is no such question any more.
+    fn give(&mut self, request: &str, last: Option<String>) -> bool {
+        let o = &mut self.st.office;
+        o.turn_to(request);
+        let Some(q) = o.question(request).map(|q| q.id.clone()).filter(|_| !o.answering) else { return false };
+        let mut all = std::mem::take(&mut o.ticks);
+        all.extend(last);
+        o.given.push((q, all));
+        o.trouble.clear();
+        let over = o.question(request).is_none();
+        if let Some(r) = o.asks.iter().find(|r| r.id == request).filter(|_| over) {
+            jobs::answer(&self.link, r.agent.clone(), r.id.clone(), jobs::Answer::Words(std::mem::take(&mut o.given)));
+            o.answering = true;
+        }
+        self.dirty |= topic::AGENTS;
+        true
+    }
     /// Enter in a field, or the button next to it.
     pub fn submit(&mut self, f: Field) {
         let text = self.st.draft(f).trim().to_string();
@@ -1082,6 +1135,28 @@ impl App {
                 clear(self);
                 self.set_field(None);
                 self.dirty |= topic::NOTES;
+            }
+            Field::Ask => {
+                let Some((id, name)) = self.st.mate().map(|a| (a.id.clone(), a.title.clone())) else { return };
+                if text.is_empty() || !self.st.office.full(&id) {
+                    return;
+                }
+                // What it has asked comes first. That is what the field says, too.
+                let asks = self.st.office.asked(&id).next().filter(|r| matches!(r.ask, Ask::Questions(_))).map(|r| r.id.clone());
+                if let Some(r) = asks {
+                    if self.give(&r, Some(text)) {
+                        clear(self);
+                    }
+                    return;
+                }
+                let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros());
+                let ours = format!("bar-{}-{at}", std::process::id());
+                jobs::say(&self.link, id.clone(), text.clone(), ours.clone());
+                self.st.office.said = Some(Said { id: ours, agent: id.clone(), name, text, reply: Reply::Waits });
+                // The card stays with it, whoever else has something to say meanwhile.
+                self.st.office.chosen = Some(id);
+                clear(self);
+                self.dirty |= topic::AGENTS;
             }
             Field::Memo => {
                 if !text.is_empty() {

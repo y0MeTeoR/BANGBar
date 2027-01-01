@@ -92,17 +92,6 @@ pub struct Agent {
     pub within: Vec<u32>,
 }
 
-/// What a program with agents says about the day.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Today {
-    /// Runs that came to their end.
-    pub done: u64,
-    /// Read for the first time and written. What was only read again is left out.
-    pub tokens: u64,
-    /// The next routine: when, as Unix seconds, and its name.
-    pub next: Option<(i64, String)>,
-}
-
 /// Whether OpenBot still runs, by the file it writes to every minute.
 pub fn beats(marker: &str, now: i64) -> bool {
     let Ok(v) = serde_json::from_str::<Value>(marker) else { return true };

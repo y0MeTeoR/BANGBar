@@ -21,6 +21,7 @@ use bar_core::edit::TextBox;
 use bar_core::i18n::{comma, pair, tr};
 use bar_core::jumps::{has_recent, Group};
 use bar_core::lyrics::{self, Song};
+use bar_core::office::Reply;
 use bar_core::release::{Memory, News, Version};
 use bar_core::stash::StashKind;
 use bar_core::store::{self, KeptTimer};
@@ -124,6 +125,8 @@ pub enum Tick {
     Github,
     Limits,
     Agents,
+    /// The pictures of agents move on.
+    Faces,
     /// Has somebody else changed the settings file?
     Reread,
     /// Is there a new version?
@@ -385,6 +388,8 @@ pub struct App {
     pub key_used: bool,
     /// The panel was opened by pointing, so it leaves with the pointer and never takes the keyboard.
     pub soft: bool,
+    /// When Bar has started.
+    since: Instant,
     /// Whose keyboard it was before a panel took it.
     pub before: isize,
     active: bool,
@@ -580,6 +585,7 @@ impl App {
             focus: None,
             focus_name: String::new(),
             soft: false,
+            since: Instant::now(),
             before: 0,
             passing: None,
             active: false,
@@ -974,6 +980,11 @@ impl App {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
         }
+        match self.portraits_move() {
+            Some(ms) if !self.waiting(Tick::Faces) => self.after(Tick::Faces, ms),
+            None => self.cancel(Tick::Faces),
+            _ => {}
+        }
         // Also during a game: a screen that it covers shows no wave, and the others are still looked at. While the keys of
         // the music are there, the wave is only away for a moment.
         let wave = self.st.keys.is_some() || self.screens.iter().any(|s| s.has_wave());
@@ -1221,9 +1232,13 @@ impl App {
             Tick::Agents => {
                 Maker::ALL.into_iter().for_each(|by| self.look_at_agents(by));
                 // Once more after the last one, to forget them.
-                if self.follows_any() || self.agents.iter().any(|a| a.looked.is_some()) {
+                if self.follows_any() || Maker::ALL.into_iter().any(|by| self.agents[by as usize].looked.is_some() && !self.keeps(by)) {
                     self.after(Tick::Agents, self.pause());
                 }
+            }
+            Tick::Faces => {
+                self.st.office.beat = self.since.elapsed().as_secs_f32();
+                self.dirty |= topic::AGENTS;
             }
             Tick::Update => {
                 if self.st.cfg.general.updates {
@@ -2079,15 +2094,37 @@ impl App {
                 self.st.update.stage = Stage::Failed(e);
                 self.dirty |= topic::UPDATE;
             }
-            Msg::Agents(by, now, files, today) => {
-                if self.follows(by) {
+            Msg::Agents(by, now, files, desk) => {
+                if self.follows(by) || self.keeps(by) {
                     self.agents[by as usize].files = files;
-                    if by == Maker::OpenBot && self.st.today != today {
-                        self.st.today = today;
-                        self.dirty |= topic::AGENTS;
+                    if by == Maker::OpenBot {
+                        self.desk(desk);
                     }
                     self.agents(by, now);
+                    if by == Maker::OpenBot {
+                        self.portraits();
+                    }
                 }
+            }
+            Msg::Face(id, look, frames) => {
+                if let Some(f) = st.office.faces.get_mut(&(id, look)).filter(|_| !frames.is_empty()) {
+                    f.frames = frames.into_iter().map(|p| Bitmap::new(p.w, p.h, p.bgra)).collect();
+                    self.dirty |= topic::AGENTS;
+                }
+            }
+            Msg::Reply(id, reply) => self.replied(&id, reply),
+            Msg::Answered(request, done) => {
+                let o = &mut st.office;
+                if o.about == request {
+                    o.answering = false;
+                    o.trouble = done.as_ref().err().map(|e| if e.is_empty() { tr("That did not work").to_string() } else { e.clone() }).unwrap_or_default();
+                }
+                if done.is_ok() {
+                    o.asks.retain(|r| r.id != request);
+                    o.done.push(request);
+                }
+                self.dirty |= topic::AGENTS;
+                self.look_again();
             }
             Msg::Wallpaper(small, accent, blurred) => {
                 let other = replace_pictures(&mut st.desktops, small);
@@ -2980,6 +3017,7 @@ impl App {
             }
             What::Clips => self.open_clips(),
             What::Home | What::Calendar => {
+                self.after(Tick::Agents, 0);
                 // Without the music card there would be no button to leave them.
                 if !self.st.cfg.home.media && self.st.tab == Tab::Lyrics {
                     self.st.tab = Tab::Stash;
@@ -3484,8 +3522,20 @@ impl App {
     }
     /// Whether the agents of a program are of interest: the pill tells about them, or their island or its settings show them.
     fn follows(&self, by: Maker) -> bool {
-        let shown = || self.st.cfg.bar.zone(Island::Agents).is_some() || matches!(self.panel(), Some(What::Widget(Island::Agents) | What::Settings(Page::Ai)));
+        let shown = || self.st.cfg.bar.zone(Island::Agents).is_some() || matches!(self.panel(), Some(What::Settings(Page::Ai))) || self.on_card(by);
         self.st.cfg.alerts.of(by) != Agents::Off || self.st.cfg.ai.with(by) && shown()
+    }
+    /// Whether the card with its agents is open, in Home or on its own.
+    fn on_card(&self, by: Maker) -> bool {
+        match self.panel() {
+            Some(What::Widget(Island::Agents)) => true,
+            Some(What::Home) => self.st.cfg.home.agents && by == Maker::OpenBot,
+            _ => false,
+        }
+    }
+    /// Whether to remember its agents while nobody looks, so that the card is there at once when Home opens.
+    fn keeps(&self, by: Maker) -> bool {
+        by == Maker::OpenBot && self.st.cfg.home.agents && self.st.cfg.ai.with(by)
     }
     fn follows_any(&self) -> bool {
         Maker::ALL.into_iter().any(|m| self.follows(m))
@@ -3494,11 +3544,20 @@ impl App {
     fn look_at_agents(&mut self, by: Maker) {
         /// How often to look without a sign. A session of GitHub Copilot may be new, and one of any program may have died without a word.
         const AGAIN: Duration = Duration::from_secs(15);
-        let wanted = self.follows(by);
+        /// OpenBot may have got a question that is not in its database yet.
+        const SOON: Duration = Duration::from_secs(4);
+        let (keeps, card) = (self.keeps(by), self.on_card(by));
+        let wanted = self.follows(by) || keeps && self.agents[by as usize].looked.is_none();
+        if !wanted && keeps {
+            return;
+        }
         let of = &mut self.agents[by as usize];
         if !wanted {
             if of.looked.is_some() {
                 *of = Default::default();
+                if by == Maker::OpenBot {
+                    self.desk(Default::default());
+                }
                 self.agents(by, None);
             }
             return;
@@ -3509,9 +3568,87 @@ impl App {
             Maker::OpenCode => vec![os::opencode::database().and_then(|f| os::opencode::stamp(&f))],
             Maker::OpenBot => vec![os::openbot::root().and_then(|r| os::opencode::stamp(&os::openbot::database(&r)))],
         };
-        if at != of.at || of.looked.is_none_or(|t| by != Maker::T3 && t.elapsed() > AGAIN) {
+        if at != of.at || of.looked.is_none_or(|t| by != Maker::T3 && t.elapsed() > if card && by == Maker::OpenBot { SOON } else { AGAIN }) {
             (of.at, of.looked) = (at, Some(Instant::now()));
-            jobs::agents(&self.link, by);
+            jobs::agents(&self.link, by, card);
+        }
+    }
+    /// Ask OpenBot now, whether it has written anything or not.
+    fn look_again(&mut self) {
+        if let Some(t) = &mut self.agents[Maker::OpenBot as usize].looked {
+            *t = Instant::now().checked_sub(Duration::from_secs(60)).unwrap_or(*t);
+        }
+        self.after(Tick::Agents, 300);
+    }
+    /// What OpenBot says itself about its agents. A new request turns the card to whoever it is from, unless something is being
+    /// written to another one.
+    fn desk(&mut self, mut now: jobs::Desk) {
+        let writes = !self.st.draft(Field::Ask).trim().is_empty();
+        let o = &mut self.st.office;
+        o.done.retain(|id| now.asks.iter().any(|r| r.id == *id));
+        now.asks.retain(|r| !o.done.contains(&r.id));
+        if let Some(r) = now.asks.iter().find(|r| !o.asks.iter().any(|was| was.id == r.id)).filter(|_| !writes) {
+            o.chosen = Some(r.agent.clone());
+        }
+        if !now.asks.iter().any(|r| r.id == o.about) {
+            (o.about, o.given, o.ticks, o.trouble, o.answering) = Default::default();
+        }
+        if (o.open, &o.mates, &o.asks) != (now.open, &now.mates, &now.asks) {
+            (o.open, o.mates, o.asks) = (now.open, now.mates, now.asks);
+            self.dirty |= topic::AGENTS;
+        }
+    }
+    /// Get the pictures that are missing for what the agents of OpenBot do now.
+    fn portraits(&mut self) {
+        /// How long to wait for one that did not come.
+        const AGAIN: Duration = Duration::from_secs(30);
+        let o = &mut self.st.office;
+        o.faces.retain(|k, _| o.mates.iter().any(|m| m.id == k.0));
+        for a in self.st.agents.iter().flatten() {
+            let Some(m) = o.mates.iter().find(|m| m.id == a.id) else { continue };
+            let key = (a.id.clone(), Look::of(a.phase));
+            let have = o.faces.get(&key).is_some_and(|f| f.version == m.version && (!f.frames.is_empty() || f.at.elapsed() < AGAIN));
+            if !have {
+                // The old one stays until then.
+                let frames = o.faces.remove(&key).map_or(vec![], |f| f.frames);
+                o.faces.insert(key.clone(), Face { version: m.version.clone(), at: Instant::now(), frames });
+                jobs::face(&self.link, key.0, key.1);
+            }
+        }
+    }
+    /// An agent has answered what it was told from here. Somebody who has closed the card hears of it.
+    fn replied(&mut self, id: &str, reply: Reply) {
+        let Some(said) = self.st.office.said.as_mut().filter(|s| s.id == id) else { return };
+        said.reply = reply;
+        let (name, text) = (
+            said.name.clone(),
+            match &said.reply {
+                Reply::Came(t) => bar_core::office::plain(t).lines().next().unwrap_or_default().chars().take(200).collect::<String>(),
+                _ => tr("That did not work").into(),
+            },
+        );
+        self.dirty |= topic::AGENTS;
+        self.look_again();
+        if !self.on_card(Maker::OpenBot) && !self.quiet() {
+            self.say(&tr("{} has answered").replace("{}", &name), &text);
+            if let Some(t) = &mut self.st.toast {
+                t.to = To::Crew;
+            }
+        }
+    }
+    /// Whether pictures of agents are on show that move, and how long each step takes: those on the bar only while they have
+    /// something to tell.
+    fn portraits_move(&self) -> Option<u64> {
+        let o = &self.st.office;
+        if self.motion.reduced || self.st.saving() || !self.visible || o.faces.is_empty() {
+            return None;
+        }
+        let busy = |a: &&Agent| Look::of(a.phase) != Look::Rests && o.face(&a.id, a.phase, true).is_some();
+        let bar = self.shows(|i| i == Island::Agents) && !self.game && views::crew::on_bar(&self.st).iter().take(views::crew::MOST).any(busy);
+        if bar || self.on_card(Maker::OpenBot) && self.st.crew().iter().any(busy) {
+            Some(125)
+        } else {
+            self.on_card(Maker::OpenBot).then_some(200)
         }
     }
     /// Agents have moved on. What matters most is told, unless the user is looking at it anyway.
@@ -3795,7 +3932,11 @@ impl App {
             self.apps_at = None;
             self.refresh_apps();
         }
-        if Maker::ALL.iter().any(|m| was.alerts.of(*m) != now.alerts.of(*m)) || was.ai.without != now.ai.without || was.bar.zone(Island::Agents) != now.bar.zone(Island::Agents) {
+        if Maker::ALL.iter().any(|m| was.alerts.of(*m) != now.alerts.of(*m))
+            || was.ai.without != now.ai.without
+            || was.home.agents != now.home.agents
+            || was.bar.zone(Island::Agents) != now.bar.zone(Island::Agents)
+        {
             self.after(Tick::Agents, 0);
         }
         if was.ai != now.ai {

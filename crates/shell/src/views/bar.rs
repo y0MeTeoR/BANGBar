@@ -646,7 +646,7 @@ fn agents(f: &mut Flow, st: &State) {
     }
     for (i, a) in all.iter().take(super::crew::MOST).enumerate() {
         f.gap(if i > 0 { 5.0 } else { 0.0 });
-        f.add(25.0, |ui, r| super::crew::face(ui, a, r.center(25.0, 25.0)));
+        f.add(25.0, |ui, r| super::crew::face(ui, a, r.center(26.0, 26.0), true));
     }
     if let Some(more) = all.len().checked_sub(super::crew::MOST).filter(|n| *n > 0) {
         f.gap(5.0);

@@ -814,7 +814,10 @@ impl Board {
                 self.where_at.insert(f.id, (f.screen.clone(), f.desk.clone()));
                 continue;
             }
-            if let Some(why) = free(f, cfg) {
+            // A tiled window is as small as its cell. Only one that is small by itself is a little window.
+            let in_cell = f.small && self.groups.values().any(|g| g.order.contains(&f.id));
+            let why = if in_cell { free(&Facts { small: false, ..f.clone() }, cfg) } else { free(f, cfg) };
+            if let Some(why) = why {
                 self.remove_from_groups(f.id);
                 self.freed_map.insert(f.id, why);
                 self.where_at.insert(f.id, (f.screen.clone(), f.desk.clone()));
@@ -1435,6 +1438,52 @@ mod tests {
         }
     }
 
+    /// Many windows that cannot get narrow, looked at again while their places are still being found.
+    /// A cell lower than 160 px must not make one of them pass for a little window of its own.
+    #[test]
+    fn a_window_in_a_low_cell_is_still_tiled() {
+        let screens = [scr("land", 1920, 1080, 0, 0, 1.0), scr("big", 2560, 1392, 0, 0, 1.25), scr("port", 1080, 1920, 0, 0, 1.0), scr("wide", 3440, 1440, -3440, 0, 1.0)];
+        for s in &screens {
+            for n in [12usize, 64] {
+                let cfg = TilingCfg { gap: 8, edge_gap: 8, ..cfg_on(Layout::Spiral) };
+                let least = (s.room.w / 4, 40);
+                let home = Area::new(s.room.x + 30, s.room.y + 30, s.room.w * 2 / 5, s.room.h / 2);
+                let mut at = vec![home; n];
+                let mut put: Vec<Option<Area>> = vec![None; n];
+                let mut board = Board::new();
+                loop {
+                    let (was_at, was_put) = (at.clone(), put.clone());
+                    // As `platform` tells it.
+                    let facts: Vec<Facts> = (0..n).map(|i| Facts { at: at[i], small: at[i].w < 240 || at[i].h < 160, ..win(i as isize + 1, &s.key, "d1") }).collect();
+                    board.sync(&facts, |_| false, 0, std::slice::from_ref(s), &cfg);
+                    for (id, to) in board.places(std::slice::from_ref(s), &cfg) {
+                        let i = id as usize - 1;
+                        at[i] = Area::new(to.x, to.y, to.w.max(least.0), to.h.max(least.1));
+                        put[i] = Some(to);
+                    }
+                    for i in 0..n {
+                        if let Some(to) = put[i] {
+                            board.measured(i as isize + 1, to, at[i], s.scale);
+                        }
+                    }
+                    for id in board.crowded_out(std::slice::from_ref(s), Some("d1"), &cfg) {
+                        let i = id as usize - 1;
+                        (at[i], put[i]) = (home, None);
+                    }
+                    if (&at, &put) == (&was_at, &was_put) {
+                        break;
+                    }
+                }
+                let placed: Vec<(usize, Area)> = (0..n).filter(|&i| put[i].is_some()).map(|i| (i, at[i])).collect();
+                assert!(!placed.is_empty() && placed.len() < n, "{} n={n}: {placed:?}", s.key);
+                for (k, a) in placed.iter().enumerate() {
+                    for b in &placed[k + 1..] {
+                        assert!(!a.1.overlaps(b.1), "{} n={n}: {a:?} on {b:?}, free: {:?}", s.key, board.freed());
+                    }
+                }
+            }
+        }
+    }
     #[test]
     fn all_layouts_tile_without_overlap_or_overflow() {
         let screens = [scr("land", 1920, 1080, 0, 0, 1.0), scr("port", 1080, 1920, 0, 0, 1.0), scr("wide", 3440, 1440, 0, 0, 1.0), scr("neg", 1920, 1080, -1920, -200, 1.25)];

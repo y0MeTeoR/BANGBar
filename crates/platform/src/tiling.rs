@@ -249,6 +249,13 @@ fn grew_in_place(asked: Area, got: Area) -> bool {
     (got.x - asked.x).abs() <= ANCHOR && (got.y - asked.y).abs() <= ANCHOR && outgrew(asked, got)
 }
 
+/// The screen of the cell, for a window that is too wide or too high for it and so reaches onto another screen.
+/// It may be mostly on that one, but nobody moved it there.
+fn spilled_from(asked: Area, got: Area, screens: &[Screen]) -> Option<String> {
+    let (x, y) = (asked.x + asked.w / 2, asked.y + asked.h / 2);
+    screens.iter().find(|s| grew_in_place(asked, got) && s.room.holds(x, y)).map(|s| s.key.clone())
+}
+
 fn facts_of(h: isize, app: String, d: Option<&IVirtualDesktopManager>, scr_list: &[Screen], self_elevated: bool) -> Option<Facts> {
     let w = hwnd(h);
     unsafe {
@@ -617,7 +624,10 @@ impl Engine {
                     continue;
                 }
             }
-            if let Some(f) = facts_of(*h, app.clone(), desktop_ref, &self.scr_list, self.self_elevated) {
+            if let Some(mut f) = facts_of(*h, app.clone(), desktop_ref, &self.scr_list, self.self_elevated) {
+                if let Some(key) = self.before.get(h).and_then(|b| spilled_from(b.last_put?, f.at, &self.scr_list)) {
+                    f.screen = key;
+                }
                 now.push(f);
             }
         }
@@ -1027,7 +1037,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::Foundation::LRESULT;
+    use windows::Win32::Foundation::{COLORREF, LRESULT};
     use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 
     fn make_test_window(x: i32, y: i32, w: i32, h: i32) -> HWND {
@@ -1520,6 +1530,151 @@ mod tests {
         let _ = std::fs::remove_file(&layouts_path);
     }
 
+    /// What a crowd of windows did: their places before, while tiling was on and after it stopped, and why each one was left free.
+    struct Crowd {
+        before: Vec<Area>,
+        tiled: Vec<Area>,
+        after: Vec<Area>,
+        free: Vec<Why>,
+    }
+
+    /// `n` windows that cannot get narrower than a quarter of the screen but accept any height, like a terminal.
+    /// The shell looks at them `looks` times. Nobody sees them: they are fully transparent.
+    fn crowd(n: usize, looks: usize, apart: u64) -> Crowd {
+        static MIN_W: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+        unsafe extern "system" fn min_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            if m == WM_GETMINMAXINFO {
+                let info = unsafe { &mut *(l.0 as *mut MINMAXINFO) };
+                info.ptMinTrackSize.x = MIN_W.load(std::sync::atomic::Ordering::Relaxed);
+                info.ptMinTrackSize.y = 40;
+                return LRESULT(0);
+            }
+            unsafe { DefWindowProcW(h, m, w, l) }
+        }
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let room = screens().into_iter().find(|s| s.primary).unwrap().room;
+        MIN_W.store(room.w / 4, std::sync::atomic::Ordering::Relaxed);
+        let wins: Vec<HWND> = (0..n as i32)
+            .map(|i| unsafe {
+                let wc = WNDCLASSW { lpfnWndProc: Some(min_proc), lpszClassName: w!("BarTilingCrowd"), ..Default::default() };
+                RegisterClassW(&wc);
+                let (x, y) = (room.x + 30 + i % 8 * 24, room.y + 30 + i % 8 * 18);
+                let ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
+                let win = CreateWindowExW(ex, w!("BarTilingCrowd"), w!("Bar tiling crowd"), WS_OVERLAPPEDWINDOW, x, y, room.w * 2 / 5, room.h / 2, None, None, None, None).unwrap();
+                let _ = SetLayeredWindowAttributes(win, COLORREF(0), 0, LWA_ALPHA);
+                let _ = ShowWindow(win, SW_SHOWNOACTIVATE);
+                win
+            })
+            .collect();
+        let ids: Vec<isize> = wins.iter().copied().map(wid).collect();
+        let places = || ids.iter().map(|h| seen(*h).unwrap()).collect::<Vec<_>>();
+        let before = places();
+        let (tx, rx) = mpsc::channel();
+        let (tid_tx, tid_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let (now_tx, now_rx) = mpsc::channel();
+        let file = |what: &str| std::env::temp_dir().join(format!("bar-tiling-crowd-{what}-{n}-{looks}-{}.json", std::process::id()));
+        let (before_path, layouts_path) = (file("before"), file("layouts"));
+        let (b, l, scope) = (before_path.clone(), layouts_path.clone(), ids.clone());
+        std::thread::spawn(move || {
+            unsafe {
+                SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+                let _ = PeekMessageW(&mut MSG::default(), None, 0, 0, PM_NOREMOVE);
+            }
+            let _ = tid_tx.send(unsafe { GetCurrentThreadId() });
+            let cfg = TilingCfg { on: true, gap: 8, edge_gap: 8, ..Default::default() };
+            let mut eng = Engine::new(
+                cfg,
+                move |now| {
+                    let _ = now_tx.send(now);
+                },
+                Some(scope),
+            );
+            eng.before_path = b;
+            eng.layouts_path = l;
+            eng.run(rx);
+            let _ = done_tx.send(());
+        });
+        let pump = |ms: u64| {
+            let end = Instant::now() + Duration::from_millis(ms);
+            let mut m = MSG::default();
+            while Instant::now() < end {
+                unsafe {
+                    while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                        let _ = TranslateMessage(&m);
+                        DispatchMessageW(&m);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let tid = tid_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        for _ in 0..looks {
+            let _ = tx.send(Cmd::Look(ids.iter().map(|h| (*h, "crowd.exe".into())).collect()));
+            unsafe {
+                let _ = PostThreadMessageW(tid, WAKE_MSG, WPARAM(0), LPARAM(0));
+            }
+            pump(apart);
+        }
+        // Longer than all the measuring there is.
+        pump(MEASURE_MS as u64 * (MEASURE_TRIES as u64 + 4));
+        let tiled = places();
+        let free = now_rx.try_iter().last().map(|now| now.free.into_iter().map(|(_, why)| why).collect()).unwrap_or_default();
+        unsafe {
+            let _ = PostThreadMessageW(tid, STOP_MSG, WPARAM(0), LPARAM(0));
+        }
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end && done_rx.try_recv().is_err() {
+            pump(15);
+        }
+        pump(100);
+        let after = places();
+        for w in wins {
+            unsafe {
+                let _ = DestroyWindow(w);
+            }
+        }
+        let _ = std::fs::remove_file(&before_path);
+        let _ = std::fs::remove_file(&layouts_path);
+        Crowd { before, tiled, after, free }
+    }
+
+    /// Each window is in a cell of its own or back at its place, and all are back once tiling stops.
+    fn nobody_is_stuck(n: usize, looks: usize, apart: u64) {
+        let c = crowd(n, looks, apart);
+        let placed: Vec<(usize, Area)> = (0..n).filter(|&i| !area_close(c.tiled[i], c.before[i], 2)).map(|i| (i, c.tiled[i])).collect();
+        let over = placed.iter().enumerate().flat_map(|(k, a)| placed[k + 1..].iter().filter(move |b| a.1.overlaps(b.1)).map(move |b| (a, b)));
+        let over: Vec<_> = over.collect();
+        assert!(over.is_empty(), "{n} windows, {looks} looks: left on top of each other: {over:?}, free: {:?}", c.free);
+        assert!(!placed.is_empty() && placed.len() < n, "{n} windows, {looks} looks: some fit and some do not: {placed:?}");
+        for (i, (a, b)) in c.after.iter().zip(&c.before).enumerate() {
+            assert!(area_close(*a, *b, 2), "window {i} is not back: {a:?} instead of {b:?}");
+        }
+    }
+    #[test]
+    fn a_window_reaching_onto_the_next_screen_stays_on_its_own() {
+        let scr = |key: &str, x, primary| Screen { id: x as isize, key: key.into(), label: key.into(), room: Area::new(x, 0, 2560, 1392), scale: 1.25, primary };
+        let both = [scr("left", 0, true), scr("right", 2560, false)];
+        let cell = Area::new(2399, 1257, 150, 100);
+        // Most of it is on the right one.
+        assert_eq!(spilled_from(cell, Area::new(2399, 1257, 626, 101), &both).as_deref(), Some("left"));
+        // Moved there by somebody, or not past its cell at all: Windows says where it is.
+        assert_eq!(spilled_from(cell, Area::new(2700, 300, 626, 400), &both), None);
+        assert_eq!(spilled_from(cell, cell, &both), None);
+    }
+    #[test]
+    fn a_crowd_of_12_leaves_nobody_stuck() {
+        nobody_is_stuck(12, 6, 250);
+    }
+    #[test]
+    fn a_crowd_of_64_leaves_nobody_stuck() {
+        nobody_is_stuck(64, 12, 80);
+    }
+    #[test]
+    fn a_crowd_seen_once_leaves_nobody_stuck() {
+        nobody_is_stuck(12, 1, 250);
+        nobody_is_stuck(48, 1, 250);
+    }
     #[test]
     fn a_minimum_size_is_not_an_external_move() {
         let asked = Area::new(2400, 1147, 150, 100);

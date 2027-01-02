@@ -55,4 +55,3 @@ Unexpected answer from mail server = Unerwartete Antwort vom Mailserver
 Windows vault could not protect the password = Der Windows-Tresor konnte das Passwort nicht schützen
 Login rejected without a reason = Anmeldung ohne Grund abgelehnt
 Mail servers you add. = Die von Ihnen hinzugefügten Mailserver.
-Undo = Rückgängig

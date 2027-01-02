@@ -55,4 +55,3 @@ Unexpected answer from mail server = Réponse inattendue du serveur de messageri
 Windows vault could not protect the password = Le coffre de Windows n'a pas pu protéger le mot de passe
 Login rejected without a reason = Connexion refusée sans motif précisé
 Mail servers you add. = Les serveurs de messagerie que vous ajoutez.
-Undo = Annuler

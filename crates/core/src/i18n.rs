@@ -752,6 +752,23 @@ mod tests {
         assert_eq!(weekday_and_day(4, "1", "farvardin"), "vendredi 1er farvardin");
         set_language("en");
     }
+
+    /// Mail and notebooks share this word. One catalog entry, and a real translation wins over the English key.
+    #[test]
+    fn undo_is_one_shared_word() {
+        let _g = alone();
+        set_language("fr");
+        assert_eq!(tr("Undo"), "Annuler");
+        set_language("es");
+        assert_eq!(tr("Undo"), "Deshacer");
+        set_language("de");
+        assert_eq!(tr("Undo"), "Rückgängig");
+        set_language("ar");
+        assert_eq!(tr("Undo"), "تراجع");
+        set_language("en");
+        assert_eq!(tr("Undo"), "Undo");
+    }
+
     #[test]
     fn catalogs_are_whole() {
         assert_eq!(LOCALES[SOURCE].code, "en");

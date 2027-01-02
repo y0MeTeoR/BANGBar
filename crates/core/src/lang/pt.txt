@@ -1238,3 +1238,4 @@ Applies layout and style; keeps your personal data and backs up config.toml = Ap
 Import… = Import…
 Uninstall Bar = Uninstall Bar
 Removes Bar and restores the Windows taskbar. You can keep config.toml = Removes Bar and restores the Windows taskbar. You can keep config.toml
+Undo = Undo

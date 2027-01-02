@@ -2,7 +2,7 @@
 use super::bar::Flow;
 use super::settings::List;
 use crate::features::{Deed, Input, Panel};
-use crate::mail::{self, Do};
+use crate::mail::{self, AddError, Do};
 use crate::state::*;
 use crate::ui::*;
 use bar_core::date::minutes;
@@ -85,10 +85,10 @@ fn form(l: &mut List) {
 
     l.field(tr("Email address"), "", Field::Feature(Input::MailAddress), "name@example.com");
     let typed_addr = l.ui.st.draft(Field::Feature(Input::MailAddress));
-    if core_mail::is_outlook(typed_addr) {
-        l.note(tr("Outlook.com and Hotmail require OAuth and cannot be added with an app password."));
-    } else if core_mail::is_proton(typed_addr) {
-        l.note(tr("Proton Mail is not offered in this version."));
+    let not_offered = mail::not_offered(typed_addr);
+    // Once it was tried, this is said next to the button instead.
+    if let Some(why) = not_offered.filter(|_| m.add_error != Some(AddError::NotOffered)) {
+        l.note(why);
     }
 
     if kind == MailKind::Other {
@@ -100,12 +100,25 @@ fn form(l: &mut List) {
 
     l.field(tr("App password"), tr("Never stored in clear text"), Field::Feature(Input::MailPassword), "•••• •••• •••• ••••");
 
-    if let Some(err) = m.add_error {
-        l.note(mail::trouble_text(err));
+    match &m.add_error {
+        Some(AddError::NotOffered) => not_offered.into_iter().for_each(|why| l.note(why)),
+        Some(AddError::Missing(fields)) => l.note(&tr("Missing: {}").replace("{}", &fields.iter().map(|f| field_name(*f)).collect::<Vec<_>>().join(", "))),
+        Some(AddError::Wrong(f)) => l.note(&tr("Not valid: {}").replace("{}", field_name(*f))),
+        Some(AddError::Server(t)) => l.note(mail::trouble_text(*t)),
+        None => {}
     }
     let test_label = if m.trying { tr("Testing…") } else { tr("Test and add") };
     l.button(tr("Check connection"), tr("Connects with TLS, reads inbox status, then logs out"), test_label, act(Do::TryAdd));
     l.button("", "", tr("Cancel"), act(Do::CloseAdd));
+}
+
+fn field_name(f: Input) -> &'static str {
+    match f {
+        Input::MailHost => tr("IMAP server"),
+        Input::MailUser => tr("Username"),
+        Input::MailPassword => tr("App password"),
+        _ => tr("Email address"),
+    }
 }
 
 /// What the search finds.

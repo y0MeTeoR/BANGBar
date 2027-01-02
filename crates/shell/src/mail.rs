@@ -48,6 +48,15 @@ pub enum News {
     Tried(Result<Account, Trouble>),
 }
 
+/// Why an account was not added. Only the last one comes from a server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AddError {
+    Missing(Vec<Input>),
+    Wrong(Input),
+    NotOffered,
+    Server(Trouble),
+}
+
 #[derive(Clone, Debug)]
 pub struct UndoSeen {
     pub id: String,
@@ -65,7 +74,7 @@ pub struct Model {
     pub add_port: u16,
     pub add_for: Option<String>,
     pub trying: bool,
-    pub add_error: Option<Trouble>,
+    pub add_error: Option<AddError>,
     pub memory_only: bool,
     pub undo: Option<UndoSeen>,
     pub prev_online: Option<bool>,
@@ -105,6 +114,34 @@ pub struct Service {
     pub pending: Option<(u64, Account, Secret)>,
     pub pending_turn: u64,
     pub loaded: bool,
+}
+
+/// Why an account with this address cannot be added at all.
+pub fn not_offered(address: &str) -> Option<&'static str> {
+    if mail::is_outlook(address) {
+        Some(tr("Outlook.com and Hotmail require OAuth and cannot be added with an app password."))
+    } else if mail::is_proton(address) {
+        Some(tr("Proton Mail is not offered in this version."))
+    } else {
+        None
+    }
+}
+
+/// What is wrong with the form, before any server is asked.
+fn unfit(kind: Kind, address: &str, host: &str, password: &str) -> Option<AddError> {
+    if not_offered(address).is_some() {
+        return Some(AddError::NotOffered);
+    }
+    let other = kind == Kind::Other;
+    let all = [(Input::MailAddress, address, true), (Input::MailHost, host, other), (Input::MailPassword, password, true)];
+    let missing: Vec<_> = all.iter().filter(|(_, text, asked)| *asked && text.is_empty()).map(|(f, ..)| *f).collect();
+    if !missing.is_empty() {
+        return Some(AddError::Missing(missing));
+    }
+    if other && !mail::valid_host(host) {
+        return Some(AddError::Wrong(Input::MailHost));
+    }
+    [(Input::MailAddress, address), (Input::MailPassword, password)].into_iter().find(|(_, text)| mail::has_control(text)).map(|(f, _)| AddError::Wrong(f))
 }
 
 pub fn trouble_text(t: Trouble) -> &'static str {
@@ -361,25 +398,15 @@ impl App {
         let addr = self.st.draft(Field::Feature(Input::MailAddress)).trim().to_string();
         let raw_pw = self.st.draft(Field::Feature(Input::MailPassword)).to_string();
         let pw = mail::clean_password(kind, &raw_pw);
-        if addr.is_empty() || pw.is_empty() || mail::has_control(&addr) || mail::has_control(&pw) {
-            self.st.more.mail.add_error = Some(Trouble::Odd);
-            self.dirty |= topic::VIEW;
-            return;
-        }
-        if mail::is_outlook(&addr) || mail::is_proton(&addr) {
-            self.st.more.mail.add_error = Some(Trouble::NeedsAppPassword);
+        let host = self.st.draft(Field::Feature(Input::MailHost)).trim().to_string();
+        if let Some(why) = unfit(kind, &addr, &host, &pw) {
+            self.st.more.mail.add_error = Some(why);
             self.dirty |= topic::VIEW;
             return;
         }
         let mut acc = mail::preset(kind, &addr);
         if kind == Kind::Other {
-            let host = self.st.draft(Field::Feature(Input::MailHost)).trim().to_string();
             let user = self.st.draft(Field::Feature(Input::MailUser)).trim().to_string();
-            if !mail::valid_host(&host) {
-                self.st.more.mail.add_error = Some(Trouble::Odd);
-                self.dirty |= topic::VIEW;
-                return;
-            }
             acc.host = host;
             acc.user = if user.is_empty() { addr.clone() } else { user };
             acc.tls = self.st.more.mail.add_tls;
@@ -388,7 +415,7 @@ impl App {
         if let Some(id) = &self.st.more.mail.add_for {
             acc.id = id.clone();
         } else if self.st.cfg.mail.accounts.len() >= MAX_ACCOUNTS {
-            self.st.more.mail.add_error = Some(Trouble::Busy);
+            self.st.more.mail.add_error = Some(AddError::Server(Trouble::Busy));
             self.dirty |= topic::VIEW;
             return;
         } else {
@@ -446,7 +473,7 @@ impl App {
                 self.mail_sync_workers();
             }
             Err(t) => {
-                self.st.more.mail.add_error = Some(t);
+                self.st.more.mail.add_error = Some(AddError::Server(t));
             }
         }
         self.dirty |= topic::VIEW | topic::NOTES;
@@ -638,6 +665,21 @@ mod tests {
         assert!(!st.masked(Field::Feature(Input::MailUser)));
     }
 
+    #[test]
+    fn the_form_says_what_it_needs_before_any_server_is_asked() {
+        use Input::{MailAddress, MailHost, MailPassword};
+        let none = |f: &[Input]| Some(AddError::Missing(f.to_vec()));
+        assert_eq!(unfit(Kind::Gmail, "", "", ""), none(&[MailAddress, MailPassword]));
+        assert_eq!(unfit(Kind::Other, "", "", ""), none(&[MailAddress, MailHost, MailPassword]));
+        assert_eq!(unfit(Kind::Gmail, "ann@gmail.com", "", ""), none(&[MailPassword]));
+        assert_eq!(unfit(Kind::Other, "ann@example.com", "https://example.com", "x"), Some(AddError::Wrong(MailHost)));
+        assert_eq!(unfit(Kind::Gmail, "ann\u{7}@gmail.com", "", "x"), Some(AddError::Wrong(MailAddress)));
+        // With a password or without one.
+        assert_eq!(unfit(Kind::Gmail, "ann@outlook.com", "", ""), Some(AddError::NotOffered));
+        assert_eq!(unfit(Kind::Other, "ann@proton.me", "", "x"), Some(AddError::NotOffered));
+        assert_eq!(unfit(Kind::Gmail, "ann@gmail.com", "", "x"), None);
+        assert_eq!(unfit(Kind::Other, "ann@example.com", "imap.example.com", "x"), None);
+    }
     #[test]
     fn account_ids_are_unique() {
         let a1 = Account { id: "mail-1".into(), ..Default::default() };

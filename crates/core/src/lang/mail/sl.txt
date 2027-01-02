@@ -55,3 +55,5 @@ Unexpected answer from mail server = Unexpected answer from mail server
 Windows vault could not protect the password = Windows vault could not protect the password
 Login rejected without a reason = Login rejected without a reason
 Mail servers you add. = Mail servers you add.
+Missing: {} = Missing: {}
+Not valid: {} = Not valid: {}

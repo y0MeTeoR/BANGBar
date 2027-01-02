@@ -55,3 +55,5 @@ Unexpected answer from mail server = استجابة غير متوقعة من خ�
 Windows vault could not protect the password = تعذر على خزنة Windows حماية كلمة المرور
 Login rejected without a reason = تم رفض تسجيل الدخول دون سبب
 Mail servers you add. = خوادم البريد التي تضيفها.
+Missing: {} = ناقص: {}
+Not valid: {} = غير صالح: {}

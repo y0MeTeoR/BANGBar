@@ -1,0 +1,10 @@
+{} apps saved = {} приложений сохранено
+Everything from the last session is already open. = Всё из прошлой сессии уже открыто.
+Never proposed = Больше не предлагать
+Nothing to reopen = Нечего открывать
+Offer to reopen my apps after a restart = Предлагать открыть приложения после перезапуска
+Open {} apps again? = Открыть {} приложений снова?
+Open my apps again = Открыть мои приложения снова
+Reopen ({}) = Открыть ({})
+Reopened {} of {} = Открыто {} из {}
+Reopens apps, not documents or unsaved work. = Открывает приложения, не документы и несохранённую работу.

@@ -323,7 +323,7 @@ fn item(id: &str) -> Result<IShellItem> {
 }
 
 /// The program behind a shortcut, and the arguments it is started with.
-fn behind(id: &str) -> (String, String) {
+pub(crate) fn behind(id: &str) -> (String, String) {
     let Some(i) = item(id).ok().and_then(|i| i.cast::<IShellItem2>().ok()) else { return Default::default() };
     // Windows fills in `%windir%` and the like for a shortcut, but not for a program.
     let mut args = vec![0u16; 32_768];
@@ -599,19 +599,26 @@ pub fn open_files(id: &str, exe: &str, files: &[String]) -> bool {
     }
     !exe.is_empty() && crate::util::run(exe, &args(""), false)
 }
+/// Start a packaged (Store or PWA) app and return its process id when Windows reports one.
+pub(crate) fn activate(id: &str, args: &str) -> Result<u32> {
+    unsafe {
+        let m: IApplicationActivationManager = CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_ALL)?;
+        m.ActivateApplication(&HSTRING::from(id), &HSTRING::from(args), AO_NONE)
+    }
+}
 /// Apps from the Store get files from Windows, if they have said that they open such ones. The others may still
 /// look at their arguments.
 fn packaged(id: &str, files: &[String], args: &str) -> Result<()> {
     unsafe {
         let m: IApplicationActivationManager = CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_ALL)?;
-        let id = HSTRING::from(id);
+        let id_w = HSTRING::from(id);
         let open = || -> Result<u32> {
             let ids: Vec<_> = files.iter().map(|f| ILCreateFromPathW(&HSTRING::from(f))).filter(|p| !p.is_null()).collect();
             let all = SHCreateShellItemArrayFromIDLists(&ids.iter().map(|p| *p as *const _).collect::<Vec<_>>());
             ids.iter().for_each(|p| ILFree(Some(*p)));
-            m.ActivateForFile(&id, &all?, w!("open"))
+            m.ActivateForFile(&id_w, &all?, w!("open"))
         };
-        open().or_else(|_| m.ActivateApplication(&id, &HSTRING::from(args), AO_NONE)).map(|_| ())
+        open().map(|_| ()).or_else(|_| activate(id, args).map(|_| ()))
     }
 }
 

@@ -191,6 +191,15 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             if !super::bar::opens_quick(st) {
                 v.extend([i(g::WIFI[4], tr("Quick settings"), Act::Open(What::Quick(Quick::Main))), None]);
             }
+            if st.cfg.spaces.on {
+                v.push(i(g::TASK_VIEW, tr("Spaces"), Act::Open(What::Feature(crate::features::Panel::Spaces))));
+            }
+            if st.cfg.session.on && st.more.session.can_resume() {
+                v.push(i(g::RESTART, tr("Open my apps again"), Act::Open(What::Feature(crate::features::Panel::Resume))));
+            }
+            if st.cfg.spaces.on || (st.cfg.session.on && st.more.session.can_resume()) {
+                v.push(None);
+            }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),

@@ -1,0 +1,10 @@
+{} apps saved = {} Anwendungen gespeichert
+Everything from the last session is already open. = Alles aus der letzten Sitzung ist bereits geöffnet.
+Never proposed = Nie vorgeschlagen
+Nothing to reopen = Nichts wieder zu öffnen
+Offer to reopen my apps after a restart = Nach einem Neustart anbieten, meine Anwendungen wieder zu öffnen
+Open {} apps again? = {} Anwendungen wieder öffnen?
+Open my apps again = Meine Anwendungen wieder öffnen
+Reopen ({}) = Wieder öffnen ({})
+Reopened {} of {} = {} von {} wieder geöffnet
+Reopens apps, not documents or unsaved work. = Öffnet Anwendungen wieder, nicht Dokumente oder ungespeicherte Arbeit.

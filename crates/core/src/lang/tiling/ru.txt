@@ -1,5 +1,5 @@
 Active only while tiling is on. Ctrl+Alt with a typing key is refused for AltGr keyboards = Active only while tiling is on. Ctrl+Alt with a typing key is refused for AltGr keyboards
-Administrator = Administrator
+Administrator = Администратор
 After active = After active
 Allow tiling for this app = Allow tiling for this app
 Already used by another program = Already used by another program

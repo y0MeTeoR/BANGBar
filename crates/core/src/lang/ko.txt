@@ -1237,3 +1237,6 @@ Import… = Import…
 Uninstall Bar = Uninstall Bar
 Removes Bar and restores the Windows taskbar. You can keep config.toml = Removes Bar and restores the Windows taskbar. You can keep config.toml
 Undo = Undo
+Maximum of 8 mail accounts already reached. Remove an account before adding another. = Maximum of 8 mail accounts already reached. Remove an account before adding another.
+Did not settle in time = Did not settle in time
+Tiling is paused while this space opens = Tiling is paused while this space opens

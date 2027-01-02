@@ -5,7 +5,7 @@ those who use Bar: what they will notice, in plain words.
 
 ## 0.20.0
 
-Rien de ceci n'est en ligne. La 0.10.0 reste la version installée. Chaque nouveauté est éteinte tant qu'on ne l'active pas, dans les Paramètres de Bar.
+Chaque nouveauté est éteinte tant qu'on ne l'active pas, dans les Paramètres de Bar.
 
 ### Nouveau
 

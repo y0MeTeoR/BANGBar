@@ -231,6 +231,7 @@ pub fn uninstall() -> Done {
         let _ = std::fs::remove_dir_all(util::data_dir());
     } else if ours {
         bar_core::store::forget(&util::data_dir());
+        let _ = std::fs::remove_dir_all(util::data_dir().join("voice"));
     }
     ask(tr("Bar has been removed."), MB_OK | MB_ICONINFORMATION);
     if same_path(&exe(), &to) {

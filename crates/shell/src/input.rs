@@ -1277,6 +1277,7 @@ impl App {
         match self.panel()? {
             What::Start if self.st.start_folder.is_some() => None,
             What::Start | What::Spotlight => Some(Field::Search),
+            What::Feature(crate::features::Panel::Voice) => Some(Field::Feature(Input::Command)),
             What::Clips => Some(Field::Clips),
             What::Settings(_) => Some(Field::Find),
             _ => None,
@@ -1827,6 +1828,7 @@ impl App {
             }
             Key::Search => toggle(self, What::Start, false),
             Key::Spotlight => toggle(self, What::Spotlight, false),
+            Key::Voice => self.voice_toggle_hotkey(),
             Key::Caught(h) => self.caught(h),
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),

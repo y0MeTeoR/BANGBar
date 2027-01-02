@@ -59,6 +59,11 @@ pub struct Place {
     models: PathBuf,
     model: Model,
 }
+impl Place {
+    pub(crate) fn new(engine: PathBuf, models: PathBuf, model: Model) -> Self {
+        Self { engine, models, model }
+    }
+}
 /// `None` if OpenBot does not run or has no model on this PC that we know how to use. `tag`: the language of the interface.
 pub fn place(root: &Path, tag: &str) -> Option<Place> {
     let engine = Path::new(&util::running("OpenBot.exe")?).parent()?.join(r"resources\voice\runtime");
@@ -136,18 +141,55 @@ fn read(line: &str) -> Option<Heard> {
     })
 }
 
+/// Events emitted by single-utterance command listening (`listen_command`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum CommandEvent {
+    /// Capture has started on the microphone (safe to show "Listening…", even on Bluetooth headsets).
+    Ready,
+    /// Normal recognition lifecycle event.
+    Heard(Heard),
+}
+
+/// Listens for one voice command using either `"auto"` (OpenBot if available, else local model) or `"local"`.
+pub fn listen_command(tag: &str, source: &str, model: &str, tell: impl Fn(CommandEvent) + Send + 'static) -> Option<Ear> {
+    let exe = std::env::current_exe().ok()?;
+    let mut process =
+        Command::new(exe).args([ARG, tag, "command", source, model]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;
+    let (ask, out) = (process.stdin.take(), process.stdout.take()?);
+    util::thread("voice-cmd", move || {
+        for l in BufReader::new(out).lines().map_while(Result::ok) {
+            if l == "ready" {
+                tell(CommandEvent::Ready);
+                continue;
+            }
+            let Some(h) = read(&l) else { continue };
+            let last = matches!(h, Heard::Text(_) | Heard::Nothing(_));
+            tell(CommandEvent::Heard(h));
+            if last {
+                return;
+            }
+        }
+        tell(CommandEvent::Heard(Heard::Nothing(Trouble::Other)));
+    });
+    Some(Ear { process, ask: Mutex::new(ask) })
+}
+
 /// The other process. A line says that it is enough; when nobody is there any more to send one, nobody wants the text either.
 pub fn serve(tag: &str) {
     unsafe {
         SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
-    let tell = |h: Heard| {
+    let command = std::env::args().nth(2).is_some_and(|a| a == "command");
+    let source = std::env::args().nth(3).unwrap_or_else(|| "auto".into());
+    let model = std::env::args().nth(4).unwrap_or_else(|| "base".into());
+    let tell_raw = |line: &str| {
         let mut out = std::io::stdout();
-        if writeln!(out, "{}", write(&h)).and_then(|_| out.flush()).is_err() {
+        if writeln!(out, "{line}").and_then(|_| out.flush()).is_err() {
             std::process::exit(0);
         }
     };
+    let tell = |h: Heard| tell_raw(&write(&h));
     let (enough, stop) = channel();
     std::thread::spawn(move || {
         for l in std::io::stdin().lock().lines() {
@@ -157,7 +199,14 @@ pub fn serve(tag: &str) {
         }
         std::process::exit(0);
     });
-    let Some(place) = crate::openbot::root().and_then(|r| place(&r, tag)) else { return tell(Heard::Nothing(Trouble::Engine)) };
+    let found = if command && source == "local" {
+        crate::voice::place(&model, tag)
+    } else if command {
+        crate::openbot::root().and_then(|r| place(&r, tag)).or_else(|| crate::voice::place(&model, tag))
+    } else {
+        crate::openbot::root().and_then(|r| place(&r, tag))
+    };
+    let Some(place) = found else { return tell(Heard::Nothing(Trouble::Engine)) };
     // It gets ready while the user speaks.
     let (ready, writer) = channel();
     let loads = std::thread::Builder::new().stack_size(8 << 20).spawn(move || {
@@ -167,13 +216,17 @@ pub fn serve(tag: &str) {
         w
     });
     let Ok(loads) = loads else { return tell(Heard::Nothing(Trouble::Other)) };
-    let sound = match record(&stop, &writer, &tell) {
+    let recorded = if command { record_command(&stop, &writer, &tell_raw) } else { record(&stop, &writer, &tell) };
+    let sound = match recorded {
         Ok(Some(s)) => s,
         Ok(None) => return tell(Heard::Nothing(Trouble::Engine)),
         Err(e) if e.code() == E_ACCESSDENIED => return tell(Heard::Nothing(Trouble::Denied)),
         Err(e) if e.code() == ERROR_NOT_FOUND.to_hresult() => return tell(Heard::Nothing(Trouble::Missing)),
         Err(_) => return tell(Heard::Nothing(Trouble::Other)),
     };
+    if sound.is_empty() {
+        return tell(Heard::Nothing(Trouble::Silence(microphone().and_then(|d| name(&d)).unwrap_or_default())));
+    }
     let Some(mut w) = loads.join().ok().flatten() else { return tell(Heard::Nothing(Trouble::Engine)) };
     tell(match w.text(&sound) {
         Some(t) if !t.is_empty() => Heard::Text(t),
@@ -193,6 +246,59 @@ fn name(d: &IMMDevice) -> Done<String> {
     let key = PROPERTYKEY { fmtid: DEVPKEY_Device_FriendlyName.fmtid, pid: DEVPKEY_Device_FriendlyName.pid };
     unsafe { Ok(d.OpenPropertyStore(STGM_READ)?.GetValue(&key)?.to_string()) }
 }
+/// Single-utterance recording with adaptive endpoint detection (silence stops after ~1.2 s, no speech aborts at 6 s, max 15 s).
+fn record_command(stop: &Receiver<()>, fails: &Receiver<bool>, tell_raw: &impl Fn(&str)) -> Done<Option<Vec<f32>>> {
+    let mut all: Vec<f32> = vec![];
+    let mut ep = bar_core::voice::Endpoint::new();
+    let mut told_sound = false;
+    unsafe {
+        let c: IAudioClient = microphone()?.Activate(CLSCTX_ALL, None)?;
+        let f = WAVEFORMATEX { wFormatTag: 3, nChannels: 1, nSamplesPerSec: RATE as u32, nAvgBytesPerSec: RATE as u32 * 4, nBlockAlign: 4, wBitsPerSample: 32, cbSize: 0 };
+        c.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 5_000_000, 0, &f, None)?;
+        let cap: IAudioCaptureClient = c.GetService()?;
+        c.Start()?;
+        tell_raw("ready");
+        loop {
+            let enough = !matches!(stop.try_recv(), Err(TryRecvError::Empty));
+            let mut step = bar_core::voice::Step::Go;
+            while cap.GetNextPacketSize()? > 0 {
+                let (mut p, mut n, mut flags) = (null_mut(), 0u32, 0u32);
+                cap.GetBuffer(&mut p, &mut n, &mut flags, None, None)?;
+                let rms = if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || p.is_null() {
+                    all.resize(all.len() + n as usize, 0.0);
+                    0.0
+                } else {
+                    let new = std::slice::from_raw_parts(p as *const f32, n as usize);
+                    all.extend_from_slice(new);
+                    let sum: f32 = new.iter().map(|s| s * s).sum();
+                    (sum / new.len().max(1) as f32).sqrt()
+                };
+                cap.ReleaseBuffer(n)?;
+                step = ep.feed(rms, n as usize);
+                if !told_sound && ep.heard_speech() {
+                    told_sound = true;
+                    tell_raw("sound");
+                }
+            }
+            if fails.try_recv() == Ok(true) {
+                let _ = c.Stop();
+                return Ok(None);
+            }
+            if enough || step != bar_core::voice::Step::Go {
+                let _ = c.Stop();
+                if step == bar_core::voice::Step::Nobody && !enough {
+                    return Ok(Some(vec![]));
+                }
+                if !enough {
+                    tell_raw("full");
+                }
+                return Ok(Some(all));
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+}
+
 /// Everything from now on until it is enough. `None` if there is nobody to write it down.
 fn record(stop: &Receiver<()>, fails: &Receiver<bool>, tell: &impl Fn(Heard)) -> Done<Option<Vec<f32>>> {
     /// Louder than the noise of a room.
@@ -377,7 +483,7 @@ fn threads() -> i32 {
     (n / 2).clamp(4, 6).min(n) as i32
 }
 
-struct Writer {
+pub(crate) struct Writer {
     place: Place,
     speech: Option<Library>,
     how: How,
@@ -389,8 +495,12 @@ enum How {
     Tiny { lib: Library, packs: Vec<(CString, Thing)>, tells: Option<Thing> },
 }
 impl Writer {
-    fn new(place: &Place) -> Option<Writer> {
+    pub(crate) fn new(place: &Place) -> Option<Writer> {
         let speech = Library::open(&place.engine.join(SHERPA)).filter(|l| known(*l));
+        // Downloaded Whisper models require Silero VAD so silence/noise never becomes hallucinated commands.
+        if place.model.whisper_files.is_some() && !place.engine.join(SPEECH).is_file() {
+            return None;
+        }
         let how = match &place.model.engine {
             Engine::Tiny(of) => tiny(place, of)?,
             e => sherpa(place, speech?, e)?,
@@ -398,7 +508,7 @@ impl Writer {
         Some(Writer { place: place.clone(), speech, how })
     }
     /// Empty if nobody has said anything.
-    fn text(&mut self, sound: &[f32]) -> Option<String> {
+    pub(crate) fn text(&mut self, sound: &[f32]) -> Option<String> {
         // Without this the models take noise for words, and some make up whole sentences.
         let speech = match self.speech {
             Some(l) => stretches(l, &self.place.engine.join(SPEECH), sound)?,
@@ -427,7 +537,7 @@ fn known(l: Library) -> bool {
 
 fn sherpa(place: &Place, lib: Library, engine: &Engine) -> Option<How> {
     let folder = place.models.join(place.model.folder);
-    let files: Vec<CString> = engine.files().iter().map(|f| text(&folder.join(f))).collect::<Option<_>>()?;
+    let files: Vec<CString> = place.model.files().iter().map(|f| text(&folder.join(f))).collect::<Option<_>>()?;
     let file = |n: usize| files[n].as_ptr();
     unsafe {
         let create: extern "C" fn(*const Settings) -> Thing = lib.get(c"SherpaOnnxCreateOfflineRecognizer")?;

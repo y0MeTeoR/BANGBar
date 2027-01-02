@@ -163,8 +163,18 @@ pub struct Words {
     pub more: Phrases,
     /// Those of the words for today that mean its evening.
     pub tonight: Phrases,
+    /// Words and phrases for spoken and written commands (`@voice_*`).
+    pub voice: HashMap<&'static str, Phrases>,
 }
 impl Words {
+    /// Phrases configured under `@voice_<name>`.
+    pub fn voice_list(&self, name: &str) -> &[&'static str] {
+        self.voice.get(name).map_or(&[], Vec::as_slice)
+    }
+    fn set_voice(&mut self, name: &'static str, value: &'static str) {
+        let list = value.split(',').map(str::trim).filter(|w| !w.is_empty()).collect::<Phrases>();
+        self.voice.insert(name, list);
+    }
     fn set(&mut self, name: &str, value: &'static str) {
         let list = |v: &'static str| v.split(',').map(str::trim).filter(|w| !w.is_empty()).collect::<Phrases>();
         let to = match name {
@@ -311,6 +321,8 @@ impl Head {
                 k => {
                     if let Some(k) = k.strip_prefix("add_") {
                         c.words.set(k, value);
+                    } else if let Some(k) = k.strip_prefix("voice_") {
+                        c.words.set_voice(k, value);
                     }
                 }
             }

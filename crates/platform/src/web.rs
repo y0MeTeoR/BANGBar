@@ -1,7 +1,10 @@
 //! Fetching documents, and new versions of the program.
 use std::ffi::c_void;
+use std::io::Write;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use windows::core::*;
-use windows::Win32::Foundation::{ERROR_FILE_TOO_LARGE, E_INVALIDARG};
+use windows::Win32::Foundation::{ERROR_CANCELLED, ERROR_FILE_TOO_LARGE, E_FAIL, E_INVALIDARG};
 use windows::Win32::Networking::WinHttp::*;
 
 struct Handle(*mut c_void);
@@ -70,6 +73,83 @@ pub fn fetch(url: &str, limit: usize, so_far: impl FnMut(usize)) -> Result<Vec<u
         }
         read_all(&r, limit, so_far)
     }
+}
+/// Streams an HTTPS response straight to `path`, checking `limit` and `stop` between chunks.
+/// `so_far` receives `(bytes_written, total_from_server_or_zero)`. Deletes `path` on error.
+pub fn save(url: &str, path: &Path, limit: u64, stop: &AtomicBool, mut so_far: impl FnMut(u64, u64)) -> Result<()> {
+    let res = save_inner(url, path, limit, stop, &mut so_far);
+    if res.is_err() {
+        let _ = std::fs::remove_file(path);
+    }
+    res
+}
+fn save_inner(url: &str, path: &Path, limit: u64, stop: &AtomicBool, so_far: &mut impl FnMut(u64, u64)) -> Result<()> {
+    if stop.load(Relaxed) {
+        return Err(ERROR_CANCELLED.into());
+    }
+    let wide: Vec<u16> = url.encode_utf16().collect();
+    if wide.is_empty() {
+        return Err(E_INVALIDARG.into());
+    }
+    unsafe {
+        let mut u = URL_COMPONENTS { dwStructSize: size_of::<URL_COMPONENTS>() as u32, dwHostNameLength: u32::MAX, dwUrlPathLength: u32::MAX, ..Default::default() };
+        WinHttpCrackUrl(&wide, 0, &mut u)?;
+        if u.nScheme != WINHTTP_INTERNET_SCHEME_HTTPS {
+            return Err(E_INVALIDARG.into());
+        }
+        let host = HSTRING::from_wide(std::slice::from_raw_parts(u.lpszHostName.0, u.dwHostNameLength as usize));
+        let after = u.lpszHostName.0.offset_from(wide.as_ptr()) as usize + u.dwHostNameLength as usize;
+        let req_path = HSTRING::from_wide(&request_path(&wide[after..]));
+        let agent = HSTRING::from(concat!("Bar/", env!("CARGO_PKG_VERSION")));
+        let s = Handle::new(WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
+        WinHttpSetTimeouts(s.0, 10_000, 10_000, 15_000, 30_000)?;
+        let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
+        let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &req_path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+        WinHttpSetOption(Some(r.0), WINHTTP_OPTION_REDIRECT_POLICY, Some(&WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP.to_ne_bytes()))?;
+        WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
+        let code = answered(&r)?;
+        if code != 200 {
+            return Err(Error::new(status(code), format!("HTTP {code}")));
+        }
+        let total = content_length(&r);
+        if total > limit {
+            return Err(ERROR_FILE_TOO_LARGE.into());
+        }
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir).map_err(|e| Error::new(E_FAIL, e.to_string()))?;
+        }
+        let mut file = std::fs::File::create(path).map_err(|e| Error::new(E_FAIL, e.to_string()))?;
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut written = 0u64;
+        loop {
+            if stop.load(Relaxed) {
+                return Err(ERROR_CANCELLED.into());
+            }
+            let mut n = 0u32;
+            WinHttpReadData(r.0, buf.as_mut_ptr() as _, buf.len() as u32, &mut n)?;
+            if n == 0 {
+                file.flush().map_err(|e| Error::new(E_FAIL, e.to_string()))?;
+                return Ok(());
+            }
+            let next = written.saturating_add(n as u64);
+            if next > limit {
+                return Err(ERROR_FILE_TOO_LARGE.into());
+            }
+            file.write_all(&buf[..n as usize]).map_err(|e| Error::new(E_FAIL, e.to_string()))?;
+            written = next;
+            so_far(written, total);
+        }
+    }
+}
+unsafe fn content_length(r: &Handle) -> u64 {
+    let mut text = [0u16; 32];
+    let mut len = (text.len() * size_of::<u16>()) as u32;
+    let ok = unsafe { WinHttpQueryHeaders(r.0, WINHTTP_QUERY_CONTENT_LENGTH, None, Some(text.as_mut_ptr() as _), &mut len, std::ptr::null_mut()) };
+    if ok.is_err() {
+        return 0;
+    }
+    let chars = (len as usize) / size_of::<u16>();
+    String::from_utf16_lossy(&text[..chars]).trim().parse().unwrap_or(0)
 }
 /// Waits for the answer and says what the server made of it.
 unsafe fn answered(r: &Handle) -> Result<u32> {

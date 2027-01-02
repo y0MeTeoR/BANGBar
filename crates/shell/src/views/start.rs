@@ -495,7 +495,15 @@ pub fn spotlight(ui: &mut Ui) {
         (true, false) => tr("Search apps and files"),
         _ => tr("Search"),
     };
-    ui.field(a.cut_top(FIELD), Field::Search, hint, Some(g::SEARCH), 19.0);
+    let mut top = a.cut_top(FIELD);
+    if st.cfg.voice.on {
+        let mic = top.cut_right(42.0).center(34.0, 34.0);
+        top.cut_right(4.0);
+        ui.field(top, Field::Search, hint, Some(g::SEARCH), 19.0);
+        ui.icon_button(mic, g::MIC, tr("Voice commands"), Act::Feature(crate::features::Deed::Voice(crate::voice::Do::OpenFromSpotlight)));
+    } else {
+        ui.field(top, Field::Search, hint, Some(g::SEARCH), 19.0);
+    }
     if searching(st) {
         a.cut_top(8.0);
         found(ui, a);

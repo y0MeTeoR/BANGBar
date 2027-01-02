@@ -1060,6 +1060,10 @@ impl Engine {
                     // SetWindowPos from earlier layout passes can still be queued on the app's thread.
                     // Queue the user's final rectangle after them before dropping our tracking.
                     let _ = put(id, now);
+                } else {
+                    // Look stores rectangles, and a hotkey move does not look again. The pointer is compared with those,
+                    // so after a swap the point still sits in the dragged window's old column.
+                    self.board.note_live(seen);
                 }
                 self.board.dropped(id, x, y, ctrl || arranged, &self.scr_list, &self.cfg);
                 if ctrl || arranged {
@@ -2019,6 +2023,95 @@ mod tests {
         };
         assert_eq!(sorted(dropped), sorted(tiled));
         assert_eq!(after, before);
+    }
+
+    /// drag601: after SWAP RIGHT the pointer is let go at (-960, 871), the centre of the middle column.
+    /// The cached rectangles are still the ones from before that swap. The windows on screen are not.
+    #[test]
+    fn let_go_at_the_left_screen_point_swaps_despite_stale_rects() {
+        unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            unsafe { DefWindowProcW(h, m, w, l) }
+        }
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let point = (-960, 871);
+        let (alpha_live, beta_live, gamma_live) = (Area::new(-637, 368, 629, 1006), Area::new(-1274, 368, 629, 1006), Area::new(-1912, 368, 630, 1006));
+        let (alpha_stale, beta_stale, gamma_stale) = (beta_live, alpha_live, gamma_live);
+        assert!(beta_live.holds(point.0, point.1) && !alpha_live.holds(point.0, point.1), "the recorded point is the middle column");
+        assert!(alpha_stale.holds(point.0, point.1) && !beta_stale.holds(point.0, point.1), "before the swap that column was the dragged window");
+        let wins: Vec<HWND> = [alpha_live, beta_live, gamma_live]
+            .into_iter()
+            .map(|at| unsafe {
+                let wc = WNDCLASSW { lpfnWndProc: Some(proc), lpszClassName: w!("BarTilingDropLeft"), ..Default::default() };
+                RegisterClassW(&wc);
+                let ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
+                let win = CreateWindowExW(ex, w!("BarTilingDropLeft"), w!("Bar tiling drop"), WS_OVERLAPPEDWINDOW, at.x, at.y, at.w, at.h, None, None, None, None).unwrap();
+                let _ = SetLayeredWindowAttributes(win, COLORREF(0), 0, LWA_ALPHA);
+                let _ = ShowWindow(win, SW_SHOWNOACTIVATE);
+                win
+            })
+            .collect();
+        struct Close(Vec<HWND>);
+        impl Drop for Close {
+            fn drop(&mut self) {
+                for w in &self.0 {
+                    unsafe {
+                        let _ = DestroyWindow(*w);
+                    }
+                }
+            }
+        }
+        let _close = Close(wins.clone());
+        let ids: Vec<isize> = wins.iter().copied().map(wid).collect();
+        for (h, at) in ids.iter().zip([alpha_live, beta_live, gamma_live]) {
+            assert!(put(*h, at), "place {h}");
+            let got = seen(*h).unwrap_or_default();
+            assert!(area_close(got, at, 8), "seen {got:?} is not {at:?}");
+        }
+        assert!(seen(ids[1]).is_some_and(|r| r.holds(point.0, point.1)), "live middle rectangle and the point are one frame");
+        assert!(seen(ids[0]).is_some_and(|r| !r.holds(point.0, point.1)), "the dragged window is the right column");
+        let mut facts = Vec::new();
+        for (i, at) in [alpha_stale, beta_stale, gamma_stale].into_iter().enumerate() {
+            facts.push(Facts {
+                id: ids[i],
+                app: format!("qa{i}.exe"),
+                desk: "default".into(),
+                screen: "left".into(),
+                at,
+                put_by: PutBy::Us,
+                owned: false,
+                sizable: true,
+                topmost: false,
+                dialog: false,
+                elevated: false,
+                small: false,
+                minimized: false,
+                maximized: false,
+                arranged: false,
+                full: false,
+                hung: false,
+            });
+        }
+        let cfg = TilingCfg { on: true, layout: Layout::Columns, gap: 8, edge_gap: 8, new_at: bar_core::tiling::NewAt::End, ..Default::default() };
+        let mut eng = Engine::new(cfg, |_| {}, Some(ids.clone()));
+        let dir = std::env::temp_dir();
+        eng.before_path = dir.join(format!("bar-tiling-left-before-{}.json", std::process::id()));
+        eng.layouts_path = dir.join(format!("bar-tiling-left-layouts-{}.json", std::process::id()));
+        eng.scr_list = vec![Screen { id: 2, key: "left".into(), label: "left".into(), room: Area::new(-1920, 360, 1920, 1022), scale: 1.0, primary: false }];
+        eng.board.sync(&facts, |_| false, 0, &eng.scr_list, &eng.cfg);
+        let rank = |eng: &Engine| eng.board.places_on_desk(&eng.scr_list, "default", &eng.cfg).into_iter().map(|p| p.0).collect::<Vec<_>>();
+        assert_eq!(rank(&eng), ids, "rank before the drop");
+        for &h in &ids {
+            let w = hwnd(h);
+            let pid = wins::pid(w);
+            let home = SavedWindow { hwnd: h, pid, started: started_ms(pid).unwrap_or(0), seen: seen(h).unwrap(), maximized: false, arranged: false, last_put: None };
+            eng.tracks.insert(h, Track { home, ask: None, stable: None, returning: false });
+        }
+        let start = alpha_live;
+        eng.drag = Some(DragState { hwnd: ids[0], start, last: start, moved: true, resizing: false, last_apply: Instant::now() });
+        eng.let_go(ids[0], seen(ids[0]), point.0, point.1, false);
+        assert_eq!(rank(&eng), vec![ids[1], ids[0], ids[2]], "dropping on the middle column swaps the two windows");
+        let _ = std::fs::remove_file(&eng.before_path);
+        let _ = std::fs::remove_file(&eng.layouts_path);
     }
 
     #[test]

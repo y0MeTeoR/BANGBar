@@ -1234,6 +1234,16 @@ impl Board {
         false
     }
 
+    /// Replaces the cached rectangles a drop hit-tests. They have to be where the windows are now, in the same coordinates as the pointer.
+    pub fn note_live(&mut self, seen_of: impl Fn(isize) -> Option<Area>) {
+        let ids: Vec<isize> = self.rects.keys().copied().collect();
+        for id in ids {
+            if let Some(at) = seen_of(id) {
+                self.rects.insert(id, at);
+            }
+        }
+    }
+
     /// Handles dropping a dragged window at `(x, y)`.
     /// If `float` (Ctrl held), the window becomes floating.
     /// Dropped on another tiled window in the same or another screen: swaps them.

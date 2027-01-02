@@ -34,6 +34,10 @@ const MEASURE_TIMER: usize = 1;
 const MEASURE_MS: u32 = 150;
 /// A window still where it was so long after it was asked to go has answered.
 const LEAVE_WAIT: Duration = Duration::from_millis(600);
+/// A minimum is learned only after the visible rectangle has stopped changing.
+const STABLE_MEASURE: Duration = Duration::from_millis(300);
+/// A window that is still in motion gets this long before it is freed and sent home.
+const MOVE_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a window is watched after it was asked to go somewhere. Not there by then, it is left alone.
 const SETTLE_WAIT: Duration = Duration::from_millis(1800);
 /// How long a stop may take to see every window back at its place. The shell waits a second for all of it.
@@ -324,9 +328,9 @@ enum WinEv {
     Foreground(HWND),
     /// With the place it was at.
     MoveSizeStart(HWND, Area),
-    /// With the mouse at `(x, y)`, and Ctrl held or not.
-    MoveSizeEnd(HWND, i32, i32, bool),
-    Location(HWND),
+    /// With the visible rectangle, mouse position and Ctrl state captured at the event.
+    MoveSizeEnd(HWND, Option<Area>, i32, i32, bool),
+    Location(HWND, Option<Area>),
 }
 thread_local! {
     static EVENTS: RefCell<Vec<WinEv>> = const { RefCell::new(vec![]) };
@@ -345,9 +349,9 @@ unsafe extern "system" fn win_event_cb(_: HWINEVENTHOOK, event: u32, h: HWND, ob
         },
         EVENT_SYSTEM_MOVESIZEEND => {
             let (x, y) = util::cursor();
-            WinEv::MoveSizeEnd(h, x, y, util::pressed(VK_CONTROL))
+            WinEv::MoveSizeEnd(h, seen(wid(h)), x, y, util::pressed(VK_CONTROL))
         }
-        EVENT_OBJECT_LOCATIONCHANGE => WinEv::Location(h),
+        EVENT_OBJECT_LOCATIONCHANGE => WinEv::Location(h, seen(wid(h))),
         _ => return,
     };
     tell(ev);
@@ -393,6 +397,7 @@ struct DragState {
     hwnd: isize,
     start: Area,
     last: Area,
+    moved: bool,
     resizing: bool,
     last_apply: Instant,
 }
@@ -404,6 +409,8 @@ struct Track {
     home: SavedWindow,
     /// Where it was last asked to go, and when. Nothing once somebody else has put it where it is.
     ask: Option<(Ask, Instant)>,
+    /// Last visible rectangle and when it became stable enough to measure.
+    stable: Option<(Area, Instant)>,
     /// That is its home. The track ends there.
     returning: bool,
 }
@@ -631,6 +638,9 @@ impl Engine {
         match self.tracks.get(&h).and_then(|t| t.ask.as_ref()) {
             None => PutBy::Others,
             Some((a, _)) if a.leaving(at) => PutBy::Leaving,
+            // An unanswered Bar placement can be between monitors during a DPI/minimum-size
+            // transition. Only an explicit user drag/drop removes its track; keep this answer
+            // owned by Bar until it lands, returns home, or times out.
             Some(_) => PutBy::Us,
         }
     }
@@ -742,7 +752,7 @@ impl Engine {
                 continue;
             }
             let home = SavedWindow { hwnd: h, pid, started, seen: rect, maximized: unsafe { IsZoomed(w).as_bool() }, arranged: is_arranged(w), last_put: None };
-            self.tracks.insert(h, Track { home, ask: None, returning: false });
+            self.tracks.insert(h, Track { home, ask: None, stable: None, returning: false });
             dirty = true;
         }
         if dirty && !self.persist() {
@@ -773,10 +783,22 @@ impl Engine {
             let Some(got) = seen(h) else { continue };
             let Some(answer) = t.answer(got) else { continue };
             let Some((ask, _)) = &mut t.ask else { continue };
+            let now = Instant::now();
+            match &mut t.stable {
+                Some((last, _)) if area_close(*last, got, 1) => {}
+                Some((last, since)) => {
+                    *last = got;
+                    *since = now;
+                    continue;
+                }
+                None => {
+                    t.stable = Some((got, now));
+                    continue;
+                }
+            }
             ask.landed |= matches!(answer, Answer::There | Answer::Grew);
-            if answer == Answer::Grew && !t.returning {
-                let mon = wins::monitor_of(h);
-                let scale = self.scr_list.iter().find(|s| s.id == mon).map_or(1.0, |s| s.scale);
+            if answer == Answer::Grew && !t.returning && t.stable.is_some_and(|(_, since)| now.duration_since(since) >= STABLE_MEASURE) {
+                let scale = self.board.owner_screen(h).and_then(|key| self.scr_list.iter().find(|s| s.key == key)).map_or(1.0, |s| s.scale);
                 learned |= self.board.measured(h, ask.to, got, scale);
             }
         }
@@ -802,6 +824,7 @@ impl Engine {
         if !(same && t.young()) {
             let last = t.ask.take().map(|(a, _)| a);
             t.ask = Some((Ask::new(to, cur.unwrap_or(t.home.seen), last), Instant::now()));
+            t.stable = None;
         }
         self.arm();
         there || put(h, to)
@@ -874,10 +897,11 @@ impl Engine {
             self.emit();
         }
         let mut late = vec![];
+        let mut unsettled = vec![];
         let mut back = vec![];
         let mut wait = false;
         for (&h, t) in &self.tracks {
-            let Some((ask, since)) = &t.ask else { continue };
+            let Some((_, since)) = &t.ask else { continue };
             let hung = wins::hung(h);
             if t.returning {
                 if is_home(&t.home) || !hung && since.elapsed() >= SETTLE_WAIT || unsafe { IsIconic(hwnd(h)).as_bool() } {
@@ -891,8 +915,15 @@ impl Engine {
                 }
             } else if t.young() || hung {
                 wait = true;
-            } else if since.elapsed() < SETTLE_WAIT + Duration::from_millis(MEASURE_MS as u64 * 2) && answers(h) && seen(h).is_some_and(|got| !area_close(got, ask.to, 8)) {
-                late.push(h);
+            } else if answers(h) {
+                if let Some(got) = seen(h) {
+                    match t.answer(got) {
+                        Some(Answer::Elsewhere) if since.elapsed() >= SETTLE_WAIT => late.push(h),
+                        Some(Answer::OnWay) if since.elapsed() >= MOVE_TIMEOUT => unsettled.push(h),
+                        Some(Answer::OnWay) => wait = true,
+                        _ => {}
+                    }
+                }
             }
         }
         if !back.is_empty() {
@@ -911,6 +942,15 @@ impl Engine {
             self.emit();
             wait = true;
         }
+        if self.drag.is_none() && !unsettled.is_empty() {
+            for h in unsettled {
+                self.board.mark_unsettled(h);
+                self.send_home(h);
+            }
+            self.apply();
+            self.emit();
+            wait = true;
+        }
         if !wait {
             self.disarm();
         }
@@ -918,6 +958,12 @@ impl Engine {
     fn drain_events(&mut self) {
         let evs = EVENTS.with(|q| std::mem::take(&mut *q.borrow_mut()));
         for ev in evs {
+            let event_id = match &ev {
+                WinEv::Foreground(h) | WinEv::MoveSizeStart(h, _) | WinEv::MoveSizeEnd(h, _, _, _, _) | WinEv::Location(h, _) => wid(*h),
+            };
+            if self.scope.as_ref().is_some_and(|only| !only.contains(&event_id)) {
+                continue;
+            }
             match ev {
                 WinEv::Foreground(h) => {
                     follow_foreground_thread(h);
@@ -930,14 +976,18 @@ impl Engine {
                         self.tracks.remove(&id);
                         self.persist();
                     } else if !self.held && !self.board.paused {
-                        self.drag = Some(DragState { hwnd: id, start, last: start, resizing: false, last_apply: Instant::now() });
+                        self.drag = Some(DragState { hwnd: id, start, last: start, moved: false, resizing: false, last_apply: Instant::now() });
                     }
                 }
-                WinEv::Location(h) => {
+                WinEv::Location(h, at) => {
                     let id = wid(h);
                     if let Some(ref mut d) = self.drag {
                         if d.hwnd == id {
-                            if let Some(cur) = seen(id) {
+                            if let Some(cur) = at {
+                                if !area_close(d.start, cur, 4) {
+                                    d.last = cur;
+                                    d.moved = true;
+                                }
                                 if pulled(d.start, cur) {
                                     d.resizing = true;
                                     if d.last_apply.elapsed() >= DRAG_THROTTLE {
@@ -982,18 +1032,21 @@ impl Engine {
                         }
                     }
                 }
-                WinEv::MoveSizeEnd(h, x, y, ctrl) => self.let_go(wid(h), x, y, ctrl),
+                WinEv::MoveSizeEnd(h, at, x, y, ctrl) => self.let_go(wid(h), at, x, y, ctrl),
             }
         }
     }
 
     /// The user has let go of a window they moved or sized, with the mouse at `(x, y)`.
-    fn let_go(&mut self, id: isize, x: i32, y: i32, ctrl: bool) {
+    fn let_go(&mut self, id: isize, at: Option<Area>, x: i32, y: i32, ctrl: bool) {
         let drag = self.drag.take().filter(|d| d.hwnd == id);
-        let Some(now) = seen(id) else { return };
+        let Some(observed) = at.or_else(|| seen(id)) else { return };
         let Some(track) = self.tracks.get_mut(&id) else { return };
         let cell = track.ask.take();
         let Some(d) = drag else { return };
+        // Location events can be handled after Bar has snapped the live window back to its cell.
+        // Keep the last rectangle observed during the user's drag in that case.
+        let now = if ctrl && d.moved && cell.as_ref().is_some_and(|(a, _)| area_close(observed, a.to, 8)) { d.last } else { observed };
         if d.resizing && pulled(d.start, now) {
             self.board.resized(id, d.last, now, &self.scr_list, &self.cfg);
             self.apply();
@@ -1036,6 +1089,7 @@ impl Engine {
         } else {
             let last = t.ask.take().map(|(a, _)| a);
             t.ask = Some((Ask::new(t.home.seen, seen(h).unwrap_or(t.home.seen), last), Instant::now()));
+            t.stable = None;
             t.returning = true;
             restore_window(&t.home);
             self.arm();
@@ -1890,7 +1944,16 @@ mod tests {
             let _ = done_tx.send(());
             go_rx.recv().unwrap();
             let (x, y) = to.unwrap_or_default();
-            tell(WinEv::MoveSizeEnd(hwnd(second), x + 150, y + 14, ctrl));
+            let dropped_at = seen(second);
+            if ctrl && to.is_some() {
+                if let Some(at) = dropped_at {
+                    tell(WinEv::Location(hwnd(second), Some(at)));
+                    let tile = eng.tracks.get(&second).and_then(|t| t.ask.as_ref().map(|(a, _)| a.to)).expect("the second window has a cell");
+                    let _ = put(second, tile);
+                    pump(50);
+                }
+            }
+            tell(WinEv::MoveSizeEnd(hwnd(second), dropped_at, x + 150, y + 14, ctrl));
             let (tx, rx) = mpsc::channel();
             tx.send(look()).unwrap();
             assert!(eng.take(&MSG { message: WAKE_MSG, ..Default::default() }, &rx));

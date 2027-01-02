@@ -2,7 +2,7 @@
 use crate::image::{self, Pixels};
 use crate::sqlite::Db;
 use bar_core::agents::{Agent, Maker, Phase};
-use bar_core::office::{self, Far, Line, Mate, Reply, Request, Talk, Thread};
+use bar_core::office::{self, Channel, Far, Line, Mate, Meta, Reply, Request, Section, Talk, Thread};
 use std::ffi::CString;
 use std::path::{Path, PathBuf};
 
@@ -123,6 +123,45 @@ fn talk_in(db: &Db, tables: &str, agent: &str, thread: &str) -> Option<Talk> {
     Some(talk)
 }
 
+/// Read folders, agent assignments, and channels locally (read-only).
+pub fn meta(root: &Path) -> Option<Meta> {
+    let mut out = Meta::default();
+    if let Some(raw) = crate::util::read(root.join("openbot-sidebar-layout-v1.json")) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(secs) = v["sections"].as_array() {
+                out.sections = secs
+                    .iter()
+                    .filter_map(|s| {
+                        let id = s["id"].as_str()?.trim().to_string();
+                        let name = s["name"].as_str()?.trim().to_string();
+                        (!id.is_empty() && !name.is_empty()).then_some(Section { id, name })
+                    })
+                    .collect();
+            }
+            if let Some(ord) = v["order"].as_array() {
+                out.order = ord.iter().filter_map(|x| x.as_str().filter(|s| !s.is_empty()).map(String::from)).collect();
+            }
+            if let Some(aa) = v["agentAssignments"].as_object() {
+                out.assignments = aa.iter().filter_map(|(k, val)| val.as_str().filter(|s| !s.is_empty()).map(|s| (k.clone(), s.to_string()))).collect();
+            }
+        }
+    }
+    if let Some(db) = Db::open(&database(root)) {
+        if let Ok(q) = CString::new("SELECT channel_id, json_extract(channel_json, '$.name'), json_extract(channel_json, '$.title') FROM projection_channels WHERE json_extract(channel_json, '$.archivedAt') IS NULL LIMIT 50") {
+            if let Some(rows) = db.rows(&q, 0) {
+                out.channels = rows
+                    .into_iter()
+                    .filter_map(|v| {
+                        let [id, name, title] = <[String; 3]>::try_from(v).ok()?;
+                        (!id.is_empty() && !name.trim().is_empty()).then_some(Channel { id, name: name.trim().into(), title: title.trim().into() })
+                    })
+                    .collect();
+            }
+        }
+    }
+    (!out.sections.is_empty() || !out.channels.is_empty()).then_some(out)
+}
+
 /// The local access of OpenBot, which a person has to open for each agent (`Local scripts` in its settings). Its key is made anew
 /// each time OpenBot starts, so this is read before each use and never kept.
 pub struct Door {
@@ -176,6 +215,10 @@ impl Door {
             format!("/v1/agents/{agent}/talk?thread={thread}")
         };
         office::talk(&self.ask(&path, None).ok()?)
+    }
+    /// Sidebar folders, assignments, and channels (read-only metadata).
+    pub fn meta(&self) -> Option<Meta> {
+        office::meta(&self.ask("/v1/agents/meta", None).ok()?)
     }
     /// `state`: as OpenBot calls it.
     pub fn faces(&self, agent: &str, state: &str) -> Option<Faces> {

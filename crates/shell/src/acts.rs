@@ -502,7 +502,7 @@ impl App {
                 self.set(|c| c.phone.token = tok);
                 self.say(tr("iPhone & Tailscale"), tr("New token generated"));
             }
-            Act::Crew(Deed::Visit(id)) => {
+            Act::Crew(Deed::Choose(id)) | Act::Crew(Deed::Visit(id)) => {
                 self.visited = Some((id.clone(), self.pointer(), Instant::now()));
                 if self.st.toast.as_ref().is_some_and(|t| t.to == To::Crew(id.clone())) {
                     self.st.toast = None;
@@ -1121,12 +1121,16 @@ impl App {
         let o = &mut self.st.office;
         match d {
             Deed::Choose(id) | Deed::Visit(id) => {
+                o.roster = false;
+                let cached = o.talk_cache.get(&(id.clone(), String::new())).cloned();
                 if o.talk.as_ref().is_some_and(|t| t.agent != id) {
-                    o.talk = None;
                     o.measured.borrow_mut().clear();
+                    o.talk = cached;
+                } else if o.talk.is_none() {
+                    o.talk = cached;
                 }
                 let other = self.st.mate().is_some_and(|a| a.id != id);
-                (self.st.office.chosen, self.st.office.held) = (Some(id), false);
+                (self.st.office.chosen, self.st.office.held) = (Some(id.clone()), false);
                 if other {
                     // What is half written or said was meant for that one.
                     self.stop_listening();
@@ -1134,17 +1138,39 @@ impl App {
                     self.st.drafts.remove(&Field::Ask);
                     (self.st.office.thread, self.st.office.threads) = (None, false);
                 }
-                self.look_again(0);
+                jobs::talk(&self.link, id, String::new());
             }
             Deed::Threads => o.threads = !o.threads,
+            Deed::Roster => {
+                o.roster = !o.roster;
+                o.threads = false;
+            }
+            Deed::Group(g) => {
+                o.group = g;
+                o.roster = true;
+            }
+            Deed::Ignore(id) => {
+                if !o.ignored.contains(&id) {
+                    o.ignored.push(id.clone());
+                }
+                if o.about == id {
+                    (o.about, o.given, o.ticks, o.trouble, o.answering) = Default::default();
+                }
+                self.dirty |= topic::NOTES;
+            }
             Deed::Thread(thread) => {
                 o.threads = false;
+                o.roster = false;
                 let Some(id) = self.st.mate().map(|a| a.id.clone()) else { return };
                 // What is written stays for the main one, which is where it goes.
                 self.stop_listening();
                 self.set_field(None);
-                self.st.office.thread = Some((id, thread));
-                self.look_again(0);
+                let cached = self.st.office.talk_cache.get(&(id.clone(), thread.clone())).cloned();
+                if let Some(c) = cached {
+                    self.st.office.talk = Some(c);
+                }
+                self.st.office.thread = Some((id.clone(), thread.clone()));
+                jobs::talk(&self.link, id, thread);
             }
             Deed::Speak if self.ear.is_some() => self.enough(false),
             Deed::Speak => {
@@ -1167,6 +1193,7 @@ impl App {
                 }
                 jobs::answer(&self.link, r.agent.clone(), request.clone(), jobs::Answer::Allow(accept));
                 (o.about, o.given, o.ticks, o.trouble, o.answering) = (request, vec![], vec![], String::new(), true);
+                self.dirty |= topic::NOTES;
             }
             Deed::Take { request, label } => {
                 if !o.question(&request).is_some_and(|q| q.many) {
@@ -1178,8 +1205,12 @@ impl App {
                         None => o.ticks.push(label),
                     }
                 }
+                self.dirty |= topic::NOTES;
             }
-            Deed::Enough(request) => drop(self.give(&request, None)),
+            Deed::Enough(request) => {
+                drop(self.give(&request, None));
+                self.dirty |= topic::NOTES;
+            }
         }
         self.dirty |= topic::AGENTS;
     }
@@ -1440,7 +1471,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Words | Field::Engine | Field::Github => self.set_field(None),
+            Field::Name | Field::Words | Field::Engine | Field::Github | Field::CursorColor => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -1462,6 +1493,19 @@ impl App {
             Field::Github => {
                 let name = feeds::github_user(&t).to_string();
                 self.set(|c| c.feeds.github = name)
+            }
+            Field::CursorColor => {
+                if t.is_empty() {
+                    self.set(|c| c.cursor.color.clear());
+                    self.st.drafts.insert(Field::CursorColor, bar_core::edit::TextBox::default());
+                } else if let Some(col) = bar_core::color::Color::parse(&t) {
+                    let hex = col.hex();
+                    self.st.drafts.insert(Field::CursorColor, bar_core::edit::TextBox::new(&hex));
+                    self.set(|c| c.cursor.color = hex);
+                } else {
+                    let cur = self.st.cfg.cursor.color.clone();
+                    self.st.drafts.insert(Field::CursorColor, bar_core::edit::TextBox::new(&cur));
+                }
             }
             _ => {}
         }

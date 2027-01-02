@@ -128,6 +128,10 @@ pub enum Msg {
     Agents(Maker, Option<Vec<Agent>>, Vec<PathBuf>, Desk),
     /// The pictures of an agent of OpenBot; none if there are none.
     Face(String, Look, Vec<Pixels>),
+    /// Fast read-only conversation fetch for the selected agent/thread.
+    Talk(Talk),
+    /// Read-only folders, assignments, and channels metadata from OpenBot.
+    Meta(office::Meta),
     /// What the user is saying, by the number of the time they began to.
     /// What has become of the message with that id.
     Heard(u64, os::speech::Heard),
@@ -628,10 +632,45 @@ fn openbot(root: &Path, all: bool, desk: &mut Desk) -> Option<Vec<Agent>> {
     Some(office::join(kept.unwrap_or_default(), &desk.mates))
 }
 fn ask_all(door: &Door, mates: Vec<Mate>, all: bool, desk: &mut Desk) {
-    for m in mates.iter().filter(|m| m.full && (all || m.phase == Phase::Question)) {
+    static LAST_SWEEP: Mutex<Option<Instant>> = Mutex::new(None);
+    let sweep = all && {
+        let mut last = LAST_SWEEP.lock().unwrap_or_else(|e| e.into_inner());
+        let due = last.is_none_or(|t| t.elapsed() >= Duration::from_secs(16));
+        if due {
+            *last = Some(Instant::now());
+        }
+        due
+    };
+    for m in mates.iter().filter(|m| m.full && (sweep || m.phase.waits())) {
         desk.asks.extend(door.requests(&m.id).unwrap_or_default());
     }
     desk.mates = mates;
+}
+/// Fast dedicated conversation fetch (single HTTP/SSH roundtrip, never waits on /pending sweep).
+pub fn talk(link: &Link, agent: String, tid: String) {
+    let link = link.clone();
+    thread("talk", move || {
+        let got = os::openbot::home().and_then(|h| match h {
+            Home::Here(r) => os::openbot::talk(&r, &agent, &tid),
+            Home::Far(_) => Door::of(&h)?.talk(&agent, &tid),
+        });
+        if let Some(t) = got {
+            link.send(Msg::Talk(t));
+        }
+    });
+}
+/// Fast read-only metadata fetch (folders/sections, agent assignments, channels).
+pub fn meta(link: &Link) {
+    let link = link.clone();
+    thread("meta", move || {
+        let got = os::openbot::home().and_then(|h| match h {
+            Home::Here(r) => os::openbot::meta(&r),
+            Home::Far(_) => Door::of(&h)?.meta(),
+        });
+        if let Some(m) = got {
+            link.send(Msg::Meta(m));
+        }
+    });
 }
 /// Those on another computer.
 fn far(home: &Home, all: bool, with: Option<(String, String)>, desk: &mut Desk) -> Option<Vec<Agent>> {
@@ -652,8 +691,8 @@ fn far(home: &Home, all: bool, with: Option<(String, String)>, desk: &mut Desk) 
         last.clone_from(&mates);
     }
     desk.open = true;
-    desk.talk = with.and_then(|(id, thread)| door.talk(&id, &thread));
     ask_all(&door, mates, all, desk);
+    desk.talk = with.and_then(|(id, thread)| door.talk(&id, &thread));
     Some(office::crew(&desk.mates))
 }
 fn door() -> Option<Door> {

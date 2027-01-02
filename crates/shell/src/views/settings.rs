@@ -743,9 +743,46 @@ fn cursor(l: &mut List) {
     l.select(tr("Cursor style"), tr("Restores the Windows cursor automatically when Bar closes"), cursor_style_name(cfg.cursor.style), widest, Menu::CursorStyle);
     if cfg.cursor.style != CursorStyle::Default && cfg.cursor.style != CursorStyle::Custom {
         l.pick(tr("Cursor size"), "", picks!(cfg.cursor.size, cursor.size; "24 px" => 24, "32 px" => 32, "40 px" => 40, "48 px" => 48));
+        cursor_color(l);
+        l.field(tr("Custom hex color"), tr("Any #rrggbb color, or empty for accent"), Field::CursorColor, "#rrggbb");
     }
     if cfg.cursor.style != CursorStyle::Default {
         l.button(tr("Reset cursor"), tr("Immediately restore the default Windows cursor"), tr("Reset"), Act::Set(Rc::new(|c: &mut Config| c.cursor.style = CursorStyle::Default)));
+    }
+}
+
+fn cursor_color(l: &mut List) {
+    let st = l.ui.st;
+    let cur = st.cfg.cursor.color.clone();
+    let Some(q) = l.row(tr("Cursor color"), tr("Empty follows the bar accent"), 321.0) else { return };
+    let c = l.ui.c;
+    let choices = ["", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf", "#ffffff", "#111116"];
+    let mut x = q.right();
+    for hex in choices.iter().rev() {
+        let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
+        x -= 29.0;
+        let col = bar_core::color::Color::parse(hex).unwrap_or(st.pal.accent);
+        l.ui.p.circle(r.cx(), r.cy(), 10.0, col);
+        if *hex == "#ffffff" || *hex == "#111116" {
+            // Keep white on light glass and black on dark glass visible.
+            l.ui.p.ring(r.cx(), r.cy(), 9.6, 1.0, 1.0, c.faint, c.faint);
+        }
+        if hex.is_empty() {
+            let fg = if col.luminance() > 0.45 { bar_core::color::rgb(0x101014) } else { bar_core::color::Color::WHITE };
+            l.ui.center("A", r, 11.0, 600, fg);
+        }
+        let selected = cur.trim().eq_ignore_ascii_case(hex);
+        if selected {
+            l.ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);
+        }
+        let v = hex.to_string();
+        let name = match *hex {
+            "" => tr("Automatic"),
+            "#ffffff" => tr("White"),
+            "#111116" => tr("Black"),
+            _ => hex,
+        };
+        l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.cursor.color = v.clone()))).role = Role::Radio(selected);
     }
 }
 

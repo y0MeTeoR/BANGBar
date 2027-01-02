@@ -20,8 +20,9 @@ pub fn apply(cfg: &CursorCfg, accent: Color) -> bool {
         }
         style => {
             let size = cfg.size.clamp(24, 64);
-            let col = Color::parse(&cfg.color).unwrap_or(accent);
-            let (pixels, hx, hy) = render_cursor(style, size, col);
+            let explicit = Color::parse(&cfg.color);
+            let col = explicit.unwrap_or(accent);
+            let (pixels, hx, hy) = render_cursor_styled(style, size, col, explicit.is_some());
             apply_rgba(size, &pixels, hx, hy)
         }
     }
@@ -100,6 +101,11 @@ fn apply_rgba(size: u32, bgra: &[u8], hx: u32, hy: u32) -> bool {
 
 /// Render an anti-aliased top-down BGRA cursor bitmap + hotspot `(hx, hy)`.
 pub fn render_cursor(style: CursorStyle, size: u32, accent: Color) -> (Vec<u8>, u32, u32) {
+    render_cursor_styled(style, size, accent, false)
+}
+
+/// Render a cursor bitmap; when `explicit` is true, styles like `Mac` also use `col` instead of their fixed default.
+pub fn render_cursor_styled(style: CursorStyle, size: u32, col: Color, explicit: bool) -> (Vec<u8>, u32, u32) {
     let mut buf = vec![0u8; (size * size * 4) as usize];
     let s = size as f32;
     let put = |buf: &mut [u8], x: u32, y: u32, r: f32, g: f32, b: f32, a: f32| {
@@ -114,6 +120,7 @@ pub fn render_cursor(style: CursorStyle, size: u32, accent: Color) -> (Vec<u8>, 
         buf[idx + 2] = (r.clamp(0.0, 1.0) * a * 255.0).round() as u8;
         buf[idx + 3] = (a * 255.0).round() as u8;
     };
+    let (edge_hi_r, edge_hi_g, edge_hi_b) = if col.luminance() > 0.72 { (0.08, 0.08, 0.10) } else { (1.0, 1.0, 1.0) };
 
     match style {
         CursorStyle::Dot => {
@@ -127,9 +134,9 @@ pub fn render_cursor(style: CursorStyle, size: u32, accent: Color) -> (Vec<u8>, 
                     if d < border + 1.0 {
                         let outer = (1.0 - (d - border).clamp(0.0, 1.0)).clamp(0.0, 1.0);
                         let inner = (1.0 - d.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-                        let r = accent.r * inner + 1.0 * (1.0 - inner);
-                        let g = accent.g * inner + 1.0 * (1.0 - inner);
-                        let b = accent.b * inner + 1.0 * (1.0 - inner);
+                        let r = col.r * inner + edge_hi_r * (1.0 - inner);
+                        let g = col.g * inner + edge_hi_g * (1.0 - inner);
+                        let b = col.b * inner + edge_hi_b * (1.0 - inner);
                         put(&mut buf, x, y, r, g, b, outer * 0.92);
                     }
                 }
@@ -151,9 +158,11 @@ pub fn render_cursor(style: CursorStyle, size: u32, accent: Color) -> (Vec<u8>, 
             };
             let pts: Vec<(f32, f32)> = poly.iter().map(|&(px, py)| (px * s, py * s)).collect();
             let (fill_r, fill_g, fill_b, fill_a, edge_r, edge_g, edge_b) = match style {
+                CursorStyle::Mac if explicit => (col.r, col.g, col.b, 1.0, edge_hi_r, edge_hi_g, edge_hi_b),
                 CursorStyle::Mac => (0.06, 0.06, 0.08, 1.0, 1.0, 1.0, 1.0),
-                CursorStyle::Glass => (accent.r, accent.g, accent.b, 0.78, 1.0, 1.0, 1.0),
-                _ => (0.98, 0.98, 1.0, 0.96, accent.r, accent.g, accent.b),
+                CursorStyle::Glass => (col.r, col.g, col.b, 0.78, edge_hi_r, edge_hi_g, edge_hi_b),
+                _ if col.luminance() > 0.85 => (0.12, 0.12, 0.16, 0.96, col.r, col.g, col.b),
+                _ => (0.98, 0.98, 1.0, 0.96, col.r, col.g, col.b),
             };
             let border = (s * 0.055).max(1.4);
             for y in 0..size {
@@ -221,5 +230,25 @@ mod tests {
             assert!(hx < 32 && hy < 32);
             assert!(buf.iter().skip(3).step_by(4).any(|&a| a > 200), "{style:?} should draw opaque pixels");
         }
+    }
+
+    #[test]
+    fn explicit_color_changes_every_builtin_cursor_style() {
+        let pink = Color::parse("#f472b6").unwrap();
+        let green = Color::parse("#4ade80").unwrap();
+        for style in [CursorStyle::Minimal, CursorStyle::Glass, CursorStyle::Mac, CursorStyle::Dot] {
+            let (a, _, _) = render_cursor_styled(style, 32, pink, true);
+            let (b, _, _) = render_cursor_styled(style, 32, green, true);
+            assert_ne!(a, b, "{style:?} should change pixels when explicit color changes");
+        }
+        // Mac keeps its classic dark fill when color is automatic (not explicit).
+        let (mac_auto, _, _) = render_cursor_styled(CursorStyle::Mac, 32, pink, false);
+        let (mac_custom, _, _) = render_cursor_styled(CursorStyle::Mac, 32, pink, true);
+        assert_ne!(mac_auto, mac_custom);
+        // White explicit color on Minimal switches to dark fill so the white border stays readable.
+        let white = Color::parse("#ffffff").unwrap();
+        let (min_white, _, _) = render_cursor_styled(CursorStyle::Minimal, 32, white, true);
+        let (min_pink, _, _) = render_cursor_styled(CursorStyle::Minimal, 32, pink, true);
+        assert_ne!(min_white, min_pink);
     }
 }

@@ -102,6 +102,73 @@ pub struct Line {
     /// As Unix seconds.
     pub at: i64,
 }
+/// A folder/section in OpenBot's sidebar.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Section {
+    pub id: String,
+    pub name: String,
+}
+/// A channel in OpenBot.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Channel {
+    pub id: String,
+    pub name: String,
+    pub title: String,
+}
+/// Sidebar folders, agent-to-folder assignments, and channels from OpenBot (read-only metadata).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Meta {
+    pub sections: Vec<Section>,
+    pub order: Vec<String>,
+    pub assignments: Vec<(String, String)>,
+    pub channels: Vec<Channel>,
+}
+impl Meta {
+    pub fn section_of(&self, agent: &str) -> Option<&str> {
+        self.assignments.iter().find(|(a, _)| a == agent).map(|(_, s)| s.as_str())
+    }
+    pub fn section_name(&self, id: &str) -> Option<&str> {
+        self.sections.iter().find(|s| s.id == id).map(|s| s.name.as_str())
+    }
+    pub fn ordered_sections(&self) -> Vec<&Section> {
+        let mut out: Vec<&Section> = Vec::with_capacity(self.sections.len());
+        for id in &self.order {
+            if let Some(s) = self.sections.iter().find(|s| s.id == *id) {
+                out.push(s);
+            }
+        }
+        for s in &self.sections {
+            if !out.iter().any(|x| x.id == s.id) {
+                out.push(s);
+            }
+        }
+        out
+    }
+}
+pub fn meta(json: &str) -> Option<Meta> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let sections = list(&v, "sections")
+        .iter()
+        .filter_map(|s| {
+            let (id, name) = (text(s, "id"), text(s, "name"));
+            (!id.is_empty() && !name.is_empty()).then_some(Section { id, name })
+        })
+        .collect();
+    let order = list(&v, "order").iter().filter_map(|x| x.as_str().filter(|s| !s.is_empty()).map(String::from)).collect();
+    let assignments = v["assignments"]
+        .as_object()
+        .map(|m| m.iter().filter_map(|(k, val)| val.as_str().filter(|s| !s.is_empty()).map(|s| (k.clone(), s.to_string()))).collect())
+        .unwrap_or_default();
+    let channels = list(&v, "channels")
+        .iter()
+        .filter_map(|c| {
+            let (id, name) = (text(c, "id"), text(c, "name"));
+            (!id.is_empty() && !name.is_empty()).then_some(Channel { id, name, title: text(c, "title") })
+        })
+        .collect();
+    Some(Meta { sections, order, assignments, channels })
+}
+
 /// The address that shows a conversation with an agent in OpenBot. `server`: whose agent it is, and `LOCAL` is the OpenBot of this PC.
 pub fn link(server: &str, agent: &str, thread: &str) -> String {
     let of = |t: &str| if t.is_empty() { String::new() } else { format!("?thread={}", segment(t)) };
@@ -450,6 +517,21 @@ mod tests {
     fn an_answer_reads_like_plain_text() {
         assert_eq!(plain("## Done\n\n\n**Two** things:\n- a `b`\n  - see [the page](https://x.y/z)\n"), "Done\n\nTwo things:\n• a b\n  • see the page");
         assert_eq!(plain("#1 is [x] and [y\n```rust\nlet a = **b;\n```"), "#1 is [x] and [y\nlet a = **b;");
+    }
+    #[test]
+    fn meta_parses_sections_order_assignments_and_channels() {
+        let m = meta(
+            r#"{"sections":[{"id":"s2","name":"Deux"},{"id":"s1","name":"Un"}],
+                "order":["s1","s2"],
+                "assignments":{"a":"s1"},
+                "channels":[{"id":"c1","name":"BANG Studio","title":"SaaS"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(m.ordered_sections().iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Un", "Deux"]);
+        assert_eq!(m.section_of("a"), Some("s1"));
+        assert_eq!(m.section_name("s1"), Some("Un"));
+        assert_eq!(m.channels.len(), 1);
+        assert_eq!(m.channels[0].name, "BANG Studio");
     }
     #[test]
     fn it_reads_a_remote_conversation() {

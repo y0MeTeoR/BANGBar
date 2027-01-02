@@ -2143,6 +2143,16 @@ impl App {
                     self.dirty |= topic::AGENTS;
                 }
             }
+            Msg::Talk(t) => {
+                let mate = self.st.mate().map(|a| a.id.clone());
+                if self.st.office.hear(t, mate.as_deref()) {
+                    self.dirty |= topic::AGENTS;
+                }
+            }
+            Msg::Meta(m) => {
+                self.st.office.meta = Some(m);
+                self.dirty |= topic::AGENTS;
+            }
             Msg::Heard(turn, h) if jobs::SPEECH.counts(turn) => self.heard(h),
             Msg::Heard(..) => {}
             Msg::Reply(id, reply) => self.replied(&id, reply),
@@ -2154,9 +2164,10 @@ impl App {
                 }
                 if done.is_ok() {
                     o.asks.retain(|r| r.id != request);
+                    o.ignored.retain(|id| id != &request);
                     o.done.push(request);
                 }
-                self.dirty |= topic::AGENTS;
+                self.dirty |= topic::AGENTS | topic::NOTES;
                 self.look_again(300);
             }
             Msg::Wallpaper(small, accent, blurred) => {
@@ -3147,7 +3158,13 @@ impl App {
                 }
                 self.st.drafts.remove(&Field::Find);
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Words, &c.pill.words), (Field::Engine, &c.search.own), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [
+                    (Field::Name, &c.general.name),
+                    (Field::Words, &c.pill.words),
+                    (Field::Engine, &c.search.own),
+                    (Field::Github, &c.feeds.github),
+                    (Field::CursorColor, &c.cursor.color),
+                ] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
@@ -3656,6 +3673,11 @@ impl App {
         };
         if at != of.at || of.looked.is_none_or(|t| by != Maker::T3 && t.elapsed() > if card && by == Maker::OpenBot { SOON } else { AGAIN }) {
             (of.at, of.looked) = (at, Some(Instant::now()));
+            // Refresh folders/channels metadata softly every 60s when OpenBot is followed.
+            if by == Maker::OpenBot && self.st.office.meta_at.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
+                self.st.office.meta_at = Some(Instant::now());
+                jobs::meta(&self.link);
+            }
             // The conversation is read only while somebody looks at it.
             let looks = by == Maker::OpenBot && self.panel() == Some(&What::Widget(Island::Agents));
             let with = self.st.mate().filter(|a| looks && a.by == by).map(|a| (a.id.clone(), self.st.thread(a).to_string()));
@@ -3676,6 +3698,7 @@ impl App {
         let writes = reads || self.ear.is_some() || self.st.field == Some(Field::Ask) || !self.st.draft(Field::Ask).trim().is_empty();
         let o = &mut self.st.office;
         o.done.retain(|id| now.asks.iter().any(|r| r.id == *id));
+        o.ignored.retain(|id| now.asks.iter().any(|r| r.id == *id));
         now.asks.retain(|r| !o.done.contains(&r.id));
         if let Some(r) = now.asks.iter().find(|r| !o.asks.iter().any(|was| was.id == r.id)).filter(|_| !writes) {
             o.chosen = Some(r.agent.clone());
@@ -3684,8 +3707,12 @@ impl App {
             (o.about, o.given, o.ticks, o.trouble, o.answering) = Default::default();
         }
         if (o.open, &o.mates, &o.asks) != (now.open, &now.mates, &now.asks) {
+            let asks_changed = o.asks != now.asks;
             (o.open, o.mates, o.asks) = (now.open, now.mates, now.asks);
             self.dirty |= topic::AGENTS;
+            if asks_changed {
+                self.dirty |= topic::NOTES;
+            }
         }
         let mate = self.st.mate().map(|a| a.id.clone());
         if now.talk.is_some_and(|t| self.st.office.hear(t, mate.as_deref())) {
@@ -4073,6 +4100,9 @@ impl App {
         }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.growth != now.bar.growth || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);
+        }
+        if was.cursor.color != now.cursor.color && self.st.field != Some(Field::CursorColor) {
+            self.st.drafts.insert(Field::CursorColor, TextBox::new(&now.cursor.color));
         }
         if !self.run.hands_off && (was.cursor != now.cursor || (now.cursor.style != bar_core::config::CursorStyle::Default && was.look.accent != now.look.accent)) {
             os::cursor::apply(&now.cursor, self.st.pal.accent);

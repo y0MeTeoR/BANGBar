@@ -631,7 +631,8 @@ impl Ask {
     }
     /// It is still where it was before it was asked.
     pub fn leaving(&self, got: Area) -> bool {
-        !self.landed && !near(got, self.to, 8) && self.passing.iter().any(|p| near(got, *p, 8))
+        let distance = |a: Area, b: Area| i64::from((a.x - b.x).abs()) + i64::from((a.y - b.y).abs()) + i64::from((a.w - b.w).abs()) + i64::from((a.h - b.h).abs());
+        !self.landed && !near(got, self.to, 8) && (self.passing.iter().any(|p| near(got, *p, 8)) || self.passing.iter().any(|p| distance(got, self.to) + 2 < distance(*p, self.to)))
     }
     /// `waited`: it has had the time to get there.
     pub fn answer(&self, got: Area, waited: bool) -> Answer {
@@ -644,7 +645,7 @@ impl Ask {
         let over = |by: i32| got.w > to.w + by || got.h > to.h + by;
         let corner = |by: i32| (got.x - to.x).abs() <= by && (got.y - to.y).abs() <= by;
         let leaving = self.leaving(got);
-        if corner(8) && over(FRAME) && (waited || !leaving) || corner(2) && over(8) && waited {
+        if corner(8) && over(FRAME) && waited || corner(2) && over(8) && waited {
             return Answer::Grew;
         }
         if leaving || !waited && !self.landed {
@@ -694,6 +695,7 @@ pub enum Why {
     Elevated,
     NoRoom,
     Refuses,
+    Unsettled,
     Chosen,
 }
 
@@ -735,6 +737,8 @@ pub struct Board {
     floating: HashSet<isize>,
     /// Windows that repeatedly moved themselves back (3 times in 2 s).
     refuses: HashSet<isize>,
+    /// Windows that never settled on a cell before the bounded wait expired.
+    unsettled: HashSet<isize>,
     /// Original screen for windows evacuated when a monitor was unplugged.
     origin: HashMap<isize, String>,
     /// Learned minimum sizes at 96 DPI (w, h).
@@ -779,23 +783,37 @@ impl Board {
     pub fn is_floating(&self, id: isize) -> bool {
         self.floating.contains(&id)
     }
+    /// The screen whose layout owns a window, even while Windows is applying a different DPI's frame.
+    pub fn owner_screen(&self, id: isize) -> Option<&str> {
+        self.where_at.get(&id).map(|(screen, _)| screen.as_str())
+    }
     pub fn set_floating(&mut self, id: isize, float: bool) {
         if float {
+            self.unsettled.remove(&id);
             self.floating.insert(id);
             self.remove_from_groups(id);
             self.freed_map.insert(id, Why::Chosen);
         } else {
             self.floating.remove(&id);
             self.refuses.remove(&id);
+            self.unsettled.remove(&id);
             if matches!(self.freed_map.get(&id), Some(Why::Chosen | Why::Refuses)) {
                 self.freed_map.remove(&id);
             }
         }
     }
     pub fn mark_refuses(&mut self, id: isize) {
+        self.unsettled.remove(&id);
         self.refuses.insert(id);
         self.remove_from_groups(id);
         self.freed_map.insert(id, Why::Refuses);
+    }
+    /// Leaves a slow, non-responsive window free without calling it a refusal or retrying it forever.
+    pub fn mark_unsettled(&mut self, id: isize) {
+        self.refuses.remove(&id);
+        self.unsettled.insert(id);
+        self.remove_from_groups(id);
+        self.freed_map.insert(id, Why::Unsettled);
     }
     pub fn refuses(&self, id: isize) -> bool {
         self.refuses.contains(&id)
@@ -836,20 +854,15 @@ impl Board {
         }
     }
 
-    /// The screen a window belongs to. Only somebody else takes it to another one: where Bar has put it, or while it is on its
-    /// way, most of it can be on the next screen without anybody having moved it there.
+    /// The screen a window belongs to. A placement that is still Bar's must remain assigned to its target screen even when
+    /// Windows applies another screen's DPI or minimum size before the target is observed.
     fn screen_of(&self, f: &Facts, screens: &[Screen]) -> String {
-        const SLACK: i32 = 8;
+        if f.arranged {
+            return f.screen.clone();
+        }
         let own = self.where_at.get(&f.id).and_then(|(key, _)| screens.iter().find(|s| s.key == *key));
         let Some(own) = own.filter(|_| f.put_by != PutBy::Others) else { return f.screen.clone() };
-        let (r, a) = (own.room, f.at);
-        let on_own = a.right().min(r.right()) - a.x.max(r.x) > SLACK && a.bottom().min(r.bottom()) - a.y.max(r.y) > SLACK;
-        // All of it on another one is no cell too small: that is Win+Shift+arrow, or the program itself.
-        if f.put_by == PutBy::Leaving || f.minimized || on_own {
-            own.key.clone()
-        } else {
-            f.screen.clone()
-        }
+        own.key.clone()
     }
 
     /// Synchronizes the board with the current list of windows.
@@ -874,6 +887,7 @@ impl Board {
             self.rects.remove(&id);
             self.floating.remove(&id);
             self.refuses.remove(&id);
+            self.unsettled.remove(&id);
             self.origin.remove(&id);
             self.mins.remove(&id);
             self.minimized.remove(&id);
@@ -912,6 +926,12 @@ impl Board {
             if self.refuses.contains(&f.id) {
                 self.remove_from_groups(f.id);
                 self.freed_map.insert(f.id, Why::Refuses);
+                self.where_at.insert(f.id, (f.screen.clone(), f.desk.clone()));
+                continue;
+            }
+            if self.unsettled.contains(&f.id) {
+                self.remove_from_groups(f.id);
+                self.freed_map.insert(f.id, Why::Unsettled);
                 self.where_at.insert(f.id, (f.screen.clone(), f.desk.clone()));
                 continue;
             }

@@ -50,7 +50,7 @@ fn turned(glyph: char) -> char {
 
 /// Fonts; the same for every device.
 pub struct Shared {
-    dwrite: IDWriteFactory,
+    pub(crate) dwrite: IDWriteFactory,
     old_icons: bool,
     formats: RefCell<HashMap<Key, IDWriteTextFormat>>,
     family: RefCell<(HSTRING, HSTRING)>,
@@ -60,7 +60,7 @@ pub struct Shared {
     zero: Cell<char>,
     round: ID2D1StrokeStyle,
     /// Figures of equal width, so clocks and percentages do not wobble.
-    tabular: IDWriteTypography,
+    pub(crate) tabular: IDWriteTypography,
     widths: RefCell<Widths>,
     /// Texts that did not fit where they were drawn, once somebody asked for them.
     cut: RefCell<Option<std::collections::BTreeSet<String>>>,
@@ -149,7 +149,7 @@ impl Shared {
             self.dwrite.GetSystemFontCollection(&mut c, false).is_ok() && c.is_some_and(|c: IDWriteFontCollection| c.FindFamilyName(&HSTRING::from(name), &mut i, &mut ok).is_ok()) && ok.as_bool()
         }
     }
-    fn format(&self, size: f32, weight: u16, align: Align, wrap: bool, icon: bool, rtl: bool) -> Result<IDWriteTextFormat> {
+    pub(crate) fn format(&self, size: f32, weight: u16, align: Align, wrap: bool, icon: bool, rtl: bool) -> Result<IDWriteTextFormat> {
         let key = ((size * 100.0) as u32, weight, align, wrap, icon, rtl);
         if let Some(f) = self.formats.borrow().get(&key) {
             return Ok(f.clone());
@@ -322,7 +322,7 @@ impl Bitmap {
 }
 
 pub struct Painter<'a> {
-    dc: &'a ID2D1DeviceContext,
+    pub(crate) dc: &'a ID2D1DeviceContext,
     gfx: &'a Gfx,
     base: Matrix3x2,
     pub scale: f32,
@@ -375,7 +375,7 @@ impl<'a> Painter<'a> {
         }
     }
     /// Where something really goes.
-    fn at(&self, a: Rect) -> Rect {
+    pub(crate) fn at(&self, a: Rect) -> Rect {
         if self.mirrored {
             a.mirror(self.size.0)
         } else {
@@ -400,7 +400,7 @@ impl<'a> Painter<'a> {
         let a = self.at(a);
         a.x < self.seen.right() && a.right() > self.seen.x && a.y < self.seen.bottom() && a.bottom() > self.seen.y
     }
-    fn brush(&self, col: Color) -> Option<ID2D1SolidColorBrush> {
+    pub(crate) fn brush(&self, col: Color) -> Option<ID2D1SolidColorBrush> {
         unsafe { self.dc.CreateSolidColorBrush(&c(col), None).ok() }
     }
     fn gradient(&self, stops: &[(f32, Color)], a: (f32, f32), b: (f32, f32)) -> Option<ID2D1LinearGradientBrush> {

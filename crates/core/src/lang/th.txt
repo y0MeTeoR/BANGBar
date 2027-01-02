@@ -735,6 +735,7 @@ Automatic follows the wallpaper = โหมดอัตโนมัติจะ�
 Search apps, files and the web = ค้นหาแอป ไฟล์ และเว็บ
 Account settings = การตั้งค่าบัญชี
 Pinned = ปักหมุดแล้ว
+Clear pins = Clear pins
 New folder = โฟลเดอร์ใหม่
 Folder name = ชื่อโฟลเดอร์
 Rename = เปลี่ยนชื่อ

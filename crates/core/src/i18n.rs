@@ -590,6 +590,13 @@ mod tests {
         assert_eq!(of(Rule::Latvian), [1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1]);
     }
     #[test]
+    fn french_weather_and_pin_button_keys() {
+        let _g = alone();
+        set_language("fr");
+        assert_eq!((tr("Clear"), tr("Clear pins")), ("Dégagé", "Effacer les épingles"));
+        set_language("en");
+    }
+    #[test]
     fn plurals_and_dates() {
         let _g = alone();
         let f = |n| plural(n, "window", "windows");

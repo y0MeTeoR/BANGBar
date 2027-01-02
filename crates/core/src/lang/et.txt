@@ -734,6 +734,7 @@ Automatic follows the wallpaper = Automaatne järgib taustpilti
 Search apps, files and the web = Otsi rakendusi, faile ja veebist
 Account settings = Konto sätted
 Pinned = Kinnitatud
+Clear pins = Clear pins
 New folder = Uus kaust
 Folder name = Kausta nimi
 Rename = Nimeta ümber

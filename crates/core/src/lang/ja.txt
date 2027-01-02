@@ -734,6 +734,7 @@ Automatic follows the wallpaper = 自動では壁紙の色に合わせます
 Search apps, files and the web = アプリ、ファイル、Web を検索
 Account settings = アカウントの設定
 Pinned = ピン留め済み
+Clear pins = Clear pins
 New folder = 新しいフォルダー
 Folder name = フォルダー名
 Rename = 名前の変更

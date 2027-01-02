@@ -733,6 +733,7 @@ Automatic follows the wallpaper = 자동으로 배경 화면에 맞춥니다
 Search apps, files and the web = 앱, 파일 및 웹 검색
 Account settings = 계정 설정
 Pinned = 고정됨
+Clear pins = Clear pins
 New folder = 새 폴더
 Folder name = 폴더 이름
 Rename = 이름 바꾸기

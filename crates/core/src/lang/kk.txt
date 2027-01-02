@@ -735,6 +735,7 @@ Automatic follows the wallpaper = Авто режимде түс тұсқаға�
 Search apps, files and the web = Қолданба, файл және интернеттен іздеу
 Account settings = Аккаунт параметрлері
 Pinned = Бекітілгендер
+Clear pins = Clear pins
 New folder = Жаңа қалта
 Folder name = Қалта атауы
 Rename = Атын өзгерту

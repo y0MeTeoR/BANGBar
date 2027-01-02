@@ -1837,7 +1837,7 @@ fn agents(l: &mut List) {
         l.button(
             tr("Pinned agents"),
             &sub,
-            tr("Clear"),
+            tr("Clear pins"),
             Act::Set(Rc::new(|c| {
                 c.ai.pinned.clear();
                 c.ai.only_pinned = false;

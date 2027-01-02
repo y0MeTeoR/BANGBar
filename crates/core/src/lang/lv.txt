@@ -736,6 +736,7 @@ Automatic follows the wallpaper = Automātiski – pēc fona attēla
 Search apps, files and the web = Meklēt lietotnes, failus un tīmeklī
 Account settings = Konta iestatījumi
 Pinned = Piespraustās
+Clear pins = Clear pins
 New folder = Jauna mape
 Folder name = Mapes nosaukums
 Rename = Pārdēvēt

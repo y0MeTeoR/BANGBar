@@ -735,6 +735,7 @@ Automatic follows the wallpaper = Automaattinen seuraa taustakuvaa
 Search apps, files and the web = Hae sovelluksia, tiedostoja ja verkosta
 Account settings = Tilin asetukset
 Pinned = Kiinnitetyt
+Clear pins = Clear pins
 New folder = Uusi kansio
 Folder name = Kansion nimi
 Rename = Nimeä uudelleen

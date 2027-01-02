@@ -735,6 +735,7 @@ Automatic follows the wallpaper = Otomatik modda duvar kâğıdına göre seçil
 Search apps, files and the web = Uygulamalarda, dosyalarda ve web’de ara
 Account settings = Hesap ayarları
 Pinned = Sabitlenenler
+Clear pins = Clear pins
 New folder = Yeni klasör
 Folder name = Klasör adı
 Rename = Yeniden adlandır

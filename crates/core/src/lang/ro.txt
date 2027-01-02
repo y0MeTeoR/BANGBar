@@ -732,6 +732,7 @@ Automatic follows the wallpaper = Automat urmează imaginea de fundal
 Search apps, files and the web = Caută aplicații, fișiere și pe web
 Account settings = Setările contului
 Pinned = Fixate
+Clear pins = Clear pins
 New folder = Folder nou
 Folder name = Numele folderului
 Rename = Redenumește

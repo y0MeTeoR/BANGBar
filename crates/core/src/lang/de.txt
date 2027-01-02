@@ -731,6 +731,7 @@ Automatic follows the wallpaper = Automatisch folgt dem Hintergrundbild
 Search apps, files and the web = Apps, Dateien und das Web durchsuchen
 Account settings = Kontoeinstellungen
 Pinned = Angeheftet
+Clear pins = Clear pins
 New folder = Neuer Ordner
 Folder name = Ordnername
 Rename = Umbenennen

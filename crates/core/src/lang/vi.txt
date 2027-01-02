@@ -736,6 +736,7 @@ Automatic follows the wallpaper = Tự động theo hình nền
 Search apps, files and the web = Tìm kiếm ứng dụng, tập tin và web
 Account settings = Cài đặt tài khoản
 Pinned = Đã ghim
+Clear pins = Clear pins
 New folder = Thư mục mới
 Folder name = Tên thư mục
 Rename = Đổi tên

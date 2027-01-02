@@ -737,6 +737,7 @@ Automatic follows the wallpaper = Automatska prati pozadinsku sliku
 Search apps, files and the web = Traži aplikacije, datoteke i na vebu
 Account settings = Podešavanja naloga
 Pinned = Zakačeno
+Clear pins = Clear pins
 New folder = Nova fascikla
 Folder name = Ime fascikle
 Rename = Preimenuj

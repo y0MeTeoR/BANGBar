@@ -740,6 +740,7 @@ Automatic follows the wallpaper = حالت خودکار از تصویر زمین
 Search apps, files and the web = جستجوی برنامه‌ها، فایل‌ها و وب
 Account settings = تنظیمات حساب
 Pinned = پین‌شده
+Clear pins = Clear pins
 New folder = پوشه جدید
 Folder name = نام پوشه
 Rename = تغییر نام

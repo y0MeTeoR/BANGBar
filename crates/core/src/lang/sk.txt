@@ -736,6 +736,7 @@ Automatic follows the wallpaper = Automaticky sa prispôsobí tapete
 Search apps, files and the web = Hľadať aplikácie, súbory a na webe
 Account settings = Nastavenia účtu
 Pinned = Pripnuté
+Clear pins = Clear pins
 New folder = Nový priečinok
 Folder name = Názov priečinka
 Rename = Premenovať

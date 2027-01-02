@@ -734,6 +734,7 @@ Automatic follows the wallpaper = 自动从壁纸提取颜色
 Search apps, files and the web = 搜索应用、文件和网页
 Account settings = 账户设置
 Pinned = 已固定
+Clear pins = Clear pins
 New folder = 新建文件夹
 Folder name = 文件夹名称
 Rename = 重命名

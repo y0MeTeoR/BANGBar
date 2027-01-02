@@ -738,6 +738,7 @@ Automatic follows the wallpaper = El color automàtic segueix el fons de pantall
 Search apps, files and the web = Cerca aplicacions, fitxers i al web
 Account settings = Configuració del compte
 Pinned = Ancorades
+Clear pins = Clear pins
 New folder = Carpeta nova
 Folder name = Nom de la carpeta
 Rename = Canvia el nom

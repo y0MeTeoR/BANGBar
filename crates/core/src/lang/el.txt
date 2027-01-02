@@ -734,6 +734,7 @@ Automatic follows the wallpaper = Το αυτόματο ακολουθεί τη�
 Search apps, files and the web = Αναζήτηση σε εφαρμογές, αρχεία και στον ιστό
 Account settings = Ρυθμίσεις λογαριασμού
 Pinned = Καρφιτσωμένα
+Clear pins = Clear pins
 New folder = Νέος φάκελος
 Folder name = Όνομα φακέλου
 Rename = Μετονομασία

@@ -734,6 +734,7 @@ Automatic follows the wallpaper = Automatisk følger baggrundsbilledet
 Search apps, files and the web = Søg i apps, filer og på nettet
 Account settings = Kontoindstillinger
 Pinned = Fastgjort
+Clear pins = Clear pins
 New folder = Ny mappe
 Folder name = Mappenavn
 Rename = Omdøb

@@ -734,6 +734,7 @@ Automatic follows the wallpaper = 「自動」會配合桌布
 Search apps, files and the web = 搜尋應用程式、檔案和網頁
 Account settings = 帳戶設定
 Pinned = 已釘選
+Clear pins = Clear pins
 New folder = 新增資料夾
 Folder name = 資料夾名稱
 Rename = 重新命名

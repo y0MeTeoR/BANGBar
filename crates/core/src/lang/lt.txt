@@ -736,6 +736,7 @@ Automatic follows the wallpaper = Automatinė atitinka darbalaukio foną
 Search apps, files and the web = Ieškoti programų, failų ir žiniatinklyje
 Account settings = Paskyros nustatymai
 Pinned = Prisegta
+Clear pins = Clear pins
 New folder = Naujas aplankas
 Folder name = Aplanko pavadinimas
 Rename = Pervardyti

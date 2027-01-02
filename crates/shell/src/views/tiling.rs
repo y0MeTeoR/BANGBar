@@ -52,6 +52,7 @@ fn why_name(w: Why) -> &'static str {
         Why::Elevated => tr("Administrator"),
         Why::NoRoom => tr("Not enough room"),
         Why::Refuses => tr("Refuses to move"),
+        Why::Unsettled => tr("Did not settle in time"),
         Why::Chosen => tr("Floating"),
     }
 }
@@ -83,6 +84,8 @@ pub fn section(l: &mut List) {
     }
     if now.paused {
         l.button(tr("Tiling is paused"), tr("Shortcuts stay released until resumed"), tr("Resume"), act(TAct::Pause));
+    } else if l.ui.st.more.spaces.opening.as_ref().is_some_and(|p| p.active) {
+        l.note(tr("Tiling is paused while this space opens"));
     } else if now.held {
         l.note(tr("Paused while a game, the lock screen or a display change is active"));
     }

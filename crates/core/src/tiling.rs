@@ -1925,6 +1925,61 @@ mod tests {
     }
 
     #[test]
+    fn all_layouts_leave_out_cells_below_the_usable_floor_up_to_64_windows() {
+        const COUNTS: &[usize] = &[2, 3, 6, 8, 11, 12, 64];
+        let screens = [
+            scr("main", 2560, 1440, 0, 0, 1.25),
+            scr("right", 1920, 1080, 2560, 36, 1.0),
+            scr("left", 1920, 1080, -1920, 28, 1.5),
+            scr("below", 2560, 1440, 14, 1080, 1.0),
+            scr("crowded", 1600, 900, 0, 0, 1.25),
+        ];
+        for layout in Layout::ALL {
+            for count in COUNTS {
+                for screen in &screens {
+                    let cfg = TilingCfg { layout, gap: 8, edge_gap: 8, ..cfg_on(layout) };
+                    let facts: Vec<_> = (1..=*count).map(|id| win(id as isize, &screen.key, "desk")).collect();
+                    let mut board = Board::new();
+                    board.sync(&facts, |_| false, 1, std::slice::from_ref(screen), &cfg);
+                    let places = board.places(std::slice::from_ref(screen), &cfg);
+                    let floor = at_scale(USABLE, screen.scale);
+                    assert!(!places.is_empty(), "{layout:?} n={count} screen={}", screen.key);
+                    for (i, (id, rect)) in places.iter().enumerate() {
+                        assert!(rect.w >= floor.0 && rect.h >= floor.1, "{layout:?} n={count} screen={} window={id} rect={rect:?} floor={floor:?}", screen.key);
+                        assert!(
+                            rect.x >= screen.room.x && rect.y >= screen.room.y && rect.right() <= screen.room.right() && rect.bottom() <= screen.room.bottom(),
+                            "{layout:?} n={count} screen={} window={id} rect={rect:?}",
+                            screen.key
+                        );
+                        for (other, b) in &places[i + 1..] {
+                            assert!(!rect.overlaps(*b), "{layout:?} n={count} screen={} overlap {id}:{rect:?} {other}:{b:?}", screen.key);
+                        }
+                    }
+                    if *count == 64 && screen.key == "crowded" {
+                        assert!(places.len() < *count, "{layout:?} n={count} screen={} must leave out windows when cells are too small", screen.key);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_that_never_settles_is_free_until_it_is_reenabled() {
+        let s = scr("m", 1200, 800, 0, 0, 1.0);
+        let cfg = cfg_on(Layout::Columns);
+        let ws = [win(1, "m", "d1"), win(2, "m", "d1")];
+        let mut board = Board::new();
+        board.sync(&ws, |_| false, 1, std::slice::from_ref(&s), &cfg);
+        board.mark_unsettled(2);
+        board.sync(&ws, |_| false, 1, std::slice::from_ref(&s), &cfg);
+        assert_eq!(board.freed(), [(2, Why::Unsettled)]);
+        assert_eq!(board.places(std::slice::from_ref(&s), &cfg).iter().map(|(id, _)| *id).collect::<Vec<_>>(), [1]);
+        board.set_floating(2, false);
+        board.sync(&ws, |_| false, 1, std::slice::from_ref(&s), &cfg);
+        assert_eq!(board.places(std::slice::from_ref(&s), &cfg).iter().map(|(id, _)| *id).collect::<Vec<_>>(), [1, 2]);
+    }
+
+    #[test]
     fn all_layouts_tile_without_overlap_or_overflow() {
         let screens = [scr("land", 1920, 1080, 0, 0, 1.0), scr("port", 1080, 1920, 0, 0, 1.0), scr("wide", 3440, 1440, 0, 0, 1.0), scr("neg", 1920, 1080, -1920, -200, 1.25)];
         for layout in Layout::ALL {

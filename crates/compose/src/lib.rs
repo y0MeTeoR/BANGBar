@@ -4,6 +4,7 @@ pub mod effect;
 pub mod gfx;
 pub mod glass;
 pub mod painter;
+pub mod paragraph;
 pub mod parts;
 pub mod play;
 pub mod reading;

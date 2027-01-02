@@ -1,6 +1,6 @@
 Spaces = Spaces
 Open again = Open again
-Notebooks = Notebooks
+Notebooks = Notizbücher
 Call = Call
 Commands = Commands
 Mail = Mail

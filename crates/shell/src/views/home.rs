@@ -163,6 +163,9 @@ pub fn draw(ui: &mut Ui) {
     if !super::daily::kits(&st.cfg.daily).is_empty() {
         tools(ui, head.cut_right(36.0).center(34.0, 34.0));
     }
+    if st.cfg.notebooks.on {
+        ui.icon_button(head.cut_right(36.0).center(34.0, 34.0), g::TEXT, tr("Notebooks"), Act::Open(What::Feature(crate::features::Panel::Notebooks)));
+    }
     if let Some(r) = st.update.newer() {
         let b = head.cut_right(36.0).center(30.0, 30.0);
         ui.chosen(b, 15.0, 0.18);
@@ -219,6 +222,14 @@ pub fn draw(ui: &mut Ui) {
             list.cut_bottom(6.0);
         }
         if on == Tab::Memo {
+            if st.cfg.notebooks.on {
+                let mut bar = list.cut_bottom(28.0);
+                if !st.memos.is_empty() {
+                    ui.button(bar.cut_right(bar.w * 0.55), Some(g::COPY), tr("Copy quick notes"), Kind::Quiet, Act::Feature(crate::features::Deed::Notebooks(crate::notebooks::Do::ImportQuick)));
+                }
+                ui.button(bar, Some(g::TEXT), tr("Notebooks"), Kind::Quiet, Act::Open(What::Feature(crate::features::Panel::Notebooks)));
+                list.cut_bottom(4.0);
+            }
             ui.field(list.cut_bottom(36.0), Field::Memo, tr("Write a quick note…"), Some(g::ADD), 13.0);
             list.cut_bottom(6.0);
         }

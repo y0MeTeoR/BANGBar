@@ -138,7 +138,15 @@ pub fn publish(a: &App) {
                     role: Some(spot.role),
                     r: px(r.offset(f.rect.x, f.rect.y)),
                     value: spot.value,
-                    text: field.map(|x| if x.secret() { String::new() } else { a.st.draft(x).to_string() }),
+                    text: field.map(|x| {
+                        if x.secret() {
+                            String::new()
+                        } else if x == Field::Feature(crate::features::Input::NoteBody) {
+                            a.st.more.notebooks.doc_text()
+                        } else {
+                            a.st.draft(x).to_string()
+                        }
+                    }),
                     secret: field.is_some_and(Field::secret),
                     hidden,
                 });

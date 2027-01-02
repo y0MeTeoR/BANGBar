@@ -1479,6 +1479,7 @@ impl App {
                 let name = feeds::github_user(&t).to_string();
                 self.set(|c| c.feeds.github = name)
             }
+            Field::Feature(x) if x.feature() == crate::features::Feature::Notebooks => self.notebooks_commit(x),
             _ => {}
         }
     }

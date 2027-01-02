@@ -630,6 +630,9 @@ pub enum Act {
     ChooseTool(Tool),
     KeepSettings,
     LoadSettings,
+    ExportProfile,
+    ImportProfile,
+    UninstallBar,
     Claude(Claude),
     /// Ask for a new version now.
     LookForUpdate,

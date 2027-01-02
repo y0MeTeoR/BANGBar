@@ -2,13 +2,26 @@
 use crate::image::{self, Pixels};
 use crate::sqlite::Db;
 use bar_core::agents::{Agent, Maker, Phase};
-use bar_core::office::{self, Line, Mate, Reply, Request, Talk, Thread};
+use bar_core::office::{self, Far, Line, Mate, Reply, Request, Talk, Thread};
 use std::ffi::CString;
 use std::path::{Path, PathBuf};
 
 /// Its folder, if OpenBot has been used on this computer.
 pub fn root() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("APPDATA")?).join("OpenBot")).filter(|d| database(d).is_file())
+}
+/// Whose agents are shown.
+pub enum Home {
+    Here(PathBuf),
+    /// On another computer. It has no database for this PC, and says only what it lets programs know.
+    Far(Far),
+}
+pub fn home() -> Option<Home> {
+    crate::far::wanted().map(Home::Far).or_else(|| root().map(Home::Here))
+}
+/// What its addresses call it.
+pub fn server() -> String {
+    crate::far::wanted().map_or(office::LOCAL.into(), |f| f.server)
 }
 pub fn database(root: &Path) -> PathBuf {
     root.join("openbot.db")
@@ -128,6 +141,13 @@ impl Door {
     pub fn open(root: &Path) -> Option<Door> {
         let read = |name: &str| crate::util::read(root.join("automation").join(name));
         Some(Door { port: office::port(&read("url")?)?, key: read("token")?.trim().to_string() })
+    }
+    /// The one of whoever is shown.
+    pub fn of(home: &Home) -> Option<Door> {
+        match home {
+            Home::Here(root) => Door::open(root),
+            Home::Far(far) => crate::far::door(far).map(|(port, key)| Door { port, key }),
+        }
     }
     fn ask(&self, path: &str, body: Option<&str>) -> Result<String, String> {
         let (code, answer) = crate::web::ask_local(self.port, path, &self.key, body, 8 << 20).map_err(|e| e.message())?;

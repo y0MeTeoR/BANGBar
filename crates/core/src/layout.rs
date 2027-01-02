@@ -116,21 +116,60 @@ pub fn rows<K: Copy>(parts: [&[Item<K>]; 3], width: f32, gap: f32, margin: f32) 
     out
 }
 
-/// Where a dragged island belongs, held with its middle at `x`: of all the places it could have, the one closest to
-/// that. `parts` are the rows without it, `now` is where it was, and so is the answer: which row, and which number in it.
-/// What the bar looks like in the meantime plays no part, so nothing can jump to and fro.
-pub fn drop_at<K: Copy>(parts: [&[Item<K>]; 3], held: Item<K>, x: f32, now: (usize, usize), width: f32, gap: f32, margin: f32) -> (usize, usize) {
-    let away = |(z, n): (usize, usize)| {
-        let mut all = parts.map(<[_]>::to_vec);
-        all[z].insert(n, held);
-        let before: usize = all[..z].iter().map(Vec::len).sum();
-        let p = rows([&all[0], &all[1], &all[2]], width, gap, margin)[before + n];
-        (p.x + p.w / 2.0 - x).abs()
-    };
-    let places = (0..3).flat_map(|z| (0..=parts[z].len()).map(move |n| (z, n)));
-    // On a full bar the end of one row and the beginning of the next are the same place.
-    let least = |p: &(usize, usize)| away(*p) - if *p == now { 1.0 } else { 0.0 };
-    places.min_by(|a, b| least(a).total_cmp(&least(b))).unwrap_or(now)
+/// How far along a bar something of that length begins when it was put at `part` of the way: 0 is the beginning, 1 the end.
+/// At an end it stays there whatever its length, and everywhere else it grows to both sides.
+pub fn from_part(part: f32, w: f32, width: f32, margin: f32) -> f32 {
+    margin + part * (width - 2.0 * margin - w).max(0.0)
+}
+/// The other way round, for something held with its middle at `x`.
+pub fn to_part(x: f32, w: f32, width: f32, margin: f32) -> f32 {
+    let room = width - 2.0 * margin - w;
+    if room > 0.0 {
+        ((x - w / 2.0 - margin) / room).clamp(0.0, 1.0)
+    } else {
+        0.5
+    }
+}
+
+/// The rows again, with islands the user has put somewhere by hand, the last one at the end. Those keep their places, and
+/// the others give way as little as possible. Where two want the same place the one that was put there last has it. In the
+/// order in which they are on the bar.
+pub fn rows_and<K: Copy + PartialEq>(parts: [&[Item<K>]; 3], free: &[(K, f32)], width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let rank = |k: K| free.iter().position(|f| f.0 == k);
+    let held: Vec<_> = free.iter().filter_map(|(k, part)| parts.iter().flat_map(|p| p.iter()).find(|i| i.kind == *k).map(|i| (i, part))).collect();
+    let all: f32 = parts.iter().flat_map(|p| p.iter()).map(|i| i.w + gap).sum();
+    // Nobody can choose a place on a bar that is full.
+    if held.is_empty() || all - gap > width - 2.0 * margin {
+        return rows(parts, width, gap, margin);
+    }
+    let rest = parts.map(|p| p.iter().filter(|i| rank(i.kind).is_none()).copied().collect::<Vec<_>>());
+    let mut out = rows([&rest[0], &rest[1], &rest[2]], width, gap, margin);
+    out.extend(held.iter().map(|(i, part)| Placed { kind: i.kind, x: from_part(**part, i.w, width, margin), w: i.w }));
+    out.sort_by(|a, b| (a.x + a.w / 2.0).total_cmp(&(b.x + b.w / 2.0)));
+    // Pushed together to the beginning they may only go up from there. Those that would go down share one place, which is
+    // closest to whoever matters most among them.
+    let mut blocks: Vec<(f64, f64, usize)> = Vec::new();
+    let mut before = 0.0;
+    for p in &out {
+        // The last few are enough: nobody puts more of them into one place.
+        let weight = rank(p.kind).map_or(1.0, |n| 1e3f64.powi(4 - (free.len() - 1 - n).min(3) as i32));
+        let mut block = ((p.x - before) as f64, weight, 1);
+        before += p.w + gap;
+        while let Some(last) = blocks.pop_if(|b| b.0 > block.0) {
+            let sum = last.1 + block.1;
+            block = ((last.0 * last.1 + block.0 * block.1) / sum, sum, last.2 + block.2);
+        }
+        blocks.push(block);
+    }
+    let most = (width - margin + gap - all).max(margin);
+    let (mut at, mut before) = (out.iter_mut(), 0.0);
+    for (x, _, n) in blocks {
+        for p in at.by_ref().take(n) {
+            p.x = (x as f32).round().clamp(margin, most) + before;
+            before += p.w + gap;
+        }
+    }
+    out
 }
 
 /// One island of a bar takes a different width, and those it would touch make room. `hold` says which
@@ -370,23 +409,53 @@ mod tests {
         }
     }
     #[test]
-    fn a_dragged_island_takes_the_place_closest_to_the_hand() {
+    fn an_island_stays_where_the_hand_lets_it_go() {
         let (l, m, r) = ([it('d', 100.0)], [it('p', 200.0), it('a', 300.0)], [it('s', 140.0)]);
-        let at = |held, parts, x, now| drop_at(parts, held, x, now, 1920.0, 8.0, 8.0);
-        let c = |x| at(it('c', 120.0), [&l, &m, &r], x, (1, 2));
-        // From one end of the bar to the other.
-        let mut way: Vec<_> = (0..1920).map(|x| c(x as f32)).collect();
-        way.dedup();
-        assert_eq!(way, [(0, 0), (0, 1), (1, 0), (1, 1), (1, 2), (2, 0), (2, 1)]);
-        // With nothing at the end yet, it is enough to come closer to that than to the row in the middle.
-        assert_eq!(at(it('p', 200.0), [&[], &m[1..], &[]], 350.0, (1, 0)), (0, 0));
-        assert_eq!(at(it('p', 200.0), [&[], &m[1..], &[]], 600.0, (1, 0)), (1, 0));
-        // What is held at its far end can still be pushed into the corner of a narrow screen.
-        let wide = |x, now| drop_at([&[], &[it('s', 230.0), it('p', 230.0)], &[]], it('a', 700.0), x, now, 1366.0, 8.0, 8.0);
-        assert_eq!((wide(445.0, (1, 0)), wide(370.0, (1, 0)), wide(1000.0, (1, 0))), ((1, 0), (0, 0), (2, 0)));
-        // Where two places are the same nobody moves for nothing.
-        let full = |now| drop_at([&[it('d', 400.0)], &[it('p', 392.0)], &[]], it('c', 176.0), 504.0, now, 1000.0, 8.0, 8.0);
-        assert_eq!((full((0, 1)), full((1, 0))), ((0, 1), (1, 0)));
+        let parts = [&l[..], &m, &r];
+        let find = |v: &[Placed<char>], k: char| *v.iter().find(|p| p.kind == k).unwrap();
+        assert_eq!(rows_and(parts, &[], 1920.0, 8.0, 8.0), rows(parts, 1920.0, 8.0, 8.0));
+        // All the way along the bar, for a small one and a wide one: under the hand, in order, and never on each other.
+        for (k, w) in [('s', 140.0), ('p', 200.0), ('a', 300.0)] {
+            for x in 0..1920 {
+                let x = x as f32;
+                let p = rows_and(parts, &[(k, to_part(x, w, 1920.0, 8.0))], 1920.0, 8.0, 8.0);
+                let middle = x.clamp(8.0 + w / 2.0, 1912.0 - w / 2.0);
+                let is = find(&p, k);
+                // Only the one at the very end of the bar has nowhere to go.
+                let pushed = if k == 'd' { 0.0 } else { 108.0f32.max(148.0) };
+                let least = if middle < 400.0 || middle > 1500.0 { pushed } else { 1.0 };
+                assert!((is.x + is.w / 2.0 - middle).abs() <= least, "{k} at {x}: {p:?}");
+                assert_eq!(p.len(), 4);
+                assert!(p.windows(2).all(|w| w[1].x - w[0].x - w[0].w >= 7.99), "{k} at {x}: {p:?}");
+                assert!(p[0].x >= 8.0 && p[3].x + p[3].w <= 1912.01, "{k} at {x}: {p:?}");
+            }
+        }
+        // Whoever is not in the way stays.
+        let p = rows_and(parts, &[('s', to_part(400.0, 140.0, 1920.0, 8.0))], 1920.0, 8.0, 8.0);
+        let alone = rows([&l, &m, &[]], 1920.0, 8.0, 8.0);
+        assert_eq!((names(&p).as_str(), find(&p, 'd'), find(&p, 'p'), find(&p, 'a')), ("dspa", alone[0], alone[1], alone[2]));
+    }
+    #[test]
+    fn of_two_in_one_place_the_last_one_has_it() {
+        let m = [it('p', 200.0), it('a', 300.0), it('s', 140.0)];
+        let at = |v: &[(char, f32)]| rows_and([&[], &m, &[]], v, 1920.0, 8.0, 8.0);
+        let (p, s) = (to_part(900.0, 200.0, 1920.0, 8.0), to_part(960.0, 140.0, 1920.0, 8.0));
+        let middle = |v: &[Placed<char>], k| v.iter().find(|i| i.kind == k).map(|i| i.x + i.w / 2.0).unwrap();
+        assert!((middle(&at(&[('p', p), ('s', s)]), 's') - 960.0).abs() <= 1.0);
+        assert!((middle(&at(&[('s', s), ('p', p)]), 'p') - 900.0).abs() <= 1.0);
+        // An island that is not on this screen plays no part, and a full bar is one long row as ever.
+        assert_eq!(at(&[('x', 0.1)]), row(&m, 1920.0));
+        assert_eq!(rows_and([&[], &m, &[]], &[('p', 1.0)], 600.0, 8.0, 8.0), row(&m, 600.0));
+    }
+    #[test]
+    fn at_an_end_of_the_bar_it_stays_there_when_it_grows() {
+        for w in [100.0, 460.0] {
+            let end = rows_and([&[], &[it('p', w)], &[]], &[('p', 1.0)], 1920.0, 8.0, 8.0)[0];
+            let start = rows_and([&[], &[it('p', w)], &[]], &[('p', 0.0)], 1920.0, 8.0, 8.0)[0];
+            assert_eq!((start.x, end.x + end.w), (8.0, 1912.0));
+            assert!((to_part(from_part(0.3, w, 1920.0, 8.0) + w / 2.0, w, 1920.0, 8.0) - 0.3).abs() < 1e-4);
+        }
+        assert_eq!(to_part(50.0, 300.0, 200.0, 8.0), 0.5);
     }
     #[test]
     fn neighbours_step_back_from_the_one_that_grows() {

@@ -24,9 +24,9 @@ pub enum Next {
 }
 
 /// Programs that end together. Windows ends them when the last handle is closed, so also if this program dies.
-struct Job(HANDLE);
+pub(crate) struct Job(HANDLE);
 impl Job {
-    fn new() -> windows::core::Result<Job> {
+    pub(crate) fn new() -> windows::core::Result<Job> {
         unsafe {
             let j = Job(CreateJobObjectW(None, PCWSTR::null())?);
             let mut i = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
@@ -36,10 +36,12 @@ impl Job {
         }
     }
     /// What the program starts from now on belongs to it as well.
-    fn take(&self, p: &Child) -> windows::core::Result<()> {
+    pub(crate) fn take(&self, p: &Child) -> windows::core::Result<()> {
         unsafe { AssignProcessToJobObject(self.0, HANDLE(p.as_raw_handle())) }
     }
 }
+// SAFETY: a handle of a job may be used and closed on any thread.
+unsafe impl Send for Job {}
 impl Drop for Job {
     fn drop(&mut self) {
         unsafe {

@@ -3,7 +3,6 @@ use crate::acts::At;
 use crate::app::{App, Tick};
 use crate::drop::{self, Does, Hint, Load};
 use crate::jobs::Msg;
-use crate::layout::GAP;
 use crate::overlay::{in_the_middle, stays, Cargo, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{DragIcon, Place, Poke, Pull};
@@ -16,7 +15,7 @@ use bar_core::config::{Bar, General, Island, Scrolling, TrayDrop, Wheel};
 use bar_core::edit::{Move, TextBox};
 use bar_core::finger::{self, Finger, Lift, Step, Under};
 use bar_core::i18n::{plural, tr};
-use bar_core::layout::{drop_at, drop_index, move_item, Item, Seat};
+use bar_core::layout::{drop_index, move_item, to_part, Seat};
 use bar_core::start::{Drag, Target, Tile};
 use bar_core::{rect, Rect};
 use bar_platform::{apps, audio, clipboard, keys, util, wins};
@@ -872,10 +871,7 @@ impl App {
                     }
                 }
             }
-            Grab::Island(..) => {
-                self.shown.held = None;
-                self.dirty |= topic::VIEW;
-            }
+            Grab::Island(..) => self.drop_island(),
             Grab::Window => self.drop_window(),
             Grab::Tray => self.drop_tray(false),
             _ => {}
@@ -909,10 +905,7 @@ impl App {
                     self.point(n, None);
                 }
             }
-            Grab::Island(..) => {
-                self.shown.held = None;
-                self.dirty |= topic::VIEW;
-            }
+            Grab::Island(..) => self.drop_island(),
             Grab::Window => {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
@@ -1081,28 +1074,28 @@ impl App {
         self.grab = Grab::Island(i, grip);
         self.drag_island(n, i, x - grip);
     }
-    /// The island is held with its middle at `x`, and the others make room where it would go.
+    /// The island is held with its middle at `x`. That is its place now, and the others make room.
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
         self.shown.held = Some((self.screens[n].m.id, i, x));
         self.dirty |= topic::VIEW;
         let (s, bar) = (&self.screens[n], &self.st.cfg.bar);
-        let item = |i: Island, r: Rect| match i {
-            Island::Pill if s.edge.upright() => Item { kind: i, w: crate::views::bar::pill_slot(&self.st, &self.gfx.shared) },
-            _ => Item { kind: i, w: s.edge.turn((r.w, r.h)).0 },
+        let Some(r) = s.island(i) else { return };
+        let long = match i {
+            Island::Pill if s.edge.upright() => crate::views::bar::pill_slot(&self.st, &self.gfx.shared),
+            _ => s.edge.turn((r.w, r.h)).0,
         };
-        let Some(held) = s.island(i).map(|r| item(i, r)) else { return };
-        // What has found no room on this screen keeps its place next to the others.
-        let rows = Bar::ZONES.map(|z| s.bar.iter().filter(|b| bar.zone(b.0) == Some(z)).map(|b| item(b.0, b.1.rect)).collect::<Vec<_>>());
-        let Some(now) = rows.iter().enumerate().find_map(|(z, r)| Some((z, r.iter().position(|k| k.kind == i)?))) else { return };
-        let others = rows.map(|r| r.into_iter().filter(|k| k.kind != i).collect::<Vec<_>>());
         let whole = s.edge.turn((s.ctx.w, s.ctx.h)).0;
         // From where the bar begins.
         let x = if crate::layout::mirrored(&self.st) { whole - x } else { x };
-        let to = drop_at([&others[0], &others[1], &others[2]], held, x, now, whole, GAP, bar.distance);
-        if to != now {
-            let after = to.1.checked_sub(1).map(|k| others[to.0][k].kind);
-            self.set(|c| c.bar.move_to(i, Bar::ZONES[to.0], after));
-        }
+        let part = to_part(x, long, whole, bar.distance);
+        // It is saved when it is let go, not on every step of the way.
+        self.st.cfg.bar.set_free(i, part);
+    }
+    fn drop_island(&mut self) {
+        self.shown.held = None;
+        self.dirty |= topic::VIEW;
+        self.unsaved.config = true;
+        self.after(Tick::Save, 400);
     }
 
     fn scroll_to(&mut self, n: usize, slot: Slot, y: f32) {

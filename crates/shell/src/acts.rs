@@ -419,7 +419,7 @@ impl App {
                 let shows = self.st.app_by(Maker::OpenCode).filter(|_| session.is_some_and(|a| a.by == Maker::OpenCode));
                 if session.is_some_and(|a| a.by == Maker::OpenBot) {
                     let thread = session.map_or(String::new(), |a| self.st.thread(a).to_string());
-                    self.act(Act::Url(bar_core::office::link(&id, &thread)), at);
+                    self.act(Act::Url(bar_core::office::link(&bar_platform::openbot::server(), &id, &thread)), at);
                 } else if let Some(app) = shows {
                     self.act(Act::Url(bar_platform::opencode::link(&app.name, &id)), at);
                 } else if let Some(a) = session {
@@ -800,6 +800,19 @@ impl App {
             Act::LoadSettings => {
                 self.close(false);
                 jobs::load_settings(&self.link);
+            }
+            Act::ExportProfile => {
+                self.close(false);
+                jobs::export_profile(&self.link, self.st.cfg.clone());
+            }
+            Act::ImportProfile => {
+                self.close(false);
+                jobs::import_profile(&self.link, self.st.cfg.clone());
+            }
+            Act::UninstallBar => {
+                if let Err(e) = crate::install::begin_uninstall() {
+                    self.say(tr("That did not work"), &e.message());
+                }
             }
             Act::Claude(to) => {
                 let done = if to == Claude::Code { crate::install::claude_setup() } else { crate::install::claude_undo() };

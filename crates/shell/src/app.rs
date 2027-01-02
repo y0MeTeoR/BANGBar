@@ -2195,6 +2195,13 @@ impl App {
                 });
                 self.say(tr("The settings are loaded"), "");
             }
+            Msg::ProfileExported(Ok(())) => self.say(tr("Profile exported"), tr("No personal data, notes, IP or tokens included")),
+            Msg::ProfileExported(Err(e)) => self.say(tr("That did not work"), &e),
+            Msg::ProfileImported(Ok(merged)) => {
+                self.set(|c| *c = (*merged).clone());
+                self.say(tr("Profile imported"), tr("Your personal data and secrets were kept untouched"));
+            }
+            Msg::ProfileImported(Err(e)) => self.say(tr("That did not work"), &e),
             Msg::Picked(p) => self.picked(p),
             Msg::Drives(d) => {
                 if self.st.drives != d {
@@ -3616,6 +3623,7 @@ impl App {
             if of.looked.is_some() {
                 *of = Default::default();
                 if by == Maker::OpenBot {
+                    os::far::end();
                     self.desk(Default::default());
                 }
                 self.agents(by, None);
@@ -3626,7 +3634,11 @@ impl App {
             Maker::T3 => vec![os::agents::root().and_then(|r| os::agents::stamp(&r))],
             Maker::Copilot => os::copilot::stamp(&of.files),
             Maker::OpenCode => vec![os::opencode::database().and_then(|f| os::opencode::stamp(&f))],
-            Maker::OpenBot => vec![os::openbot::root().and_then(|r| os::opencode::stamp(&os::openbot::database(&r)))],
+            // Of one on another computer there is no sign.
+            Maker::OpenBot => match os::openbot::home() {
+                Some(os::openbot::Home::Here(r)) => vec![os::opencode::stamp(&os::openbot::database(&r))],
+                _ => vec![],
+            },
         };
         if at != of.at || of.looked.is_none_or(|t| by != Maker::T3 && t.elapsed() > if card && by == Maker::OpenBot { SOON } else { AGAIN }) {
             (of.at, of.looked) = (at, Some(Instant::now()));
@@ -3738,7 +3750,9 @@ impl App {
             return;
         }
         let mut news = bar_core::agents::news(&was, &now);
-        news.retain(|a| a.phase.wanted(self.st.cfg.alerts.of(by)));
+        // Somebody on another computer may be the one who speaks for all others.
+        let speaks = (by == Maker::OpenBot && self.st.cfg.alerts.openbot != Agents::Off).then(os::far::wanted).flatten().map_or(vec![], |f| f.tell);
+        news.retain(|a| a.phase.wanted(self.st.cfg.alerts.of(by)) || a.phase == Phase::Done && speaks.contains(&a.id));
         let Some(a) = news.into_iter().max_by_key(|a| (a.phase.waits(), a.phase == Phase::Failed)).cloned() else { return };
         let app = self.st.program(&a).map_or(String::new(), |a| a.id.clone());
         let looking = match a.within[..] {

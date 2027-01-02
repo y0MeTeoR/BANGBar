@@ -456,6 +456,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.order",
             "bar.left",
             "bar.right",
+            "bar.free",
             "bar.desktops",
             "status.seconds",
             "status.date",
@@ -1893,6 +1894,8 @@ fn privacy(l: &mut List) {
     l.button(tr("Your data"), "", tr("Open folder"), Act::Url(bar_platform::util::data_dir().to_string_lossy().into_owned()));
     l.button(tr("Settings in a file"), tr("For another PC or to be safe. The addresses of your calendars are in it too"), tr("Save…"), Act::KeepSettings);
     l.button(tr("Settings from a file"), tr("Takes the place of what is set now"), tr("Load…"), Act::LoadSettings);
+    l.button(tr("Export shareable profile"), tr("Layout and style only — excludes name, notes, IP, tokens and local paths"), tr("Export…"), Act::ExportProfile);
+    l.button(tr("Import shareable profile"), tr("Applies layout and style; keeps your personal data and backs up config.toml"), tr("Import…"), Act::ImportProfile);
 }
 
 fn about(l: &mut List) {
@@ -1916,6 +1919,7 @@ fn about(l: &mut List) {
     l.note(tr("Contributors: y0MeTeoR, lishein and xoxxooo."));
     l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
     l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
+    l.button(tr("Uninstall Bar"), tr("Removes Bar and restores the Windows taskbar. You can keep config.toml"), tr("Uninstall"), Act::UninstallBar);
 }
 
 /// Limits from anywhere, in the format of `usage::own`.

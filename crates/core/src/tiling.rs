@@ -1733,7 +1733,11 @@ mod tests {
         let (home, cell, next) = (Area::new(86, 66, 1008, 675), Area::new(700, 317, 300, 1040), Area::new(348, 689, 624, 668));
         let first = Ask::new(cell, home, None);
         assert_eq!(first.answer(home, true), Answer::OnWay);
-        assert_eq!(first.answer(Area::new(700, 317, 624, 1040), false), Answer::Grew);
+        let slow = Area::new(300, 170, 760, 500);
+        assert!(first.leaving(slow), "movement towards a cell is not a refusal");
+        assert_eq!(first.answer(slow, true), Answer::OnWay);
+        assert_eq!(first.answer(Area::new(700, 317, 624, 1040), false), Answer::OnWay);
+        assert_eq!(first.answer(Area::new(700, 317, 624, 1040), true), Answer::Grew);
         // Asked again before it was seen there. Neither its old place nor the cell in between is its minimum.
         let second = Ask::new(next, home, Some(first.clone()));
         assert_eq!(second.answer(home, true), Answer::OnWay);
@@ -1742,7 +1746,8 @@ mod tests {
         // The same corner: it only counts once it has had the time to leave.
         let lower = Ask::new(Area::new(10, 10, 328, 1347), Area::new(10, 10, 680, 1347), None);
         assert_eq!(lower.answer(Area::new(10, 10, 680, 1347), false), Answer::OnWay);
-        assert_eq!(lower.answer(Area::new(10, 10, 624, 1347), false), Answer::Grew);
+        assert_eq!(lower.answer(Area::new(10, 10, 624, 1347), false), Answer::OnWay);
+        assert_eq!(lower.answer(Area::new(10, 10, 624, 1347), true), Answer::Grew);
         assert_eq!(lower.answer(Area::new(10, 10, 680, 1347), true), Answer::Grew);
         // Only a little too large, and the invisible frame, which is no minimum.
         assert_eq!(Ask::new(Area::new(1940, 947, 610, 200), home, None).answer(Area::new(1940, 947, 624, 200), true), Answer::Grew);
@@ -1767,9 +1772,114 @@ mod tests {
         assert_eq!(on(PutBy::Us, spill), "left");
         assert_eq!(on(PutBy::Others, spill), "right");
         // Win+Shift+arrow: nothing of it is on its own screen any more.
-        assert_eq!(on(PutBy::Us, Area::new(2700, 500, 900, 560)), "right");
+        assert_eq!(on(PutBy::Others, Area::new(2700, 500, 900, 560)), "right");
         // It has been sent back to the left one, and is still on the right one.
         assert_eq!(on(PutBy::Leaving, Area::new(2700, 500, 900, 560)), "left");
+    }
+
+    #[test]
+    fn a_bar_placement_that_spills_across_dpi_screens_keeps_its_owner() {
+        const SEED: u64 = 0xD15C_A11E;
+        let screens = [scr("main", 2560, 1367, 0, 0, 1.25), scr("right", 1920, 1022, 2560, 360, 1.0)];
+        let cfg = TilingCfg { gap: 8, edge_gap: 8, ..cfg_on(Layout::Spiral) };
+        let homes: Vec<_> = (1..=12).map(|id| win(id, "main", "d1")).collect();
+        let mut board = Board::new();
+        board.sync(&homes, |_| false, 1, &screens, &cfg);
+
+        // Windows finishes queued placements in a repeatable, scrambled order. One minimum/DPI response
+        // lands across the whole neighboring monitor before the target cell has been observed.
+        let mut seed = SEED;
+        let mut events: Vec<_> = board
+            .places(&screens, &cfg)
+            .into_iter()
+            .map(|(id, to)| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                (seed % 120, id, to)
+            })
+            .collect();
+        events.sort_by_key(|(due, _, _)| *due);
+        let spill = screens[1].room;
+        let mut facts = homes;
+        for (_, id, to) in events {
+            let f = &mut facts[(id - 1) as usize];
+            *f = if id == 3 { Facts { screen: "right".into(), at: spill, put_by: PutBy::Us, ..f.clone() } } else { Facts { screen: "main".into(), at: to, put_by: PutBy::Us, ..f.clone() } };
+            board.sync(&facts, |_| false, 1, &screens, &cfg);
+            assert_eq!(board.where_at[&id].0, "main", "seed={SEED:#x}, id={id}, target={to:?}");
+            assert_eq!(board.where_at.get(&id).map(|(key, _)| key.as_str()), Some("main"), "seed={SEED:#x}, id={id}");
+            assert_eq!(board.mins.get(&id), None, "a spill is not a stable minimum; seed={SEED:#x}");
+        }
+
+        // On return, including during a cross-DPI transition, the first saved screen remains the owner.
+        let returning = Facts { screen: "right".into(), at: spill, put_by: PutBy::Leaving, ..facts[11].clone() };
+        facts[11] = returning;
+        board.sync(&facts, |_| false, 1, &screens, &cfg);
+        assert_eq!(board.where_at[&12].0, "main", "seed={SEED:#x}");
+
+        facts[2] = Facts { screen: "right".into(), at: spill, put_by: PutBy::Others, ..facts[2].clone() };
+        board.sync(&facts, |_| false, 1, &screens, &cfg);
+        assert_eq!(board.where_at[&3].0, "right", "a real user move must still change screens; seed={SEED:#x}");
+    }
+
+    #[test]
+    fn randomized_dpi_arrivals_never_reassign_bar_windows_to_a_neighbor() {
+        const SEED: u64 = 0xD15C_A11E;
+        const COUNTS: &[usize] = &[2, 3, 6, 8, 11, 12, 64];
+        let pairs = [
+            (scr("owner125", 2560, 1440, 0, 0, 1.25), scr("right100", 1920, 1080, 2560, 36, 1.0)),
+            (scr("owner125", 2560, 1440, 0, 0, 1.25), scr("left150", 1920, 1080, -1920, 28, 1.5)),
+            (scr("owner125", 2560, 1440, 0, 0, 1.25), scr("below100", 2560, 1440, 14, 1080, 1.0)),
+            (scr("owner100", 1920, 1080, 0, 0, 1.0), scr("right150", 1920, 1080, 1920, 36, 1.5)),
+            (scr("owner100", 1920, 1080, 0, 0, 1.0), scr("left125", 2560, 1440, -2560, 28, 1.25)),
+            (scr("owner100", 1920, 1080, 0, 0, 1.0), scr("below150", 1920, 1080, 14, 1080, 1.5)),
+        ];
+        for layout in Layout::ALL {
+            for count in COUNTS {
+                for (owner, neighbor) in &pairs {
+                    let screens = [owner.clone(), neighbor.clone()];
+                    let cfg = TilingCfg { layout, gap: 8, edge_gap: 8, ..cfg_on(layout) };
+                    let homes: Vec<_> = (1..=*count).map(|id| win(id as isize, &owner.key, "desk")).collect();
+                    let mut board = Board::new();
+                    board.sync(&homes, |_| false, 1, &screens, &cfg);
+                    let mut seed = SEED ^ (*count as u64) ^ owner.scale.to_bits() as u64;
+                    let mut events: Vec<_> = board
+                        .places(&screens, &cfg)
+                        .into_iter()
+                        .map(|(id, to)| {
+                            seed ^= seed << 13;
+                            seed ^= seed >> 7;
+                            seed ^= seed << 17;
+                            (seed % 120, id, to)
+                        })
+                        .collect();
+                    let spilled = events.first().map(|(_, id, _)| *id);
+                    events.sort_by_key(|(due, _, _)| *due);
+                    let mut facts = homes;
+                    for (_, id, to) in events {
+                        let f = &mut facts[(id - 1) as usize];
+                        *f = if Some(id) == spilled {
+                            Facts { screen: neighbor.key.clone(), at: neighbor.room, put_by: PutBy::Us, ..f.clone() }
+                        } else {
+                            Facts { screen: owner.key.clone(), at: to, put_by: PutBy::Us, ..f.clone() }
+                        };
+                        board.sync(&facts, |_| false, 1, &screens, &cfg);
+                        for fact in &facts {
+                            assert_eq!(
+                                board.where_at.get(&fact.id).map(|(key, _)| key.as_str()),
+                                Some(owner.key.as_str()),
+                                "seed={SEED:#x}, layout={layout:?}, n={count}, owner={}, neighbor={}, id={id}, target={to:?}",
+                                owner.key,
+                                neighbor.key
+                            );
+                        }
+                        if Some(id) == spilled {
+                            assert_eq!(board.mins.get(&id), None, "a DPI spill is not a minimum; seed={SEED:#x}, id={id}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

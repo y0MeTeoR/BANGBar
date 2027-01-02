@@ -45,6 +45,5 @@ Title (optional) = العنوان (اختياري)
 Trash = سلة المهملات
 Trash is empty = سلة المهملات فارغة
 Turn them on in Settings = فعّلها من الإعدادات
-Undo = تراجع
 Untitled note = ملاحظة بلا عنوان
 note copied|notes copied = لا ملاحظات منسوخة|ملاحظة واحدة منسوخة|ملاحظتان منسوختان|{} ملاحظات منسوخة|{} ملاحظة منسوخة|{} ملاحظة منسوخة

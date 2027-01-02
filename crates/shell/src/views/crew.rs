@@ -33,7 +33,7 @@ pub const MOST: usize = 5;
 /// Those on the bar.
 pub fn on_bar(st: &State) -> Vec<&Agent> {
     let mut all = st.crew();
-    all.retain(|a| !st.cfg.ai.busy || a.phase.waits() || a.phase == Phase::Working);
+    all.retain(|a| (!st.cfg.ai.only_pinned || st.cfg.ai.is_pinned(&a.id)) && (!st.cfg.ai.busy || a.phase.waits() || a.phase == Phase::Working));
     all
 }
 
@@ -404,22 +404,37 @@ fn row(ui: &mut Ui, a: &mut Rect, whole: bool) {
         }
     }
     let over = all.len().saturating_sub(ABREAST);
+    let show_roster_btn = over > 0 || st.office.meta.as_ref().is_some_and(|m| !m.sections.is_empty() || !m.channels.is_empty());
     all.truncate(ABREAST);
-    let place = |a: &Agent| st.agents.iter().flatten().position(|x| x.id == a.id);
-    all.sort_by_key(|a| place(a));
     let mut r = a.cut_top(ROW);
-    if over > 0 {
-        ui.center(&format!("+{over}"), r.cut_right(30.0), 12.5, 600, c.dim);
+    if show_roster_btn {
+        let label = if st.office.roster {
+            tr("Back").to_string()
+        } else if over > 0 {
+            format!("+{over}")
+        } else {
+            tr("All").to_string()
+        };
+        let bw = (ui.p.measure(&label, 12.0, 600) + 14.0).max(34.0);
+        let br = r.cut_right(bw).center(bw, 28.0);
+        r.cut_right(4.0);
+        ui.plate(br, 10.0, if st.office.roster { c.accent.alpha(0.28) } else { c.well });
+        ui.center(&label, br, 12.0, 600, if st.office.roster { c.accent } else { c.text });
+        let s = ui.spot(br, tr("All agents, folders and channels"), 10.0, Act::Crew(Deed::Roster));
+        s.tip = Some(if st.office.roster { tr("Back to conversation").into() } else { tr("All agents, folders and channels").into() });
     }
-    let step = (r.w / all.len() as f32).min(ROW + 4.0);
+    let step = (r.w / all.len().max(1) as f32).min(ROW + 4.0);
     for x in all {
         let cell = r.cut_left(step).center(step.min(ROW) - 2.0, ROW - 2.0);
-        let on = whole && x.id == one.id;
+        let on = whole && !st.office.roster && x.id == one.id;
         if on {
             ui.plate(cell, 14.0, c.track);
         }
         let size = (cell.w - 6.0).min(42.0);
         face(ui, x, cell.center(size, size), false);
+        if st.cfg.ai.is_pinned(&x.id) {
+            ui.p.circle(cell.right() - 7.0, cell.y + 7.0, 3.5, c.accent);
+        }
         let says = status(x, now);
         let s = ui.spot(cell, &x.title, 14.0, Act::Crew(Deed::Visit(x.id.clone())));
         (s.role, s.detail, s.tip) = (if whole { Role::Radio(on) } else { Role::Button }, says.clone(), Some(bar_core::i18n::pair(&x.title, says)));
@@ -431,12 +446,21 @@ fn row(ui: &mut Ui, a: &mut Rect, whole: bool) {
     let mut l = a.cut_top(LINE);
     l.cut_top(4.0);
     ui.icon_button(l.cut_right(24.0), g::WINDOW, &tr("Open {}").replace("{}", program(st, one)), Act::Agent(one.id.clone()));
+    l.cut_right(4.0);
+    let pinned = st.cfg.ai.is_pinned(&one.id);
+    let pin_label = if pinned { tr("Unpin from island") } else { tr("Pin to island") };
+    ui.icon_button(l.cut_right(24.0), if pinned { g::UNPIN } else { g::PIN }, pin_label, Act::Crew(Deed::Pin(one.id.clone())));
     l.cut_right(6.0);
-    let says = match one.project.as_str() {
+    let folder = st.office.section_name(&one.id);
+    let base = match one.project.as_str() {
         // Its name is right below.
         _ if one.by == Maker::OpenBot && one.thread == st.thread(one) && threads(st, one).len() > 1 => status(one, now),
         "" => status(one, now),
         p => format!("{} · {p}", status(one, now)),
+    };
+    let says = match folder {
+        Some(f) if !f.is_empty() => format!("{base} · {f}"),
+        _ => base,
     };
     let w = (ui.p.measure(&one.title, 13.5, 600) + 2.0).min(l.w * 0.5);
     ui.text(&one.title, l.cut_left(w), 13.5, 600, c.text);
@@ -614,6 +638,13 @@ pub fn draw(ui: &mut Ui) {
     row(ui, &mut a, true);
     a.cut_top(GAP);
     let st = ui.st;
+    if st.office.roster {
+        let h = roster_chips(ui, &mut a);
+        if a.h > 40.0 {
+            ui.out.body = Some((a, roster_height(st).max(h)));
+        }
+        return;
+    }
     let Some(one) = st.mate() else { return };
     let f = a.cut_bottom(FOOT);
     foot(ui, f, one.by == Maker::OpenBot && st.only_read(one));
@@ -639,8 +670,219 @@ pub fn draw(ui: &mut Ui) {
         ui.empty(a, g::ROBOT, tr("Nothing said yet"), tr("What you write to each other shows here"));
     }
 }
+const ROSTER_HEAD: f32 = 24.0;
+const ROSTER_ROW: f32 = 44.0;
+
+fn roster_filters(st: &State) -> Vec<(String, String)> {
+    let mut out = vec![(String::new(), tr("All").into()), ("pinned".into(), tr("Pinned").into())];
+    if let Some(m) = &st.office.meta {
+        for s in m.ordered_sections() {
+            out.push((s.id.clone(), s.name.clone()));
+        }
+        let all = st.crew();
+        if all.iter().any(|a| m.section_of(&a.id).is_none()) {
+            out.push(("unassigned".into(), tr("Other").into()));
+        }
+        if !m.channels.is_empty() {
+            out.push(("channels".into(), tr("Channels").into()));
+        }
+    }
+    out
+}
+
+fn roster_chips(ui: &mut Ui, a: &mut Rect) -> f32 {
+    let (st, c) = (ui.st, ui.c);
+    let chips = roster_filters(st);
+    const H: f32 = 26.0;
+    let mut x = a.x;
+    let mut y = a.y;
+    let mut max_y = a.y + H;
+    let active = st.office.group.as_str();
+    for (id, label) in chips {
+        let w = (ui.p.measure(&label, 12.0, 600) + 18.0).min(a.w);
+        if x > a.x && x + w > a.right() {
+            x = a.x;
+            y += H + 6.0;
+        }
+        let r = rect(x, y, w, H);
+        let on = active == id;
+        ui.plate(r, 9.0, if on { c.accent } else { c.well });
+        ui.center(&label, r, 12.0, 600, if on { c.on_accent } else { c.text });
+        let s = ui.spot(r, &label, 9.0, Act::Crew(Deed::Group(id)));
+        s.role = Role::Radio(on);
+        x += w + 6.0;
+        max_y = max_y.max(r.bottom());
+    }
+    let used = (max_y - a.y) + GAP;
+    a.cut_top(used);
+    used
+}
+
+enum RosterItem<'a> {
+    Header(String, usize),
+    Agent(&'a Agent),
+    Channel(&'a bar_core::office::Channel),
+    Empty(String),
+}
+
+fn roster_items<'a>(st: &'a State) -> Vec<RosterItem<'a>> {
+    let all = st.crew();
+    let group = st.office.group.as_str();
+    let meta = st.office.meta.as_ref();
+    let mut out = vec![];
+    match group {
+        "pinned" => {
+            let pins: Vec<_> = all.iter().copied().filter(|a| st.cfg.ai.is_pinned(&a.id)).collect();
+            if pins.is_empty() {
+                out.push(RosterItem::Empty(tr("No pinned agents yet").into()));
+            } else {
+                out.push(RosterItem::Header(tr("Pinned").into(), pins.len()));
+                out.extend(pins.into_iter().map(RosterItem::Agent));
+            }
+        }
+        "channels" => {
+            let chans = meta.map_or(&[][..], |m| &m.channels);
+            if chans.is_empty() {
+                out.push(RosterItem::Empty(tr("No channels").into()));
+            } else {
+                out.push(RosterItem::Header(tr("Channels").into(), chans.len()));
+                out.extend(chans.iter().map(RosterItem::Channel));
+            }
+        }
+        "unassigned" => {
+            let rest: Vec<_> = all.iter().copied().filter(|a| meta.and_then(|m| m.section_of(&a.id)).is_none()).collect();
+            if rest.is_empty() {
+                out.push(RosterItem::Empty(tr("No agents here").into()));
+            } else {
+                out.push(RosterItem::Header(tr("Other").into(), rest.len()));
+                out.extend(rest.into_iter().map(RosterItem::Agent));
+            }
+        }
+        sec if !sec.is_empty() => {
+            let list: Vec<_> = all.iter().copied().filter(|a| meta.and_then(|m| m.section_of(&a.id)) == Some(sec)).collect();
+            let title = meta.and_then(|m| m.section_name(sec)).unwrap_or(sec);
+            if list.is_empty() {
+                out.push(RosterItem::Empty(tr("No agents here").into()));
+            } else {
+                out.push(RosterItem::Header(title.into(), list.len()));
+                out.extend(list.into_iter().map(RosterItem::Agent));
+            }
+        }
+        _ => {
+            let pins: Vec<_> = all.iter().copied().filter(|a| st.cfg.ai.is_pinned(&a.id)).collect();
+            if !pins.is_empty() {
+                out.push(RosterItem::Header(tr("Pinned").into(), pins.len()));
+                out.extend(pins.into_iter().map(RosterItem::Agent));
+            }
+            if let Some(m) = meta {
+                for s in m.ordered_sections() {
+                    let list: Vec<_> = all.iter().copied().filter(|a| !st.cfg.ai.is_pinned(&a.id) && m.section_of(&a.id) == Some(&s.id)).collect();
+                    if !list.is_empty() {
+                        out.push(RosterItem::Header(s.name.clone(), list.len()));
+                        out.extend(list.into_iter().map(RosterItem::Agent));
+                    }
+                }
+                let rest: Vec<_> = all.iter().copied().filter(|a| !st.cfg.ai.is_pinned(&a.id) && m.section_of(&a.id).is_none()).collect();
+                if !rest.is_empty() {
+                    out.push(RosterItem::Header(tr("Other").into(), rest.len()));
+                    out.extend(rest.into_iter().map(RosterItem::Agent));
+                }
+                if !m.channels.is_empty() {
+                    out.push(RosterItem::Header(tr("Channels").into(), m.channels.len()));
+                    out.extend(m.channels.iter().map(RosterItem::Channel));
+                }
+            } else {
+                let rest: Vec<_> = all.iter().copied().filter(|a| !st.cfg.ai.is_pinned(&a.id)).collect();
+                if !rest.is_empty() {
+                    out.push(RosterItem::Header(tr("Agents").into(), rest.len()));
+                    out.extend(rest.into_iter().map(RosterItem::Agent));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn roster_height(st: &State) -> f32 {
+    roster_items(st)
+        .iter()
+        .map(|it| match it {
+            RosterItem::Header(..) => ROSTER_HEAD + 4.0,
+            RosterItem::Agent(_) | RosterItem::Channel(_) => ROSTER_ROW + 4.0,
+            RosterItem::Empty(_) => 48.0,
+        })
+        .sum::<f32>()
+}
+
+fn roster_body(ui: &mut Ui, a: &mut Rect) {
+    let (st, c, now) = (ui.st, ui.c, utc(ui.st));
+    let active_id = st.mate().map(|m| m.id.as_str());
+    for item in roster_items(st) {
+        match item {
+            RosterItem::Header(title, count) => {
+                let mut hr = a.cut_top(ROSTER_HEAD);
+                a.cut_top(4.0);
+                ui.right(&count.to_string(), hr.cut_right(30.0), 11.5, 600, c.faint);
+                ui.text(&title, hr, 12.0, 600, c.dim);
+            }
+            RosterItem::Empty(msg) => {
+                let r = a.cut_top(48.0);
+                ui.center(&msg, r, 12.5, 400, c.dim);
+            }
+            RosterItem::Agent(x) => {
+                let r = a.cut_top(ROSTER_ROW);
+                a.cut_top(4.0);
+                let selected = active_id == Some(x.id.as_str());
+                ui.plate(r, 12.0, if selected { c.track } else { c.well });
+                let mut q = r.inset(10.0, 4.0);
+                let pinned = st.cfg.ai.is_pinned(&x.id);
+                let pin_r = q.cut_right(26.0).center(26.0, 26.0);
+                q.cut_right(6.0);
+                let click_r = q;
+                let s = ui.spot(click_r, &x.title, 12.0, Act::Crew(Deed::Choose(x.id.clone())));
+                s.alt = Act::Agent(x.id.clone());
+                let icon_r = q.cut_left(32.0).center(30.0, 30.0);
+                face(ui, x, icon_r, true);
+                q.cut_left(10.0);
+                let top = q.cut_top(19.0);
+                ui.text(&x.title, top, 13.0, 600, c.text);
+                let mut sub = status(x, now);
+                if st.office.group == "pinned" {
+                    if let Some(sec) = st.office.section_name(&x.id) {
+                        sub = format!("{sub} · {sec}");
+                    }
+                }
+                ui.text(&sub, q, 11.5, 400, state_colour(&c, x.phase).filter(|_| x.phase != Phase::Working).unwrap_or(c.dim));
+                let pin_label = if pinned { tr("Unpin from island") } else { tr("Pin to island") };
+                ui.icon_button(pin_r, if pinned { g::UNPIN } else { g::PIN }, pin_label, Act::Crew(Deed::Pin(x.id.clone())));
+            }
+            RosterItem::Channel(ch) => {
+                let r = a.cut_top(ROSTER_ROW);
+                a.cut_top(4.0);
+                ui.plate(r, 12.0, c.well);
+                let mut q = r.inset(10.0, 4.0);
+                let badge = tr("Channel");
+                let bw = ui.p.measure(badge, 11.0, 600) + 12.0;
+                let br = q.cut_right(bw).center(bw, 20.0);
+                ui.plate(br, 6.0, c.accent.alpha(0.18));
+                ui.center(badge, br, 11.0, 600, c.accent);
+                q.cut_right(8.0);
+                ui.p.icon(g::CHAT, q.cut_left(22.0), 14.0, c.dim);
+                q.cut_left(8.0);
+                let top = if ch.title.is_empty() { q } else { q.cut_top(19.0) };
+                ui.text(&ch.name, top, 13.0, 600, c.text);
+                if !ch.title.is_empty() {
+                    ui.text(&ch.title, q, 11.5, 400, c.dim);
+                }
+            }
+        }
+    }
+}
 pub fn body(ui: &mut Ui) {
     let (mut a, c, st) = (ui.p.area(), ui.c, ui.st);
+    if st.office.roster {
+        return roster_body(ui, &mut a);
+    }
     let several = st.mate().filter(|_| st.office.threads).map(|one| (threads(st, one), st.thread(one))).filter(|s| s.0.len() > 1);
     if let Some((all, on)) = several {
         return choices(ui, &mut a, all, on);
@@ -721,6 +963,25 @@ mod tests {
         assert!(st.crew().is_empty());
         st.cfg.ai.toggle(Maker::OpenBot);
         assert_eq!(st.crew().len(), 4);
+    }
+    #[test]
+    fn pinned_agents_come_right_after_waiting_and_can_filter_the_bar() {
+        let mut st = state();
+        st.agents = Some(vec![
+            agent("idle1", Phase::Idle, Maker::OpenBot),
+            agent("works", Phase::Working, Maker::OpenBot),
+            agent("asks", Phase::Question, Maker::OpenBot),
+            agent("idle2", Phase::Idle, Maker::OpenBot),
+        ]);
+        st.cfg.ai.toggle_pin("idle2");
+        assert!(st.cfg.ai.is_pinned("idle2"));
+        let names = |v: Vec<&Agent>| v.iter().map(|a| a.title.clone()).collect::<Vec<_>>().join(" ");
+        assert_eq!(names(st.crew()), "asks idle2 works idle1");
+        st.cfg.ai.only_pinned = true;
+        assert_eq!(names(on_bar(&st)), "idle2");
+        st.cfg.ai.toggle_pin("idle2");
+        assert!(!st.cfg.ai.is_pinned("idle2"));
+        assert!(on_bar(&st).is_empty());
     }
     #[test]
     fn it_says_how_long() {

@@ -2195,6 +2195,16 @@ impl App {
                     self.dirty |= topic::AGENTS;
                 }
             }
+            Msg::Talk(t) => {
+                let mate = self.st.mate().map(|a| a.id.clone());
+                if self.st.office.hear(t, mate.as_deref()) {
+                    self.dirty |= topic::AGENTS;
+                }
+            }
+            Msg::Meta(m) => {
+                self.st.office.meta = Some(m);
+                self.dirty |= topic::AGENTS;
+            }
             Msg::Heard(turn, h) if jobs::SPEECH.counts(turn) => self.heard(h),
             Msg::Heard(..) => {}
             Msg::Reply(id, reply) => self.replied(&id, reply),
@@ -2206,9 +2216,10 @@ impl App {
                 }
                 if done.is_ok() {
                     o.asks.retain(|r| r.id != request);
+                    o.ignored.retain(|id| id != &request);
                     o.done.push(request);
                 }
-                self.dirty |= topic::AGENTS;
+                self.dirty |= topic::AGENTS | topic::NOTES;
                 self.look_again(300);
             }
             Msg::Wallpaper(small, accent, blurred) => {
@@ -2247,6 +2258,13 @@ impl App {
                 });
                 self.say(tr("The settings are loaded"), "");
             }
+            Msg::ProfileExported(Ok(())) => self.say(tr("Profile exported"), tr("No personal data, notes, IP or tokens included")),
+            Msg::ProfileExported(Err(e)) => self.say(tr("That did not work"), &e),
+            Msg::ProfileImported(Ok(merged)) => {
+                self.set(|c| *c = (*merged).clone());
+                self.say(tr("Profile imported"), tr("Your personal data and secrets were kept untouched"));
+            }
+            Msg::ProfileImported(Err(e)) => self.say(tr("That did not work"), &e),
             Msg::Picked(p) => self.picked(p),
             Msg::Drives(d) => {
                 if self.st.drives != d {
@@ -2412,7 +2430,19 @@ impl App {
         // The screens may still be waking up.
         self.after(Tick::Display, 2000);
     }
+    /// Save the active Settings page scroll position so switching pages, testing, moving monitors, or restarting restores it.
+    pub fn save_settings_scroll(&mut self) {
+        let Some(Panel { what: What::Settings(p), monitor, .. }) = self.shown.panel.as_ref() else { return };
+        if crate::views::settings::finding(&self.st) {
+            return;
+        }
+        let (page, mon) = (*p, *monitor);
+        if let Some(y) = self.screen(mon).and_then(|s| s.surface(Slot::Sheet)).and_then(|s| s.page.body_scroll()) {
+            self.st.settings_scroll.insert(page, y);
+        }
+    }
     pub fn start_over(&mut self) {
+        self.save_settings_scroll();
         self.end_peek();
         (self.shown, self.hover, self.edge, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None, None);
         self.st.keys = None;
@@ -3017,6 +3047,7 @@ impl App {
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
+        self.save_settings_scroll();
         if let Some(Panel { what: What::Settings(p), monitor: m, .. }) = &self.shown.panel {
             if !matches!(what, What::Settings(_)) {
                 self.pinned_settings = Some((*p, *m));
@@ -3186,7 +3217,7 @@ impl App {
                 }
                 self.st.drafts.remove(&Field::Find);
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Words, &c.pill.words), (Field::Engine, &c.search.own), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [(Field::Name, &c.general.name), (Field::Words, &c.pill.words), (Field::Engine, &c.search.own), (Field::Github, &c.feeds.github), (Field::CursorColor, &c.cursor.color)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
@@ -3205,6 +3236,7 @@ impl App {
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
+        self.save_settings_scroll();
         let Some(p) = self.shown.panel.take() else { return };
         self.cover();
         match p.what {
@@ -3677,6 +3709,7 @@ impl App {
             if of.looked.is_some() {
                 *of = Default::default();
                 if by == Maker::OpenBot {
+                    os::far::end();
                     self.desk(Default::default());
                 }
                 self.agents(by, None);
@@ -3687,10 +3720,19 @@ impl App {
             Maker::T3 => vec![os::agents::root().and_then(|r| os::agents::stamp(&r))],
             Maker::Copilot => os::copilot::stamp(&of.files),
             Maker::OpenCode => vec![os::opencode::database().and_then(|f| os::opencode::stamp(&f))],
-            Maker::OpenBot => vec![os::openbot::root().and_then(|r| os::opencode::stamp(&os::openbot::database(&r)))],
+            // Of one on another computer there is no sign.
+            Maker::OpenBot => match os::openbot::home() {
+                Some(os::openbot::Home::Here(r)) => vec![os::opencode::stamp(&os::openbot::database(&r))],
+                _ => vec![],
+            },
         };
         if at != of.at || of.looked.is_none_or(|t| by != Maker::T3 && t.elapsed() > if card && by == Maker::OpenBot { SOON } else { AGAIN }) {
             (of.at, of.looked) = (at, Some(Instant::now()));
+            // Refresh folders/channels metadata softly every 60s when OpenBot is followed.
+            if by == Maker::OpenBot && self.st.office.meta_at.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
+                self.st.office.meta_at = Some(Instant::now());
+                jobs::meta(&self.link);
+            }
             // The conversation is read only while somebody looks at it.
             let looks = by == Maker::OpenBot && self.panel() == Some(&What::Widget(Island::Agents));
             let with = self.st.mate().filter(|a| looks && a.by == by).map(|a| (a.id.clone(), self.st.thread(a).to_string()));
@@ -3711,6 +3753,7 @@ impl App {
         let writes = reads || self.ear.is_some() || self.st.field == Some(Field::Ask) || !self.st.draft(Field::Ask).trim().is_empty();
         let o = &mut self.st.office;
         o.done.retain(|id| now.asks.iter().any(|r| r.id == *id));
+        o.ignored.retain(|id| now.asks.iter().any(|r| r.id == *id));
         now.asks.retain(|r| !o.done.contains(&r.id));
         if let Some(r) = now.asks.iter().find(|r| !o.asks.iter().any(|was| was.id == r.id)).filter(|_| !writes) {
             o.chosen = Some(r.agent.clone());
@@ -3719,8 +3762,12 @@ impl App {
             (o.about, o.given, o.ticks, o.trouble, o.answering) = Default::default();
         }
         if (o.open, &o.mates, &o.asks) != (now.open, &now.mates, &now.asks) {
+            let asks_changed = o.asks != now.asks;
             (o.open, o.mates, o.asks) = (now.open, now.mates, now.asks);
             self.dirty |= topic::AGENTS;
+            if asks_changed {
+                self.dirty |= topic::NOTES;
+            }
         }
         let mate = self.st.mate().map(|a| a.id.clone());
         if now.talk.is_some_and(|t| self.st.office.hear(t, mate.as_deref())) {
@@ -3799,7 +3846,9 @@ impl App {
             return;
         }
         let mut news = bar_core::agents::news(&was, &now);
-        news.retain(|a| a.phase.wanted(self.st.cfg.alerts.of(by)));
+        // Somebody on another computer may be the one who speaks for all others.
+        let speaks = (by == Maker::OpenBot && self.st.cfg.alerts.openbot != Agents::Off).then(os::far::wanted).flatten().map_or(vec![], |f| f.tell);
+        news.retain(|a| a.phase.wanted(self.st.cfg.alerts.of(by)) || a.phase == Phase::Done && speaks.contains(&a.id));
         let Some(a) = news.into_iter().max_by_key(|a| (a.phase.waits(), a.phase == Phase::Failed)).cloned() else { return };
         let app = self.st.program(&a).map_or(String::new(), |a| a.id.clone());
         let looking = match a.within[..] {
@@ -4106,6 +4155,9 @@ impl App {
         }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.growth != now.bar.growth || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);
+        }
+        if was.cursor.color != now.cursor.color && self.st.field != Some(Field::CursorColor) {
+            self.st.drafts.insert(Field::CursorColor, TextBox::new(&now.cursor.color));
         }
         if !self.run.hands_off && (was.cursor != now.cursor || (now.cursor.style != bar_core::config::CursorStyle::Default && was.look.accent != now.look.accent)) {
             os::cursor::apply(&now.cursor, self.st.pal.accent);

@@ -299,9 +299,49 @@ pub fn forget(dir: &Path) {
     let _ = std::fs::remove_dir(dir);
 }
 
+/// Remove notes, lists, caches and everything else inside `dir`, keeping only `config.toml`.
+pub fn keep_only_config(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("config.toml")) {
+            continue;
+        }
+        let Ok(ft) = entry.file_type() else { continue };
+        if ft.is_dir() && !ft.is_symlink() {
+            let _ = std::fs::remove_dir_all(&path);
+        } else {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn keep_only_config_preserves_settings_and_removes_rest() {
+        let dir = std::env::temp_dir().join(format!("bar-keep-cfg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("calendars")).unwrap();
+        std::fs::create_dir_all(dir.join("stash")).unwrap();
+        std::fs::write(dir.join("config.toml"), "language = \"fr\"\n").unwrap();
+        std::fs::write(dir.join("notes.json"), "secret notes").unwrap();
+        std::fs::write(dir.join("timer.json"), "{}").unwrap();
+        std::fs::write(dir.join("calendars").join("a.ics"), "BEGIN").unwrap();
+        std::fs::write(dir.join("stash").join("clip.txt"), "clip").unwrap();
+
+        keep_only_config(&dir);
+
+        assert!(dir.join("config.toml").is_file());
+        assert_eq!(std::fs::read_to_string(dir.join("config.toml")).unwrap(), "language = \"fr\"\n");
+        assert!(!dir.join("notes.json").exists());
+        assert!(!dir.join("timer.json").exists());
+        assert!(!dir.join("calendars").exists());
+        assert!(!dir.join("stash").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_last_of_many_writes_stays() {
         let dir = std::env::temp_dir().join(format!("bar-writer-{}", std::process::id()));

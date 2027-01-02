@@ -45,6 +45,5 @@ Title (optional) = Title (optional)
 Trash = Trash
 Trash is empty = Trash is empty
 Turn them on in Settings = Turn them on in Settings
-Undo = Undo
 Untitled note = Untitled note
 note copied|notes copied = note copied|notes copied|notes copied

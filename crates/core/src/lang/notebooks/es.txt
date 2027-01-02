@@ -45,6 +45,5 @@ Title (optional) = Título (opcional)
 Trash = Papelera
 Trash is empty = Trash is empty
 Turn them on in Settings = Turn them on in Settings
-Undo = Deshacer
 Untitled note = Nota sin título
 note copied|notes copied = note copied|notes copied

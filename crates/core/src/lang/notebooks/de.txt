@@ -45,6 +45,5 @@ Title (optional) = Titel (optional)
 Trash = Papierkorb
 Trash is empty = Papierkorb ist leer
 Turn them on in Settings = In den Einstellungen einschalten
-Undo = Rückgängig
 Untitled note = Unbenannte Notiz
 note copied|notes copied = Notiz kopiert|Notizen kopiert

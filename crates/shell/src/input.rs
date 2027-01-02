@@ -3,7 +3,6 @@ use crate::acts::At;
 use crate::app::{App, Tick};
 use crate::drop::{self, Does, Hint, Load};
 use crate::jobs::Msg;
-use crate::layout::GAP;
 use crate::overlay::{in_the_middle, stays, Cargo, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{DragIcon, Place, Poke, Pull};
@@ -16,7 +15,7 @@ use bar_core::config::{Bar, General, Island, Scrolling, TrayDrop, Wheel};
 use bar_core::edit::{Move, TextBox};
 use bar_core::finger::{self, Finger, Lift, Step, Under};
 use bar_core::i18n::{plural, tr};
-use bar_core::layout::{drop_at, drop_index, move_item, Item, Seat};
+use bar_core::layout::{drop_index, move_item, to_part, Seat};
 use bar_core::start::{Drag, Target, Tile};
 use bar_core::{rect, Rect};
 use bar_platform::{apps, audio, clipboard, keys, util, wins};
@@ -291,9 +290,28 @@ impl App {
             Grab::Island(i, grip) => self.drag_island(n, *i, at - grip),
             Grab::Window | Grab::Beside => {}
             Grab::Tray => self.drag_tray(),
-            Grab::Sheet(from, was) => {
-                let by = (was.0 + x - from.0, was.1 + y - from.1);
-                self.st.settings_at = self.screens[n].move_settings(&self.st, self.motion, by);
+            Grab::Sheet(grab, sz) => {
+                let (grab, sz) = (*grab, *sz);
+                let (sx, sy) = self.last;
+                let target = self.screens.iter().position(|s| (s.m.x..s.m.x + s.m.w).contains(&sx) && (s.m.y..s.m.y + s.m.h).contains(&sy)).unwrap_or(n);
+                let (lx, ly) = self.screens[target].desktop_point(sx, sy);
+                let m = crate::layout::middle(self.screens[target].ctx, sz);
+                let by = (lx - grab.0 - m.x, ly - grab.1 - m.y);
+                let target_id = self.screens[target].m.id;
+                let moved = self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && p.monitor != target_id);
+                if moved {
+                    self.save_settings_scroll();
+                    if let Some(p) = self.shown.panel.as_mut() {
+                        p.monitor = target_id;
+                    }
+                    self.st.monitor = target_id;
+                    self.st.settings_at = crate::layout::aside(self.screens[target].ctx, sz, by).1;
+                    self.dirty |= topic::VIEW;
+                } else if self.screens[target].surface(Slot::Sheet).is_some() {
+                    self.st.settings_at = self.screens[target].move_settings(&self.st, self.motion, by);
+                } else {
+                    self.st.settings_at = crate::layout::aside(self.screens[target].ctx, sz, by).1;
+                }
             }
         }
     }
@@ -711,7 +729,8 @@ impl App {
                     self.keep_open(h);
                 }
                 win::capture(Some(h));
-                self.grab = Grab::Sheet((x, y), self.st.settings_at);
+                let grab = self.screens[n].surface(Slot::Sheet).map_or(((0.0, 0.0), (0.0, 0.0)), |s| ((x - s.rect.x, y - s.rect.y), (s.rect.w, s.rect.h)));
+                self.grab = Grab::Sheet(grab.0, grab.1);
                 return;
             }
             // On an empty part of an island the right button is about that island.
@@ -876,10 +895,7 @@ impl App {
                     }
                 }
             }
-            Grab::Island(..) => {
-                self.shown.held = None;
-                self.dirty |= topic::VIEW;
-            }
+            Grab::Island(..) => self.drop_island(),
             Grab::Window => self.drop_window(),
             Grab::Tray => self.drop_tray(false),
             _ => {}
@@ -913,16 +929,22 @@ impl App {
                     self.point(n, None);
                 }
             }
-            Grab::Island(..) => {
-                self.shown.held = None;
-                self.dirty |= topic::VIEW;
-            }
+            Grab::Island(..) => self.drop_island(),
             Grab::Window => {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
             Grab::Tray => self.drop_tray(true),
-            Grab::Text(..) | Grab::Sheet(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside => {}
+            Grab::Sheet(..) => {
+                if let Some(Panel { what: What::Settings(_), monitor, .. }) = self.shown.panel.as_ref() {
+                    if let Some(h) = self.screen(*monitor).map(|s| s.input) {
+                        if wins::foreground() != h {
+                            win::focus(h);
+                        }
+                    }
+                }
+            }
+            Grab::Text(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside => {}
         }
     }
 
@@ -1085,28 +1107,28 @@ impl App {
         self.grab = Grab::Island(i, grip);
         self.drag_island(n, i, x - grip);
     }
-    /// The island is held with its middle at `x`, and the others make room where it would go.
+    /// The island is held with its middle at `x`. That is its place now, and the others make room.
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
         self.shown.held = Some((self.screens[n].m.id, i, x));
         self.dirty |= topic::VIEW;
         let (s, bar) = (&self.screens[n], &self.st.cfg.bar);
-        let item = |i: Island, r: Rect| match i {
-            Island::Pill if s.edge.upright() => Item { kind: i, w: crate::views::bar::pill_slot(&self.st, &self.gfx.shared) },
-            _ => Item { kind: i, w: s.edge.turn((r.w, r.h)).0 },
+        let Some(r) = s.island(i) else { return };
+        let long = match i {
+            Island::Pill if s.edge.upright() => crate::views::bar::pill_slot(&self.st, &self.gfx.shared),
+            _ => s.edge.turn((r.w, r.h)).0,
         };
-        let Some(held) = s.island(i).map(|r| item(i, r)) else { return };
-        // What has found no room on this screen keeps its place next to the others.
-        let rows = Bar::ZONES.map(|z| s.bar.iter().filter(|b| bar.zone(b.0) == Some(z)).map(|b| item(b.0, b.1.rect)).collect::<Vec<_>>());
-        let Some(now) = rows.iter().enumerate().find_map(|(z, r)| Some((z, r.iter().position(|k| k.kind == i)?))) else { return };
-        let others = rows.map(|r| r.into_iter().filter(|k| k.kind != i).collect::<Vec<_>>());
         let whole = s.edge.turn((s.ctx.w, s.ctx.h)).0;
         // From where the bar begins.
         let x = if crate::layout::mirrored(&self.st) { whole - x } else { x };
-        let to = drop_at([&others[0], &others[1], &others[2]], held, x, now, whole, GAP, bar.distance);
-        if to != now {
-            let after = to.1.checked_sub(1).map(|k| others[to.0][k].kind);
-            self.set(|c| c.bar.move_to(i, Bar::ZONES[to.0], after));
-        }
+        let part = to_part(x, long, whole, bar.distance);
+        // It is saved when it is let go, not on every step of the way.
+        self.st.cfg.bar.set_free(i, part);
+    }
+    fn drop_island(&mut self) {
+        self.shown.held = None;
+        self.dirty |= topic::VIEW;
+        self.unsaved.config = true;
+        self.after(Tick::Save, 400);
     }
 
     fn scroll_to(&mut self, n: usize, slot: Slot, y: f32) {
@@ -1114,6 +1136,9 @@ impl App {
             let what = s.what.clone();
             s.page.drag(cx, &what, y - s.rect.y)
         });
+        if slot == Slot::Sheet {
+            self.save_settings_scroll();
+        }
         self.rests();
     }
     /// A list was moved, and nothing else has changed.
@@ -1192,6 +1217,9 @@ impl App {
             let (what, at) = (s.what.clone(), s.local(x, y));
             s.page.scroll(cx, &what, at, turn)
         });
+        if slot == Slot::Sheet {
+            self.save_settings_scroll();
+        }
         self.rests();
         self.hover = None;
         if matches!(self.grab, Grab::Start { .. }) {

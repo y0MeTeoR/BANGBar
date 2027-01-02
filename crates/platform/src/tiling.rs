@@ -885,6 +885,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::Foundation::LRESULT;
     use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 
     fn make_test_window(x: i32, y: i32, w: i32, h: i32) -> HWND {
@@ -1005,6 +1006,98 @@ mod tests {
         let _ = std::fs::remove_file(&layouts_path);
         assert_eq!(back1, orig1, "window 1 should return to its original place");
         assert_eq!(back2, orig2, "window 2 should return to its original place");
+    }
+
+    /// Two windows whose real minimum is wider than half the screen. The one that cannot fit must come back
+    /// on stop: a cell Windows refuses is not a move the user made.
+    #[test]
+    fn a_window_clamped_by_its_minimum_is_restored_on_stop() {
+        const MIN_W: i32 = 1800;
+        unsafe extern "system" fn min_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            if m == WM_GETMINMAXINFO {
+                let info = unsafe { &mut *(l.0 as *mut MINMAXINFO) };
+                info.ptMinTrackSize.x = MIN_W;
+                info.ptMinTrackSize.y = 400;
+                return LRESULT(0);
+            }
+            unsafe { DefWindowProcW(h, m, w, l) }
+        }
+        let (w1, w2) = unsafe {
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let wc = WNDCLASSW { lpfnWndProc: Some(min_proc), lpszClassName: w!("BarTilingMin"), ..Default::default() };
+            RegisterClassW(&wc);
+            let make = |x, y| {
+                let win = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("BarTilingMin"), w!("Bar tiling min"), WS_OVERLAPPEDWINDOW, x, y, 1900, 500, None, None, None, None).unwrap();
+                let _ = ShowWindow(win, SW_SHOWNOACTIVATE);
+                win
+            };
+            (make(60, 60), make(80, 80))
+        };
+        let (h1, h2) = (wid(w1), wid(w2));
+        let (orig1, orig2) = (seen(h1).unwrap(), seen(h2).unwrap());
+        let (tx, rx) = mpsc::channel();
+        let (tid_tx, tid_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let cfg = TilingCfg { on: true, gap: 8, edge_gap: 8, ..Default::default() };
+        let before_path = std::env::temp_dir().join(format!("bar-tiling-min-{}.json", std::process::id()));
+        let layouts_path = std::env::temp_dir().join(format!("bar-tiling-min-layouts-{}.json", std::process::id()));
+        let path_for_thread = before_path.clone();
+        let layouts_for_thread = layouts_path.clone();
+        std::thread::spawn(move || {
+            unsafe {
+                SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+                let _ = PeekMessageW(&mut MSG::default(), None, 0, 0, PM_NOREMOVE);
+            }
+            let _ = tid_tx.send(unsafe { GetCurrentThreadId() });
+            let mut eng = Engine::new(cfg, |_| {}, Some(vec![h1, h2]));
+            eng.before_path = path_for_thread;
+            eng.layouts_path = layouts_for_thread;
+            eng.run(rx);
+            let _ = done_tx.send(());
+        });
+        let pump = |ms: u64| {
+            let end = Instant::now() + Duration::from_millis(ms);
+            let mut m = MSG::default();
+            while Instant::now() < end {
+                unsafe {
+                    while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                        let _ = TranslateMessage(&m);
+                        DispatchMessageW(&m);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let tid = tid_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let _ = tx.send(Cmd::Look(vec![(h1, "wide1.exe".into()), (h2, "wide2.exe".into())]));
+        unsafe {
+            let _ = PostThreadMessageW(tid, WAKE_MSG, WPARAM(0), LPARAM(0));
+        }
+        // The measure timer is 150 ms, and the minimum is applied on this thread.
+        pump(800);
+        unsafe {
+            let _ = PostThreadMessageW(tid, STOP_MSG, WPARAM(0), LPARAM(0));
+        }
+        let end = Instant::now() + Duration::from_secs(3);
+        let mut done = false;
+        while Instant::now() < end {
+            pump(15);
+            if done_rx.try_recv().is_ok() {
+                done = true;
+                break;
+            }
+        }
+        let back1 = seen(h1);
+        let back2 = seen(h2);
+        unsafe {
+            let _ = DestroyWindow(w1);
+            let _ = DestroyWindow(w2);
+        }
+        let _ = std::fs::remove_file(&before_path);
+        let _ = std::fs::remove_file(&layouts_path);
+        assert!(done, "tiling thread should stop cleanly");
+        assert_eq!(back1, Some(orig1), "window 1 should return to its original place");
+        assert_eq!(back2, Some(orig2), "window 2 should return to its original place");
     }
 
     #[test]

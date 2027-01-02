@@ -15,6 +15,8 @@ pub struct Mate {
     pub phase: Phase,
     /// When its run began, as Unix seconds; 0 if it is at rest.
     pub since: i64,
+    /// When its last run ended, if that was seen; otherwise 0. Only what stands between this PC and another one tells that.
+    pub ended: i64,
 }
 
 /// Something an agent waits for.
@@ -100,10 +102,106 @@ pub struct Line {
     /// As Unix seconds.
     pub at: i64,
 }
-/// The address that shows a conversation with an agent in OpenBot. `local` is the OpenBot of this PC.
-pub fn link(agent: &str, thread: &str) -> String {
+/// A folder/section in OpenBot's sidebar.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Section {
+    pub id: String,
+    pub name: String,
+}
+/// A channel in OpenBot.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Channel {
+    pub id: String,
+    pub name: String,
+    pub title: String,
+}
+/// Sidebar folders, agent-to-folder assignments, and channels from OpenBot (read-only metadata).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Meta {
+    pub sections: Vec<Section>,
+    pub order: Vec<String>,
+    pub assignments: Vec<(String, String)>,
+    pub channels: Vec<Channel>,
+}
+impl Meta {
+    pub fn section_of(&self, agent: &str) -> Option<&str> {
+        self.assignments.iter().find(|(a, _)| a == agent).map(|(_, s)| s.as_str())
+    }
+    pub fn section_name(&self, id: &str) -> Option<&str> {
+        self.sections.iter().find(|s| s.id == id).map(|s| s.name.as_str())
+    }
+    pub fn ordered_sections(&self) -> Vec<&Section> {
+        let mut out: Vec<&Section> = Vec::with_capacity(self.sections.len());
+        for id in &self.order {
+            if let Some(s) = self.sections.iter().find(|s| s.id == *id) {
+                out.push(s);
+            }
+        }
+        for s in &self.sections {
+            if !out.iter().any(|x| x.id == s.id) {
+                out.push(s);
+            }
+        }
+        out
+    }
+}
+pub fn meta(json: &str) -> Option<Meta> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let sections = list(&v, "sections")
+        .iter()
+        .filter_map(|s| {
+            let (id, name) = (text(s, "id"), text(s, "name"));
+            (!id.is_empty() && !name.is_empty()).then_some(Section { id, name })
+        })
+        .collect();
+    let order = list(&v, "order").iter().filter_map(|x| x.as_str().filter(|s| !s.is_empty()).map(String::from)).collect();
+    let assignments = v["assignments"].as_object().map(|m| m.iter().filter_map(|(k, val)| val.as_str().filter(|s| !s.is_empty()).map(|s| (k.clone(), s.to_string()))).collect()).unwrap_or_default();
+    let channels = list(&v, "channels")
+        .iter()
+        .filter_map(|c| {
+            let (id, name) = (text(c, "id"), text(c, "name"));
+            (!id.is_empty() && !name.is_empty()).then_some(Channel { id, name, title: text(c, "title") })
+        })
+        .collect();
+    Some(Meta { sections, order, assignments, channels })
+}
+
+/// The address that shows a conversation with an agent in OpenBot. `server`: whose agent it is, and `LOCAL` is the OpenBot of this PC.
+pub fn link(server: &str, agent: &str, thread: &str) -> String {
     let of = |t: &str| if t.is_empty() { String::new() } else { format!("?thread={}", segment(t)) };
-    format!("openbot://chat/local/{}{}", segment(agent), of(thread))
+    format!("openbot://chat/{}/{}{}", segment(server), segment(agent), of(thread))
+}
+pub const LOCAL: &str = "local";
+
+/// An OpenBot on another computer, whose agents are shown instead of those on this PC. It is reached through `ssh`, which the user has
+/// set up already: nothing about how to sign in is kept here.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Far {
+    /// As `ssh` knows it.
+    pub host: String,
+    /// The folder there with `barre.sock` and the key for it.
+    pub folder: String,
+    /// The id OpenBot on this PC has for that server.
+    pub server: String,
+    /// Agents that are heard of whenever they are done, even if the others are not.
+    pub tell: Vec<String>,
+}
+/// `None` if something is missing or could be taken for anything but a name and a folder: both become a part of a command.
+pub fn far(json: &str) -> Option<Far> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let far = Far { host: text(&v, "host"), folder: text(&v, "folder"), server: text(&v, "server"), tell: list(&v, "tell").iter().filter_map(|t| Some(t.as_str()?.to_string())).collect() };
+    let plain = |s: &str, more: &str| !s.is_empty() && s.len() < 200 && s.chars().all(|c| c.is_ascii_alphanumeric() || more.contains(c));
+    let fine = plain(&far.host, "-_.@") && !far.host.starts_with('-') && plain(&far.folder, "-_./") && far.folder.starts_with('/') && !far.folder.contains("..") && plain(&far.server, "-_");
+    fine.then_some(far)
+}
+/// Who is there, when only they themselves say so and there is no database.
+pub fn crew(mates: &[Mate]) -> Vec<Agent> {
+    let one = |m: &Mate| {
+        // One that has ended something is done until it begins the next. Each run has another beginning or end.
+        let (phase, since) = if m.phase == Phase::Idle && m.ended > 0 { (Phase::Done, m.ended) } else { (m.phase, m.since) };
+        Agent { id: m.id.clone(), title: m.name.clone(), by: Maker::OpenBot, phase, since, run: since.to_string(), ..Default::default() }
+    };
+    mates.iter().map(one).collect()
 }
 
 fn text(v: &Value, k: &str) -> String {
@@ -133,7 +231,15 @@ pub fn mates(json: &str) -> Option<Vec<Mate>> {
             Some("needs-person") => Phase::Question,
             _ => Phase::Idle,
         };
-        let m = Mate { id: text(v, "id"), name: text(v, "name"), full: v["access"] == "full", version: text(v, "avatarVersion"), phase, since: moment(&text(v, "turnStartedAt")).unwrap_or(0) };
+        let m = Mate {
+            id: text(v, "id"),
+            name: text(v, "name"),
+            full: v["access"] == "full",
+            version: text(v, "avatarVersion"),
+            phase,
+            since: moment(&text(v, "turnStartedAt")).unwrap_or(0),
+            ended: v["endedAt"].as_i64().unwrap_or(0),
+        };
         (!m.id.is_empty()).then_some(m)
     };
     Some(v.as_array()?.iter().filter_map(mate).collect())
@@ -219,6 +325,25 @@ pub fn reply(json: &str) -> Reply {
 pub fn trouble(json: &str) -> String {
     serde_json::from_str::<Value>(json).map_or(String::new(), |v| text(&v, "error"))
 }
+/// A conversation as the relay sends it, when the agents live on another computer.
+pub fn talk(json: &str) -> Option<Talk> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let agent = text(&v, "agent");
+    if agent.is_empty() {
+        return None;
+    }
+    let thread = text(&v, "thread");
+    let threads = list(&v, "threads").iter().map(|t| Thread { id: text(t, "id"), title: text(t, "title"), at: t["at"].as_i64().unwrap_or(0), works: t["works"] == true }).collect();
+    let lines = list(&v, "lines")
+        .iter()
+        .filter_map(|l| {
+            let body = plain(&text(l, "text").chars().take(6000).collect::<String>());
+            (!body.is_empty()).then(|| Line { id: text(l, "id"), mine: l["mine"] == true, text: body, at: l["at"].as_i64().unwrap_or(0) })
+        })
+        .collect();
+    let now = plain(&text(&v, "now").chars().take(6000).collect::<String>());
+    Some(Talk { agent, thread, threads, lines, now })
+}
 
 /// The address OpenBot has written down, if it is one on this PC and nothing else: a key goes there.
 pub fn port(url: &str) -> Option<u16> {
@@ -290,7 +415,7 @@ mod tests {
                 {"id":"b","name":"Bob","access":"view","avatarVersion":7,"status":"needs-person","turnStartedAt":null},{"id":"c","name":"Cy","status":"ready"},{"name":"nobody"}]"#,
         )
         .unwrap();
-        assert_eq!(v[0], Mate { id: "a".into(), name: "Ada".into(), full: true, version: "v1".into(), phase: Phase::Working, since: 1798797605 });
+        assert_eq!(v[0], Mate { id: "a".into(), name: "Ada".into(), full: true, version: "v1".into(), phase: Phase::Working, since: 1798797605, ended: 0 });
         assert_eq!((v[1].full, v[1].version.as_str(), v[1].phase, v[1].since), (false, "7", Phase::Question, 0));
         assert_eq!((v.len(), v[2].phase), (3, Phase::Idle));
         assert!(mates(r#"{"error":"no"}"#).is_none() && mates("").is_none());
@@ -305,6 +430,43 @@ mod tests {
         );
         let told: Vec<_> = all.iter().map(|a| (a.title.as_str(), a.phase, a.since)).collect();
         assert_eq!(told, [("New", Phase::Idle, 5), ("New", Phase::Done, 5), ("New", Phase::Question, 9), ("Old", Phase::Working, 5), ("New", Phase::Working, 9)]);
+    }
+    #[test]
+    fn a_link_names_the_server() {
+        assert_eq!(link(LOCAL, "a", ""), "openbot://chat/local/a");
+        assert_eq!(link("c15b-1", "a/b", "t 1"), "openbot://chat/c15b-1/a%2Fb?thread=t%201");
+    }
+    #[test]
+    fn another_computer_is_named_plainly() {
+        let of = |host: &str, folder: &str, server: &str| far(&json!({ "host": host, "folder": folder, "server": server, "tell": ["v"] }).to_string());
+        let good = of("me@box-1", "/var/tmp/bang-barre", "c15b-1").unwrap();
+        assert_eq!((good.host.as_str(), good.folder.as_str(), good.tell), ("me@box-1", "/var/tmp/bang-barre", vec!["v".to_string()]));
+        for (host, folder, server) in [
+            ("-oProxyCommand=calc", "/a", "s"),
+            ("a b", "/a", "s"),
+            ("", "/a", "s"),
+            ("a", "a", "s"),
+            ("a", "/a; rm", "s"),
+            ("a", "/a/../b", "s"),
+            ("a", "/$(id)", "s"),
+            ("a", "/a", ""),
+            ("a", "/a", "s/x"),
+        ] {
+            assert_eq!(of(host, folder, server), None, "{host} {folder} {server}");
+        }
+        assert!(far("").is_none() && far("{}").is_none());
+    }
+    #[test]
+    fn those_far_away_are_done_once_for_each_run() {
+        let of = |status: &str, began: &str, ended: i64| crew(&mates(&json!([{ "id": "a", "name": "Ada", "status": status, "turnStartedAt": began, "endedAt": ended }]).to_string()).unwrap());
+        let (rests, works) = (of("ready", "", 0), of("working", "2027-01-01T10:00:05.000Z", 0));
+        assert_eq!((rests[0].phase, works[0].phase, works[0].since), (Phase::Idle, Phase::Working, 1798797605));
+        let (done, again, asks) = (of("ready", "", 50), of("ready", "", 90), of("needs-person", "2027-01-01T10:00:05.000Z", 50));
+        let told = |was: &[Agent], now: &[Agent]| crate::agents::news(was, now).iter().map(|a| a.phase).collect::<Vec<_>>();
+        assert_eq!(told(&works, &done), [Phase::Done]);
+        assert_eq!(told(&done, &done), []);
+        assert_eq!(told(&done, &again), [Phase::Done], "it began and ended between two looks");
+        assert_eq!(told(&works, &asks), [Phase::Question]);
     }
     #[test]
     fn it_reads_what_they_wait_for() {
@@ -347,5 +509,31 @@ mod tests {
     fn an_answer_reads_like_plain_text() {
         assert_eq!(plain("## Done\n\n\n**Two** things:\n- a `b`\n  - see [the page](https://x.y/z)\n"), "Done\n\nTwo things:\n• a b\n  • see the page");
         assert_eq!(plain("#1 is [x] and [y\n```rust\nlet a = **b;\n```"), "#1 is [x] and [y\nlet a = **b;");
+    }
+    #[test]
+    fn meta_parses_sections_order_assignments_and_channels() {
+        let m = meta(
+            r#"{"sections":[{"id":"s2","name":"Deux"},{"id":"s1","name":"Un"}],
+                "order":["s1","s2"],
+                "assignments":{"a":"s1"},
+                "channels":[{"id":"c1","name":"BANG Studio","title":"SaaS"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(m.ordered_sections().iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Un", "Deux"]);
+        assert_eq!(m.section_of("a"), Some("s1"));
+        assert_eq!(m.section_name("s1"), Some("Un"));
+        assert_eq!(m.channels.len(), 1);
+        assert_eq!(m.channels[0].name, "BANG Studio");
+    }
+    #[test]
+    fn it_reads_a_remote_conversation() {
+        let raw = r#"{"agent":"a","thread":"t2","threads":[{"id":"","title":"","at":10,"works":false},{"id":"t2","title":"Side job","at":20,"works":true}],
+            "lines":[{"id":"1","mine":true,"text":"Hi","at":10},{"id":"2","mine":false,"text":"**Hello**","at":12},{"id":"3","mine":false,"text":"   ","at":13}],
+            "now":"Checking `code`"}"#;
+        let t = talk(raw).unwrap();
+        assert_eq!((t.agent.as_str(), t.thread.as_str(), t.threads.len(), t.lines.len()), ("a", "t2", 2, 2));
+        assert_eq!((t.threads[1].title.as_str(), t.threads[1].works), ("Side job", true));
+        assert_eq!((t.lines[0].mine, t.lines[1].text.as_str(), t.now.as_str()), (true, "Hello", "Checking code"));
+        assert!(talk(r#"{"agent":""}"#).is_none() && talk("bad").is_none());
     }
 }

@@ -45,6 +45,5 @@ Title (optional) = Titre (facultatif)
 Trash = Corbeille
 Trash is empty = La corbeille est vide
 Turn them on in Settings = Activez-les dans les Paramètres
-Undo = Annuler
 Untitled note = Note sans titre
 note copied|notes copied = note copiée|notes copiées

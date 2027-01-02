@@ -520,6 +520,10 @@ impl Page {
         }
     }
 
+    /// Current vertical scroll position of the main scrollable body, if any.
+    pub fn body_scroll(&self) -> Option<f32> {
+        self.body.as_ref().map(|b| b.scroll)
+    }
     /// The scrolled part a place is in.
     fn part(&self, p: Place) -> Option<&Body> {
         match p {
@@ -543,9 +547,18 @@ impl Page {
             Some(b) if !swap && b.area == area && b.total == total && b.day == day => b,
             was => {
                 let mut b = Body::new(cx, &self.root, area, total, day)?;
+                let remembered = (day.is_none() && !crate::views::settings::finding(cx.st))
+                    .then(|| match w {
+                        What::Settings(p) => cx.st.settings_scroll.get(p).copied(),
+                        _ => None,
+                    })
+                    .flatten();
                 if swap {
-                    b.scroll = 0.0;
+                    b.scroll = remembered.unwrap_or(0.0).clamp(0.0, b.limit());
                     fade(&b.clip, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+                    if b.scroll > 0.0 {
+                        glide(&b.scroller, 0.0, -(b.scroll * cx.scale).round(), None)?;
+                    }
                     if let Some(old) = was {
                         self.retire(cx, old)?;
                     }
@@ -554,6 +567,9 @@ impl Page {
                     b.scroll = if old.day == day { old.scroll.clamp(0.0, b.limit()) } else { 0.0 };
                     // What grows below does not take anybody away from where they read.
                     b.centre = old.centre;
+                    glide(&b.scroller, 0.0, -(b.scroll * cx.scale).round(), None)?;
+                } else if let Some(at) = remembered {
+                    b.scroll = at.clamp(0.0, b.limit());
                     glide(&b.scroller, 0.0, -(b.scroll * cx.scale).round(), None)?;
                 }
                 // It must be in its place before it is seen for the first time.

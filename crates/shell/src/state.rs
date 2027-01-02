@@ -152,7 +152,7 @@ pub enum Menu {
     End(os::stats::Process),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Page {
     /// Kept so an open page from an older session still has a name. The nav no longer shows it.
     #[allow(dead_code)]
@@ -327,6 +327,8 @@ pub enum Field {
     /// One of a larger feature.
     #[allow(dead_code)] // 0.20: until something uses it.
     Feature(Input),
+    /// Custom hex color override for the system cursor.
+    CursorColor,
 }
 impl Field {
     pub fn secret(self) -> bool {
@@ -344,6 +346,14 @@ pub enum Deed {
     Thread(String),
     /// Show all of them, or no longer.
     Threads,
+    /// Toggle the expanded all-agents / folders / channels roster.
+    Roster,
+    /// Select a folder/filter chip in the roster (`""`, `"pinned"`, `"channels"`, or section id).
+    Group(String),
+    /// Dismiss a pending prompt/approval card without answering it.
+    Ignore(String),
+    /// Pin or unpin this agent on the bar and in the panel.
+    Pin(String),
     /// One of the answers that it offers.
     Take {
         request: String,
@@ -394,9 +404,21 @@ pub struct Office {
     pub trouble: String,
     /// Answered already, even if OpenBot still has it on its list.
     pub done: Vec<String>,
+    /// Dismissed from the persistent corner card without answering OpenBot.
+    pub ignored: Vec<String>,
     pub said: Option<Said>,
     /// The conversation with the one in the panel.
     pub talk: Option<Talk>,
+    /// Cached conversations by `(agent_id, thread_id)` for instant switching.
+    pub talk_cache: HashMap<(String, String), Talk>,
+    /// Folders/sections, assignments, and channels from OpenBot (read-only).
+    pub meta: Option<bar_core::office::Meta>,
+    /// When `meta` was last requested.
+    pub meta_at: Option<Instant>,
+    /// Whether the expanded roster (`+N`) is open.
+    pub roster: bool,
+    /// Active filter chip in the expanded roster.
+    pub group: String,
     /// An agent, and which of the conversations with it is to be seen. Otherwise it is the one where it has worked last.
     pub thread: Option<(String, String)>,
     /// All of them are shown, to choose from.
@@ -461,6 +483,12 @@ impl Office {
     /// Takes a conversation with `mate`, who is in the panel, as it is now. `true` if that is something new. The one that is shown
     /// stays the same then, wherever the agent goes on.
     pub fn hear(&mut self, t: Talk, mate: Option<&str>) -> bool {
+        if self.talk_cache.len() >= 40 {
+            if let Some(k) = self.talk_cache.keys().next().cloned() {
+                self.talk_cache.remove(&k);
+            }
+        }
+        self.talk_cache.insert((t.agent.clone(), t.thread.clone()), t.clone());
         let wants = self.thread.as_ref().filter(|w| w.0 == t.agent && w.1 != t.thread);
         // Another one has been chosen since it was asked for.
         let late = wants.is_some_and(|w| t.threads.iter().any(|o| o.id == w.1));
@@ -471,6 +499,19 @@ impl Office {
         let new = self.thread != at || self.talk.as_ref() != Some(&t);
         (self.thread, self.talk) = (at, Some(t));
         new
+    }
+    /// First unhandled request (not answered and not ignored) to keep on screen until acted on.
+    pub fn pending_card(&self) -> Option<&Request> {
+        self.asks.iter().find(|r| !self.done.contains(&r.id) && !self.ignored.contains(&r.id))
+    }
+    /// How many unhandled requests are waiting.
+    pub fn pending_count(&self) -> usize {
+        self.asks.iter().filter(|r| !self.done.contains(&r.id) && !self.ignored.contains(&r.id)).count()
+    }
+    /// Folder/section name for an agent, if known.
+    pub fn section_name(&self, agent: &str) -> Option<&str> {
+        let m = self.meta.as_ref()?;
+        m.section_name(m.section_of(agent)?)
     }
     /// What an agent waits for.
     pub fn asked<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a Request> {
@@ -730,6 +771,9 @@ pub enum Act {
     ChooseTool(Tool),
     KeepSettings,
     LoadSettings,
+    ExportProfile,
+    ImportProfile,
+    UninstallBar,
     Claude(Claude),
     /// Ask for a new version now.
     LookForUpdate,
@@ -1181,6 +1225,8 @@ pub struct State {
     pub installed: bool,
     /// How far the settings were moved from the middle of the screen.
     pub settings_at: (f32, f32),
+    /// Scroll position remembered per Settings page across page switches, tests, monitor hops, and restarts.
+    pub settings_scroll: HashMap<Page, f32>,
 }
 
 /// A screen, as the settings list it.
@@ -1377,6 +1423,7 @@ impl State {
             autostart: false,
             installed: false,
             settings_at: (0.0, 0.0),
+            settings_scroll: HashMap::new(),
         }
     }
     /// Whether things move, or are where they belong at once.
@@ -1721,17 +1768,19 @@ impl State {
     pub fn tells(&self, monitor: isize) -> bool {
         self.told_on.is_none_or(|m| m == monitor)
     }
-    /// The corner of that screen that has a card for the newest notification now.
+    /// The corner of that screen that has a card for the newest notification or persistent agent request now.
     pub fn card(&self, monitor: isize) -> Option<Corner> {
-        let there = self.tells(monitor) && self.toast.as_ref().is_some_and(|t| t.until > Instant::now());
+        let req = self.office.pending_card().is_some();
+        let toast = self.toast.as_ref().is_some_and(|t| t.until > Instant::now());
+        let there = self.tells(monitor) && (req || toast);
         Some(self.corner()).filter(|c| there && *c != Corner::Off)
     }
     /// The corner for the newest notification, or `Off` if the pill has it. A bar without the pill still tells about agents and alarms: nobody
     /// else would. Away from the bar, where the panels open.
     pub fn corner(&self) -> Corner {
-        let agents = self.toast.as_ref().is_some_and(|t| matches!(t.to, To::Crew(_) | To::Thread(_) | To::Alarm(_) | To::Daily(_) | To::Feature(_)));
+        let agents = self.office.pending_card().is_some() || self.toast.as_ref().is_some_and(|t| matches!(t.to, To::Crew(_) | To::Thread(_) | To::Alarm(_) | To::Daily(_) | To::Feature(_)));
         match self.cfg.alerts.card {
-            Corner::Off if agents && self.cfg.bar.zone(Island::Pill).is_none() => {
+            Corner::Off if agents && (self.office.pending_card().is_some() || self.cfg.bar.zone(Island::Pill).is_none()) => {
                 if self.cfg.bar.edge == Edge::Top {
                     Corner::BottomRight
                 } else {
@@ -1875,8 +1924,9 @@ impl State {
         let mut all: Vec<_> = self.agents.iter().flatten().filter(|a| here(a.by) && (a.by == Maker::OpenBot || goes_on(a))).collect();
         all.sort_by_key(|a| match a.phase {
             p if p.waits() => 0,
-            Phase::Working => 1,
-            _ => 2,
+            _ if self.cfg.ai.is_pinned(&a.id) => 1,
+            Phase::Working => 2,
+            _ => 3,
         });
         all
     }

@@ -4,7 +4,7 @@ use crate::ui::Ctx;
 use crate::views::bar;
 use bar_compose::painter::Shared;
 use bar_core::config::{AtRest, Bar, Corner, Edge, Island, Zone};
-use bar_core::layout::{fit_apps, grow, make_room, rows, Item, Placed, Seat};
+use bar_core::layout::{fit_apps, from_part, grow, make_room, rows_and, Item, Placed, Seat};
 use bar_core::{rect, Rect};
 use std::cmp::Ordering;
 
@@ -75,10 +75,13 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         i.w = long(*ctx, Island::Apps);
     }
     let [left, middle, right] = Bar::ZONES.map(|z| items.iter().filter(|i| bar.zone(i.kind) == Some(z)).copied().collect::<Vec<_>>());
-    let mut placed = rows([&left, &middle, &right], width, GAP, margin);
+    let free: Vec<_> = bar.free.iter().map(|f| (f.island, f.at)).collect();
+    let mut placed = rows_and([&left, &middle, &right], &free, width, GAP, margin);
     if let Some((i, s)) = grown {
         // A panel stays over its island. At an end of the bar it opens towards the middle, and next to the pill away from that.
+        // One that was put somewhere by hand grows from there, so at an end of the bar it stays at that end.
         let hold = match bar.zone(i) {
+            _ if bar.freed(i).is_some() => bar.freed(i).unwrap_or(0.5),
             Some(Zone::Left) => 0.0,
             Some(Zone::Right) => 1.0,
             _ if bar.zone(Island::Pill) != Some(Zone::Middle) => 0.5,
@@ -166,6 +169,10 @@ pub fn no_room(st: &State, sh: &Shared, mut ctx: Ctx) -> Vec<Island> {
 pub fn alone(st: &State, ctx: Ctx, len: f32) -> f32 {
     let whole = st.cfg.bar.edge.turn((ctx.w, ctx.h)).0;
     let far = (whole - st.cfg.bar.distance - len).floor();
+    if let Some(part) = st.cfg.bar.freed(Island::Pill) {
+        let at = from_part(part, len, whole, st.cfg.bar.distance);
+        return if mirrored(st) { whole - at - len } else { at }.round();
+    }
     match st.cfg.bar.zone(Island::Pill) {
         Some(Zone::Left) => {
             if mirrored(st) {
@@ -186,11 +193,12 @@ pub fn alone(st: &State, ctx: Ctx, len: f32) -> f32 {
 }
 /// Keep an open panel where it is although its row has become wider or narrower.
 pub fn hold(st: &State, ctx: Ctx, places: &mut Vec<(Island, Rect)>, i: Island, x: f32) {
-    let zone = |k: Island| st.cfg.bar.zone(k);
+    // One that was put somewhere by hand moves without a row.
+    let along = |k: Island| k == i || st.cfg.bar.freed(k).or(st.cfg.bar.freed(i)).is_none() && st.cfg.bar.zone(k) == st.cfg.bar.zone(i);
     // From where the row begins, and back again.
     let from = |x: f32, w: f32| if mirrored(st) { ctx.w - x - w } else { x };
     let Some(dx) = places.iter().find(|p| p.0 == i).map(|p| from(x, p.1.w) - from(p.1.x, p.1.w)).filter(|dx| *dx != 0.0) else { return };
-    let row: Vec<_> = places.iter().map(|(k, r)| Placed { kind: *k, x: from(r.x, r.w) + if zone(*k) == zone(i) { dx } else { 0.0 }, w: r.w }).collect();
+    let row: Vec<_> = places.iter().map(|(k, r)| Placed { kind: *k, x: from(r.x, r.w) + if along(*k) { dx } else { 0.0 }, w: r.w }).collect();
     let Some(panel) = row.iter().find(|p| p.kind == i) else { return };
     let row = make_room(&row, *panel, ctx.w, GAP, st.cfg.bar.distance);
     places.retain_mut(|(k, r)| row.iter().find(|p| p.kind == *k).map(|p| r.x = from(p.x, r.w)).is_some());
@@ -742,5 +750,37 @@ mod tests {
                 assert_eq!(strip(&st) - pill.far(), 4.0, "the windows end just above it");
             }
         }
+    }
+    #[test]
+    fn a_freely_placed_island_stays_where_it_was_put() {
+        let sh = shared();
+        for edge in [Edge::Bottom, Edge::Left] {
+            let (mut ctx, mut st) = screen(1920.0, 1080.0);
+            st.cfg.bar.edge = edge;
+            st.cfg.bar.set_free(Island::Pill, 0.2);
+            let v = islands(&st, &sh, &mut ctx, None);
+            let whole = edge.turn((ctx.w, ctx.h)).0;
+            let pill = edge.seat((ctx.w, ctx.h), v.iter().find(|i| i.0 == Island::Pill).unwrap().1);
+            let want = from_part(0.2, pill.len, whole, st.cfg.bar.distance);
+            assert!((pill.at - want).abs() <= 1.0, "{edge:?}: {pill:?} vs {want}");
+            assert!(v.windows(2).all(|w| apart(w[0].1, w[1].1)), "{edge:?}: {v:?}");
+            assert!((alone(&st, ctx, pill.len) - want).abs() <= 1.0, "{edge:?}");
+        }
+        // A panel grown from a freely placed island at an end stays at that end.
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        for (part, at_end) in [(0.0, false), (1.0, true)] {
+            st.cfg.bar.set_free(Island::Pill, part);
+            let open = islands(&st, &sh, &mut ctx, Some((Island::Pill, (420.0, 360.0))));
+            let r = open.iter().find(|i| i.0 == Island::Pill).unwrap().1;
+            if at_end {
+                assert_eq!(r.x + r.w, ctx.w - st.cfg.bar.distance);
+            } else {
+                assert_eq!(r.x, st.cfg.bar.distance);
+            }
+        }
+        // Mirrored (RTL) bar puts a free pill at 0.0 on the right end.
+        st.rtl = true;
+        st.cfg.bar.set_free(Island::Pill, 0.0);
+        assert_eq!(alone(&st, ctx, 200.0), ctx.w - st.cfg.bar.distance - 200.0);
     }
 }

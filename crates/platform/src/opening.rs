@@ -784,7 +784,7 @@ mod tests {
         };
         let h = w.0 as isize;
         let mut got = vec![];
-        for to in [b, a, b, a] {
+        for to in [b, a, b, a, b, a, b, a] {
             let at = Area::new(147, 140, 686, 443);
             let spot = Spot { screen: to.key.clone(), label: String::new(), room: [to.room.w, to.room.h], scale: to.scale, at, show: Show::Normal, desk: DeskRef::default() };
             let item = Item { id: 7, target: Target::App { id: app.into(), args: String::new() }, name: "Space".into(), spot: Some(spot), mark: String::new(), elevated: false };

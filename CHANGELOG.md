@@ -3,19 +3,30 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Bar: what they will notice, in plain words.
 
-## À venir
+## 0.20.0
 
-Rien de ceci n'est publié. La 0.10.0 reste la version en ligne.
+Rien de ceci n'est en ligne. La 0.10.0 reste la version installée. Chaque nouveauté est éteinte tant qu'on ne l'active pas, dans les Paramètres de Bar.
 
 ### Nouveau
 
-- **Couleur du curseur** (page Apparence) : blanc, noir, ou un code `#rrggbb`. Vide, il suit la couleur de la barre.
-- **Agents épinglés** : une épingle dans le panneau, et un réglage pour ne montrer que ceux-là sur la barre.
-- **Dossiers et canaux** des agents, et le `+` qui ouvre toute la liste.
-- Une demande d'un agent reste affichée dans un coin jusqu'à une réponse ou « Ignorer ».
-- **Profil à partager** (page Confidentialité) : la disposition et le style, sans le nom, les notes, les adresses, les jetons ni les chemins. L'import garde vos données et copie `config.toml` à côté.
+- **Rangement des fenêtres** (Applications et fenêtres) : Spirale, Colonnes, Grille ou Une grande. Glisser une fenêtre sur une autre les échange. Ctrl au lâcher la laisse où on l'a posée. En quittant Bar, les autres fenêtres retrouvent leur place.
+- **Espaces** : un groupe d'applications, de dossiers, de fichiers et de sites se rouvre à sa place. Arrêter coupe l'ouverture. Une application absente est nommée.
+- **Reprise de session** : après une ouverture de Windows, une seule proposition, « Rouvrir des applications ? ». Ne rien faire n'ouvre rien. On la retrouve dans les réglages et par un clic droit sur la barre.
+- **Carnets** (Accueil) : notes sur plusieurs lignes, cases à cocher, corbeille, recherche et export. Les notes rapides peuvent être copiées dedans.
+- **Téléchargements en cours** (Alertes) : la pilule montre ce qui arrive encore. Navigateurs, Steam et qBittorrent. Sans l'option des registres, le nom du fichier n'est pas affiché.
+- **Nouveaux e-mails** (Météo et comptes) : IMAP avec un mot de passe d'application (Gmail, iCloud, Yahoo, ou un autre serveur reconnu par Windows). Huit comptes au plus. Outlook, Hotmail et Proton ne sont pas proposés. Le mot de passe n'est pas écrit en clair.
+- **Commandes écrites** (Démarrer et recherche) : un texte lance un minuteur, une application, le volume, une capture, la météo, un calcul ou une recherche. Éteindre le PC ou vider la corbeille demande une confirmation. Le micro n'est pas utilisé.
+- **Couleur du curseur** (Apparence) : blanc, noir, ou un code `#rrggbb`.
+- **Agents épinglés** : une épingle, et la barre peut ne montrer que ceux-là. Dossiers, canaux, et le `+` pour toute la liste.
+- Une demande d'un agent reste dans un coin jusqu'à une réponse ou « Ignorer ».
+- **Profil à partager** (Confidentialité) : la disposition et le style, sans le nom, les notes, les adresses, les jetons ni les chemins.
 - **Désinstaller** demande si les notes et les caches partent, et si le fichier de réglages reste.
 - Les réglages se font glisser d'un écran à l'autre, et chaque page se rouvre là où elle était.
+
+### Pas dans cette version
+
+- Le téléphone Android.
+- La carte d'appel.
 
 ## 0.10.0
 

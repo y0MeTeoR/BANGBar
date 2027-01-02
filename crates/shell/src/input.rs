@@ -1403,7 +1403,7 @@ impl App {
         }
     }
     pub fn typed(&mut self, c: char) {
-        if self.key_used || c.is_control() || win::held(VK_CONTROL) && !win::held(VK_MENU) {
+        if self.key_used || c.is_control() || shortcut_ctrl(win::held(VK_CONTROL), win::held(VK_MENU)) {
             return;
         }
         if let Some(m) = &self.shown.menu {
@@ -1457,7 +1457,7 @@ impl App {
         if self.composing() {
             return;
         }
-        let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
+        let (ctrl, shift) = (shortcut_ctrl(win::held(VK_CONTROL), win::held(VK_MENU)), win::held(VK_SHIFT));
         if self.shown.panel.is_none() && self.shown.menu.is_none() {
             return;
         }
@@ -2366,6 +2366,10 @@ impl App {
     }
 }
 
+fn shortcut_ctrl(ctrl: bool, alt: bool) -> bool {
+    ctrl && !alt
+}
+
 /// What moving the pointer means for the window that is shown whole.
 #[derive(Debug, PartialEq)]
 enum Peek {
@@ -2615,5 +2619,13 @@ mod tests {
         let three = [1, 2, 3];
         assert_eq!(go(&three, &map, 0, 1.0), Some(2));
         assert_eq!(go(&three, &map, 2, -1.0), Some(0));
+    }
+
+    #[test]
+    fn altgr_is_not_treated_as_ctrl() {
+        assert!(shortcut_ctrl(true, false));
+        assert!(!shortcut_ctrl(true, true), "AltGr arrives as Ctrl+Alt and must not trigger Ctrl+A/C/X/V");
+        assert!(!shortcut_ctrl(false, true));
+        assert!(!shortcut_ctrl(false, false));
     }
 }

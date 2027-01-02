@@ -114,6 +114,12 @@ impl Keeper {
     pub fn new(key: String, salt: String, now: i64) -> Keeper {
         Keeper { key, salt, started: now, ..Default::default() }
     }
+    /// Continues the current Windows logon after Bar has restarted.
+    pub fn resume(current: Session) -> Keeper {
+        let started = current.at.saturating_sub(current.lived);
+        let items = current.items;
+        Keeper { key: current.key, salt: current.salt, started, last: items.clone(), emitted: Some(items), ..Default::default() }
+    }
     pub fn is_frozen(&self) -> bool {
         self.frozen_at.is_some()
     }
@@ -254,6 +260,21 @@ mod tests {
         assert_eq!(next_last(real.clone(), quick).key, "k1");
         let long = Session { key: "k3".into(), at: 5000, lived: 600, items: vec![app_item(3, "c.exe", "m3")], ..Default::default() };
         assert_eq!(next_last(real, long).key, "k3");
+    }
+
+    #[test]
+    fn a_bar_restart_continues_the_same_windows_session_age_and_latest_list() {
+        let current = Session { key: "same-logon".into(), salt: "s".into(), at: 1_200, lived: 300, items: vec![app_item(2, "new.exe", "new")], ..Default::default() };
+        let mut resumed = Keeper::resume(current.clone());
+        assert!(resumed.saw(1_250, current.items.clone()).is_none());
+        let ended = resumed.ending(1_300).unwrap();
+        assert_eq!(ended.lived, 400);
+        assert_eq!(ended.items, current.items);
+
+        let old = Session { key: "old-logon".into(), items: vec![app_item(1, "old.exe", "old")], ..Default::default() };
+        let latest = next_last(old, ended);
+        assert_eq!(latest.key, "same-logon");
+        assert_eq!(latest.items, current.items);
     }
 
     /// Bar starts: what it reads from the disk, and what is there afterwards. `true`: it will offer something.

@@ -231,13 +231,13 @@ impl App {
         let last: Session = store::load_with(&file(SESSION_LAST_FILE), vault::unseal);
         let new_logon = !key.is_empty() && !current.key.is_empty() && current.key != key;
         let cur_salt = current.salt.clone();
-        let (last, due) = at_start(last, current, &key);
+        let (last, due) = at_start(last, current.clone(), &key);
         if new_logon {
             self.session_write(SESSION_LAST_FILE, &last);
         }
         let salt = if !new_logon && !cur_salt.is_empty() { cur_salt } else { opening::random_salt() };
         let svc = &mut self.to.more.session;
-        svc.keeper = Some(Keeper::new(key.clone(), salt.clone(), now));
+        svc.keeper = Some(if !key.is_empty() && current.key == key { Keeper::resume(current) } else { Keeper::new(key.clone(), salt.clone(), now) });
         svc.key = key;
         svc.salt = salt;
         svc.started_at = Some(Instant::now());

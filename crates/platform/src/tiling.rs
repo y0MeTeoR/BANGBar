@@ -379,6 +379,8 @@ struct Engine {
     under_way: HashSet<isize>,
     /// Where somebody else has put a window during the hold. Found there, it has not answered to its cell yet.
     moved_to: HashMap<isize, Area>,
+    /// Sent back to where they were: from where, and what was known of them. Until it has left, a window is not at a place of its own.
+    going_home: HashMap<isize, (Area, SavedWindow)>,
     registered: BTreeMap<u32, Do>,
     taken: Vec<Do>,
     held: bool,
@@ -417,6 +419,7 @@ impl Engine {
             external_moves: HashMap::new(),
             under_way: HashSet::new(),
             moved_to: HashMap::new(),
+            going_home: HashMap::new(),
             registered: BTreeMap::new(),
             taken: vec![],
             held: false,
@@ -685,6 +688,12 @@ impl Engine {
             let Some(rect) = seen(h) else { continue };
             let pid = wins::pid(w);
             let started = started_ms(pid).unwrap_or(0);
+            // There is room for it again before it has left. Its place is still the one it was on its way to.
+            if let Some((_, old)) = self.going_home.remove(&h).filter(|(from, old)| area_close(rect, *from, 8) && (old.pid, old.started) == (pid, started)) {
+                self.before.insert(h, old);
+                dirty = true;
+                continue;
+            }
             let maximized = unsafe { IsZoomed(w).as_bool() };
             let arranged = is_arranged(w);
             self.before.insert(h, SavedWindow { hwnd: h, pid, started, seen: rect, maximized, arranged, last_put: None });
@@ -1031,6 +1040,10 @@ impl Engine {
     fn restore_one_if_saved(&mut self, h: isize, keep_where_user_put: bool) {
         if let Some(entry) = self.before.remove(&h) {
             if !keep_where_user_put && matches_process(&entry) {
+                self.going_home.retain(|h, _| wins::exists(*h));
+                if let Some(from) = seen(h) {
+                    self.going_home.insert(h, (from, entry.clone()));
+                }
                 restore_window(&entry);
             }
             let _ = self.persist_before();

@@ -54,6 +54,7 @@ pub enum AddError {
     Missing(Vec<Input>),
     Wrong(Input),
     NotOffered,
+    Limit,
     Server(Trouble),
 }
 
@@ -158,6 +159,10 @@ pub fn trouble_text(t: Trouble) -> &'static str {
         Trouble::Vault => tr("Windows vault could not protect the password"),
         Trouble::NoCode => tr("Login rejected without a reason"),
     }
+}
+
+fn account_limit_error(existing: usize, editing: bool) -> Option<AddError> {
+    (!editing && existing >= MAX_ACCOUNTS).then_some(AddError::Limit)
 }
 
 impl App {
@@ -414,8 +419,8 @@ impl App {
         }
         if let Some(id) = &self.st.more.mail.add_for {
             acc.id = id.clone();
-        } else if self.st.cfg.mail.accounts.len() >= MAX_ACCOUNTS {
-            self.st.more.mail.add_error = Some(AddError::Server(Trouble::Busy));
+        } else if let Some(why) = account_limit_error(self.st.cfg.mail.accounts.len(), false) {
+            self.st.more.mail.add_error = Some(why);
             self.dirty |= topic::VIEW;
             return;
         } else {
@@ -686,6 +691,13 @@ mod tests {
         let a2 = Account { id: "mail-2".into(), ..Default::default() };
         assert_eq!(next_account_id(&[]), "mail-1");
         assert_eq!(next_account_id(&[a1, a2]), "mail-3");
+    }
+
+    #[test]
+    fn account_limit_is_specific_and_does_not_block_edits() {
+        assert_eq!(account_limit_error(MAX_ACCOUNTS, false), Some(AddError::Limit));
+        assert_eq!(account_limit_error(MAX_ACCOUNTS - 1, false), None);
+        assert_eq!(account_limit_error(MAX_ACCOUNTS, true), None);
     }
 
     #[test]

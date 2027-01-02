@@ -105,6 +105,7 @@ fn form(l: &mut List) {
         Some(AddError::Missing(fields)) => l.alert(&tr("Missing: {}").replace("{}", &fields.iter().map(|f| field_name(*f)).collect::<Vec<_>>().join(", "))),
         Some(AddError::Wrong(f)) => l.alert(&tr("Not valid: {}").replace("{}", field_name(*f))),
         Some(AddError::Server(t)) => l.alert(mail::trouble_text(*t)),
+        Some(AddError::Limit) => l.alert(tr("Maximum of 8 mail accounts already reached. Remove an account before adding another.")),
         None => {}
     }
     let test_label = if m.trying { tr("Testing…") } else { tr("Test and add") };

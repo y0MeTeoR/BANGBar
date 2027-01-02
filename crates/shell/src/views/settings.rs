@@ -146,8 +146,14 @@ impl List<'_, '_, '_> {
             self.ui.text(s, r.inset(4.0, 0.0), 12.5, 600, self.ui.c.dim);
         }
     }
+    /// Rows that make sense only together are not looked through one by one.
+    pub(super) fn together(&mut self, rows: impl FnOnce(&mut Self)) {
+        let find = self.find.take();
+        rows(self);
+        self.find = find;
+    }
     /// Whether this row has to do with what is looked for. Above the first one of a page goes the name of the page.
-    fn wanted(&mut self, title: &str, sub: &str) -> bool {
+    pub(super) fn wanted(&mut self, title: &str, sub: &str) -> bool {
         let Some(f) = &mut self.find else { return true };
         // Those who read about a setting in English find it in every language.
         let texts = [title, sub, f.section].map(|t| [t, english(t).unwrap_or("")]).concat();
@@ -2095,6 +2101,34 @@ mod tests {
     #[test]
     fn programs_are_known_by_their_whole_name() {
         assert_eq!(others(["Hermes Agent", "Cursors", "Codex", "Notes", "Claude Code"].into_iter()), ["Claude", "Codex", "Hermes"]);
+    }
+    #[test]
+    fn the_mail_form_is_whole_when_it_was_found_by_searching() {
+        use crate::features::{Deed, Input};
+        use crate::mail::Do;
+        use crate::ui::tests::{screen, state, Easel};
+        let easel = Easel::new();
+        let (ctx, mut st) = (screen(1080.0), state());
+        let shown = |st: &State| {
+            let out = easel.draw(st, ctx, (600.0, 4000.0), |ui| body(ui, Page::General));
+            let has = |d: Do| out.spots.iter().any(|s| matches!(&s.act, Act::Feature(Deed::Mail(x)) if *x == d));
+            let field = |i: Input| out.spots.iter().any(|s| matches!(s.act, Act::Field(Field::Feature(x)) if x == i));
+            (has(Do::OpenAdd), [field(Input::MailAddress), field(Input::MailPassword), has(Do::TryAdd), has(Do::CloseAdd)])
+        };
+        let look_for = |st: &mut State, s: &str| _ = st.drafts.insert(Field::Find, bar_core::edit::TextBox::new(s));
+        st.cfg.mail.on = true;
+        look_for(&mut st, tr("Add a mail account"));
+        assert_eq!(shown(&st), (true, [false; 4]));
+        st.more.mail.add_open = true;
+        assert_eq!(shown(&st), (false, [true; 4]));
+        // It is not in the way of who looks for something else.
+        look_for(&mut st, "GitHub");
+        assert_eq!(shown(&st), (false, [false; 4]));
+        // The password of an account that was found by its address.
+        st.cfg.mail.accounts = vec![bar_core::mail::Account { id: "1".into(), address: "ann@example.com".into(), ..Default::default() }];
+        st.more.mail.add_for = Some("1".into());
+        look_for(&mut st, "ann@example.com");
+        assert_eq!(shown(&st), (false, [true; 4]));
     }
     #[test]
     fn every_setting_is_on_one_page_or_stays_when_all_start_over() {

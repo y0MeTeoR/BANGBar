@@ -43,6 +43,8 @@ pub fn section(l: &mut List) {
     l.note(tr("IMAP with an app password only. Outlook.com/Hotmail, OAuth and Proton Bridge are not included in this version."));
 
     let accounts = cfg.accounts.clone();
+    // Whoever has found the account or the button by searching gets the form that it opens.
+    let mut found = false;
     for a in &accounts {
         let status = l.ui.st.more.mail.status(&a.id);
         let sub = match status.and_then(|s| s.trouble) {
@@ -52,6 +54,7 @@ pub fn section(l: &mut List) {
                 format!("{} · {}", a.kind.name(), tr("{} unread").replace("{}", &unread.to_string()))
             }
         };
+        found |= l.ui.st.more.mail.add_for.as_ref() == Some(&a.id) && l.wanted(&a.address, &sub);
         if status.and_then(|s| s.trouble).is_some_and(|t| t.auth_failed() || t == Trouble::Vault) {
             l.button(&a.address, &sub, tr("Password…"), act(Do::EditPassword(a.id.clone())));
         } else {
@@ -59,12 +62,18 @@ pub fn section(l: &mut List) {
         }
     }
 
-    let m = &l.ui.st.more.mail;
-    if !m.add_open {
-        l.button(tr("Add a mail account"), tr("Nothing is saved until the connection succeeds"), tr("Add account"), act(Do::OpenAdd));
-        return;
+    let (title, sub) = (tr("Add a mail account"), tr("Nothing is saved until the connection succeeds"));
+    if !l.ui.st.more.mail.add_open {
+        l.button(title, sub, tr("Add account"), act(Do::OpenAdd));
+    } else if found || l.wanted(title, sub) {
+        l.together(form);
+    } else {
+        form(l);
     }
+}
 
+fn form(l: &mut List) {
+    let m = &l.ui.st.more.mail;
     let kind = m.add_kind;
     let kind_items: Vec<(String, bool, Act)> = MailKind::OFFERED.into_iter().map(|k| (k.name().to_string(), k == kind, act(Do::PickKind(k)))).collect();
     l.choose(tr("Provider"), tr("Outlook.com/Hotmail and Proton are not offered here"), &kind_items);

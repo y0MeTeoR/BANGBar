@@ -204,7 +204,7 @@ fn draw_draft(ui: &mut Ui, a: &mut Rect, rows: &[DraftRow]) {
         ui.plate(r, 11.0, c.card);
         r = r.inset(10.0, 0.0);
         let chk = r.cut_left(28.0).center(24.0, 24.0);
-        ui.icon_button(chk, if row.checked { g::CHECK } else { g::ADD }, &row.item.name, Act::Feature(Deed::Spaces(Do::ToggleDraft(i))));
+        ui.icon_button(chk, if row.checked { g::CHECK } else { g::ADD }, &row.item.name, Act::Feature(Deed::Spaces(Do::ToggleDraft(i)))).role = Role::Toggle(row.checked);
         r.cut_left(6.0);
         if let Some((ref doc_name, _)) = row.suggested_doc {
             let lbl = tr("Use file");
@@ -432,4 +432,22 @@ pub fn sample(st: &mut State, name: &str) -> Option<What> {
     }
     let _ = Rc::new(());
     Some(What::Feature(Panel::Spaces))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::tests::{screen, state, Easel};
+    #[test]
+    fn a_screen_reader_hears_which_windows_are_chosen() {
+        let easel = Easel::new();
+        let (ctx, mut st) = (screen(1080.0), state());
+        sample(&mut st, "spaces-draft");
+        let roles = |st: &State, body: fn(&mut Ui), mine: fn(&Act) -> bool| easel.draw(st, ctx, (500.0, 900.0), body).spots.into_iter().filter(|s| mine(&s.act)).map(|s| s.role).collect::<Vec<_>>();
+        assert_eq!(roles(&st, body, |a| matches!(a, Act::Feature(Deed::Spaces(Do::ToggleDraft(_))))), [Role::Toggle(true), Role::Toggle(true), Role::Toggle(false)]);
+        // The list of the last session has the same boxes.
+        crate::views::session::sample(&mut st, "resume");
+        let resume = roles(&st, crate::views::session::body, |a| matches!(a, Act::Feature(Deed::Session(crate::session::Do::Toggle(_)))));
+        assert_eq!(resume, [Role::Toggle(true), Role::Toggle(true), Role::Toggle(true), Role::Toggle(false)]);
+    }
 }

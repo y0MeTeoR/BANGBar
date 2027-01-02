@@ -84,7 +84,7 @@ pub fn body(ui: &mut Ui) {
         ui.plate(r, 11.0, c.card);
         r = r.inset(10.0, 0.0);
         let chk = r.cut_left(28.0).center(24.0, 24.0);
-        ui.icon_button(chk, if *checked { g::CHECK } else { g::ADD }, &it.name, Act::Feature(Deed::Session(Do::Toggle(i))));
+        ui.icon_button(chk, if *checked { g::CHECK } else { g::ADD }, &it.name, Act::Feature(Deed::Session(Do::Toggle(i)))).role = Role::Toggle(*checked);
         r.cut_left(6.0);
         if matches!(it.target, Target::App { .. } | Target::Profile { .. }) {
             let never_lbl = tr("Never");

@@ -32,6 +32,7 @@ character|characters = {} 文字
 day|days = {} 日
 account with limits|accounts with limits = 利用枠のあるアカウント {} 件
 reset left to use|resets left to use = リセットあと {} 回
+pinned agent|pinned agents = pinned agent
 Windows did not allow it = Windows に拒否されました
 Copied = コピーしました
 That did not work = うまくいきませんでした

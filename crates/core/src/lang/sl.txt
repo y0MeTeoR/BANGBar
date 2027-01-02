@@ -35,6 +35,7 @@ character|characters = znak|znaka|znaki|znakov
 day|days = dan|dneva|dnevi|dni
 account with limits|accounts with limits = račun z omejitvami|računa z omejitvami|računi z omejitvami|računov z omejitvami
 reset left to use|resets left to use = preostala ponastavitev|preostali ponastavitvi|preostale ponastavitve|preostalih ponastavitev
+pinned agent|pinned agents = pinned agent|pinned agents|pinned agents|pinned agents
 Windows did not allow it = Windows tega ni dovolil
 Copied = Kopirano
 That did not work = Ni uspelo

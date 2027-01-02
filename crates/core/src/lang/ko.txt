@@ -31,6 +31,7 @@ character|characters = {}자
 day|days = {}일
 account with limits|accounts with limits = 사용 한도가 있는 계정 {}개
 reset left to use|resets left to use = 남은 초기화 {}회
+pinned agent|pinned agents = pinned agent
 Windows did not allow it = Windows에서 허용하지 않았습니다
 Copied = 복사했습니다
 That did not work = 작업을 완료하지 못했습니다

@@ -36,6 +36,7 @@ character|characters = знак|знака
 day|days = ден|дни
 account with limits|accounts with limits = акаунт с лимити|акаунта с лимити
 reset left to use|resets left to use = оставащо нулиране|оставащи нулирания
+pinned agent|pinned agents = pinned agent|pinned agents
 Windows did not allow it = Windows не позволи това
 Copied = Копирано
 That did not work = Не се получи

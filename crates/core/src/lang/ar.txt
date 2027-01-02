@@ -38,6 +38,7 @@ character|characters = لا أحرف|حرف واحد|حرفان|{} أحرف|{} �
 day|days = لا أيام|يوم واحد|يومان|{} أيام|{} يومًا|{} يوم
 account with limits|accounts with limits = لا حسابات محدودة|حساب بحدود|حسابان بحدود|{} حسابات بحدود|{} حسابًا بحدود|{} حساب بحدود
 reset left to use|resets left to use = لا تجديدات متبقية|تجديد واحد متبقٍ|تجديدان متبقيان|{} تجديدات متبقية|{} تجديدًا متبقيًا|{} تجديد متبقٍ
+pinned agent|pinned agents = pinned agent|pinned agents|pinned agents|pinned agents|pinned agents|pinned agents
 Windows did not allow it = لم يسمح Windows بذلك
 Copied = تم النسخ
 That did not work = تعذّر إتمام العملية

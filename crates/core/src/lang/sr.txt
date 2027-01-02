@@ -36,6 +36,7 @@ character|characters = znak|znaka|znakova
 day|days = dan|dana|dana
 account with limits|accounts with limits = nalog sa ograničenjima|naloga sa ograničenjima|naloga sa ograničenjima
 reset left to use|resets left to use = preostalo resetovanje|preostala resetovanja|preostalih resetovanja
+pinned agent|pinned agents = pinned agent|pinned agents|pinned agents
 Windows did not allow it = Windows to nije dozvolio
 Copied = Kopirano
 That did not work = Nije uspelo

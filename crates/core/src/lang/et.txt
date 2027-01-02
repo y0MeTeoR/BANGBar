@@ -33,6 +33,7 @@ character|characters = märk|märki
 day|days = päev|päeva
 account with limits|accounts with limits = limiitidega konto|limiitidega kontot
 reset left to use|resets left to use = lähtestus alles|lähtestust alles
+pinned agent|pinned agents = pinned agent|pinned agents
 Windows did not allow it = Windows ei lubanud seda
 Copied = Kopeeritud
 That did not work = See ei õnnestunud

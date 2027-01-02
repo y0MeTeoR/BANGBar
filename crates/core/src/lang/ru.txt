@@ -30,6 +30,7 @@ character|characters = символ|символа|символов
 day|days = день|дня|дней
 account with limits|accounts with limits = аккаунт с лимитами|аккаунта с лимитами|аккаунтов с лимитами
 reset left to use|resets left to use = сброс в запасе|сброса в запасе|сбросов в запасе
+pinned agent|pinned agents = pinned agent|pinned agents|pinned agents
 Windows did not allow it = Windows не разрешила это действие
 Copied = Скопировано
 That did not work = Не удалось выполнить действие

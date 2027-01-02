@@ -29,6 +29,7 @@ character|characters = znak|znaky|znaků
 day|days = den|dny|dní
 account with limits|accounts with limits = účet s limity|účty s limity|účtů s limity
 reset left to use|resets left to use = reset k využití|resety k využití|resetů k využití
+pinned agent|pinned agents = pinned agent|pinned agents|pinned agents
 Windows did not allow it = Windows to nepovolil
 Copied = Zkopírováno
 That did not work = Nepodařilo se to

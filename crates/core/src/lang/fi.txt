@@ -34,6 +34,7 @@ character|characters = merkki|merkkiä
 day|days = päivä|päivää
 account with limits|accounts with limits = tili, jolla on rajoja|tiliä, joilla on rajoja
 reset left to use|resets left to use = nollaus jäljellä|nollausta jäljellä
+pinned agent|pinned agents = pinned agent|pinned agents
 Windows did not allow it = Windows ei sallinut sitä
 Copied = Kopioitu
 That did not work = Se ei onnistunut

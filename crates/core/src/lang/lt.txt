@@ -35,6 +35,7 @@ character|characters = simbolis|simboliai|simbolių
 day|days = diena|dienos|dienų
 account with limits|accounts with limits = paskyra su limitais|paskyros su limitais|paskyrų su limitais
 reset left to use|resets left to use = likęs atstatymas|likę atstatymai|likusių atstatymų
+pinned agent|pinned agents = pinned agent|pinned agents|pinned agents
 Windows did not allow it = „Windows“ to neleido
 Copied = Nukopijuota
 That did not work = Nepavyko

@@ -34,6 +34,7 @@ character|characters = tegn|tegn
 day|days = dag|dager
 account with limits|accounts with limits = konto med grenser|kontoer med grenser
 reset left to use|resets left to use = tilbakestilling igjen|tilbakestillinger igjen
+pinned agent|pinned agents = pinned agent|pinned agents
 Windows did not allow it = Windows tillot det ikke
 Copied = Kopiert
 That did not work = Det gikk ikke

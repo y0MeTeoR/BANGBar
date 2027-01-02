@@ -34,6 +34,7 @@ character|characters = таңба
 day|days = күн
 account with limits|accounts with limits = лимиті бар аккаунт
 reset left to use|resets left to use = қалпына келтіру қалды
+pinned agent|pinned agents = pinned agent
 Windows did not allow it = Windows бұған рұқсат бермеді
 Copied = Көшірілді
 That did not work = Орындалмады

@@ -34,6 +34,7 @@ character|characters = teken|tekens
 day|days = dag|dagen
 account with limits|accounts with limits = account met limieten|accounts met limieten
 reset left to use|resets left to use = reset over|resets over
+pinned agent|pinned agents = pinned agent|pinned agents
 Windows did not allow it = Windows stond dit niet toe
 Copied = Gekopieerd
 That did not work = Dat is niet gelukt

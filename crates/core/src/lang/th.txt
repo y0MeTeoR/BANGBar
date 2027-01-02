@@ -34,6 +34,7 @@ character|characters = อักขระ
 day|days = วัน
 account with limits|accounts with limits = บัญชีที่มีโควตา
 reset left to use|resets left to use = ครั้งที่ยังรีเซ็ตได้
+pinned agent|pinned agents = pinned agent
 Windows did not allow it = Windows ไม่อนุญาตให้ดำเนินการนี้
 Copied = คัดลอกแล้ว
 That did not work = ไม่สำเร็จ

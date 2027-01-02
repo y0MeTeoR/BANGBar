@@ -33,6 +33,7 @@ character|characters = χαρακτήρας|χαρακτήρες
 day|days = ημέρα|ημέρες
 account with limits|accounts with limits = λογαριασμός με όρια|λογαριασμοί με όρια
 reset left to use|resets left to use = διαθέσιμη επαναφορά|διαθέσιμες επαναφορές
+pinned agent|pinned agents = pinned agent|pinned agents
 Windows did not allow it = Τα Windows δεν το επέτρεψαν
 Copied = Αντιγράφηκε
 That did not work = Δεν πέτυχε

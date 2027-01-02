@@ -31,6 +31,7 @@ character|characters = caracter|caractere|de caractere
 day|days = zi|zile|de zile
 account with limits|accounts with limits = cont cu limite|conturi cu limite|de conturi cu limite
 reset left to use|resets left to use = resetare rămasă|resetări rămase|de resetări rămase
+pinned agent|pinned agents = pinned agent|pinned agents|pinned agents
 Windows did not allow it = Windows nu a permis acest lucru
 Copied = Copiat
 That did not work = Nu a funcționat

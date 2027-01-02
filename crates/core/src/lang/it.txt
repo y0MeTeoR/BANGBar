@@ -28,6 +28,7 @@ character|characters = carattere|caratteri
 day|days = giorno|giorni
 account with limits|accounts with limits = account con limiti|account con limiti
 reset left to use|resets left to use = ripristino disponibile|ripristini disponibili
+pinned agent|pinned agents = pinned agent|pinned agents
 Windows did not allow it = Windows non ha consentito questa azione
 Copied = Copiato
 That did not work = Operazione non riuscita

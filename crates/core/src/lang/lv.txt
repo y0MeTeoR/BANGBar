@@ -35,6 +35,7 @@ character|characters = rakstzīme|rakstzīmes
 day|days = diena|dienas
 account with limits|accounts with limits = konts ar limitiem|konti ar limitiem
 reset left to use|resets left to use = atiestatīšana atlikusi|atiestatīšanas atlikušas
+pinned agent|pinned agents = pinned agent|pinned agents
 Windows did not allow it = Windows to neatļāva
 Copied = Nokopēts
 That did not work = Tas neizdevās

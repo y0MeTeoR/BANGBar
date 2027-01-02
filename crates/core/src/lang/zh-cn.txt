@@ -32,6 +32,7 @@ character|characters = {} 个字符
 day|days = {} 天
 account with limits|accounts with limits = {} 个有额度限制的账户
 reset left to use|resets left to use = {} 次重置可用
+pinned agent|pinned agents = pinned agent
 Windows did not allow it = Windows 拒绝了此操作
 Copied = 已复制
 That did not work = 操作失败

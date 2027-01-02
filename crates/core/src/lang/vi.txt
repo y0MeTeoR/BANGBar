@@ -34,6 +34,7 @@ character|characters = ký tự
 day|days = ngày
 account with limits|accounts with limits = tài khoản có giới hạn
 reset left to use|resets left to use = lần đặt lại còn dùng được
+pinned agent|pinned agents = pinned agent
 Windows did not allow it = Windows không cho phép
 Copied = Đã sao chép
 That did not work = Thao tác không thành công

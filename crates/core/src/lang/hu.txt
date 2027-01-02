@@ -30,6 +30,7 @@ character|characters = karakter
 day|days = nap
 account with limits|accounts with limits = fiók korlátokkal
 reset left to use|resets left to use = felhasználható visszaállítás
+pinned agent|pinned agents = pinned agent
 Windows did not allow it = A Windows nem engedélyezte
 Copied = Másolva
 That did not work = Ez nem sikerült

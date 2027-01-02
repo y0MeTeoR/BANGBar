@@ -33,6 +33,7 @@ character|characters = tecken|tecken
 day|days = dag|dagar
 account with limits|accounts with limits = konto med gränser|konton med gränser
 reset left to use|resets left to use = återställning kvar|återställningar kvar
+pinned agent|pinned agents = pinned agent|pinned agents
 Windows did not allow it = Windows tillät det inte
 Copied = Kopierat
 That did not work = Det gick inte

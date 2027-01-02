@@ -29,6 +29,7 @@ character|characters = अक्षर|अक्षर
 day|days = दिन|दिन
 account with limits|accounts with limits = सीमा वाला खाता|सीमा वाले खाते
 reset left to use|resets left to use = रीसेट बाकी|रीसेट बाकी
+pinned agent|pinned agents = pinned agent|pinned agents
 Windows did not allow it = Windows ने इसकी अनुमति नहीं दी
 Copied = कॉपी हो गया
 That did not work = यह नहीं हो पाया

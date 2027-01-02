@@ -33,6 +33,7 @@ character|characters = karakter
 day|days = gün
 account with limits|accounts with limits = limitli hesap
 reset left to use|resets left to use = kullanılabilir sıfırlama
+pinned agent|pinned agents = pinned agent
 Windows did not allow it = Windows buna izin vermedi
 Copied = Kopyalandı
 That did not work = Başarısız oldu

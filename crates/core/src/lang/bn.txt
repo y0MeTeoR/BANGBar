@@ -32,6 +32,7 @@ character|characters = অক্ষর
 day|days = দিন
 account with limits|accounts with limits = লিমিটসহ অ্যাকাউন্ট
 reset left to use|resets left to use = রিসেট বাকি
+pinned agent|pinned agents = pinned agent
 Windows did not allow it = Windows এটা করতে দেয়নি
 Copied = কপি হয়েছে
 That did not work = কাজটা হয়নি

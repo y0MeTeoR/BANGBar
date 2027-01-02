@@ -33,6 +33,7 @@ character|characters = caractere|caracteres
 day|days = dia|dias
 account with limits|accounts with limits = conta com limites|contas com limites
 reset left to use|resets left to use = renovação disponível|renovações disponíveis
+pinned agent|pinned agents = pinned agent|pinned agents
 Windows did not allow it = O Windows não permitiu
 Copied = Copiado
 That did not work = Não deu certo

@@ -34,6 +34,7 @@ character|characters = символ|символи|символів
 day|days = день|дні|днів
 account with limits|accounts with limits = обліковий запис із лімітами|облікові записи з лімітами|облікових записів із лімітами
 reset left to use|resets left to use = скидання в запасі|скидання в запасі|скидань у запасі
+pinned agent|pinned agents = pinned agent|pinned agents|pinned agents
 Windows did not allow it = Windows не дозволила цю дію
 Copied = Скопійовано
 That did not work = Не вдалося виконати дію

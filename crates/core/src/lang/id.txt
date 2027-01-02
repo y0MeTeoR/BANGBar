@@ -32,6 +32,7 @@ character|characters = karakter
 day|days = hari
 account with limits|accounts with limits = akun dengan batas
 reset left to use|resets left to use = reset tersisa
+pinned agent|pinned agents = pinned agent
 Windows did not allow it = Windows tidak mengizinkannya
 Copied = Disalin
 That did not work = Tidak berhasil

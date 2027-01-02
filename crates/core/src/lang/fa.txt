@@ -38,6 +38,7 @@ character|characters = نویسه
 day|days = روز
 account with limits|accounts with limits = حساب دارای سهمیه
 reset left to use|resets left to use = بازنشانی باقی‌مانده
+pinned agent|pinned agents = pinned agent
 Windows did not allow it = ویندوز اجازه نداد
 Copied = کپی شد
 That did not work = انجام نشد

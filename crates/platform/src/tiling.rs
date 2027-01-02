@@ -2025,16 +2025,26 @@ mod tests {
         assert_eq!(after, before);
     }
 
-    /// drag601: after SWAP RIGHT the pointer is let go at (-960, 871), the centre of the middle column.
+    /// drag601: after SWAP RIGHT the pointer is let go in the middle column.
     /// The cached rectangles are still the ones from before that swap. The windows on screen are not.
+    /// The columns sit in the primary work area. A runner with one small screen cannot host the
+    /// original left-monitor coordinates, and Windows then clamps the height.
     #[test]
     fn let_go_at_the_left_screen_point_swaps_despite_stale_rects() {
         unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             unsafe { DefWindowProcW(h, m, w, l) }
         }
         unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-        let point = (-960, 871);
-        let (alpha_live, beta_live, gamma_live) = (Area::new(-637, 368, 629, 1006), Area::new(-1274, 368, 629, 1006), Area::new(-1912, 368, 630, 1006));
+        let home = screens().into_iter().find(|s| s.primary).expect("a primary screen");
+        let room = home.room;
+        let edge = 8;
+        assert!(room.w >= 240 * 3 + edge * 4 && room.h >= 160 + edge * 2, "the screen is too small for three columns: {room:?}");
+        let col_w = (room.w - edge * 4) / 3;
+        let col_h = room.h - edge * 2;
+        let col = |i: i32| Area::new(room.x + edge + i * (col_w + edge), room.y + edge, col_w, col_h);
+        // Live, after the swap: the dragged window is the right column, the pointer is in the middle one.
+        let (gamma_live, beta_live, alpha_live) = (col(0), col(1), col(2));
+        let point = (beta_live.x + beta_live.w / 2, beta_live.y + beta_live.h / 2);
         let (alpha_stale, beta_stale, gamma_stale) = (beta_live, alpha_live, gamma_live);
         assert!(beta_live.holds(point.0, point.1) && !alpha_live.holds(point.0, point.1), "the recorded point is the middle column");
         assert!(alpha_stale.holds(point.0, point.1) && !beta_stale.holds(point.0, point.1), "before the swap that column was the dragged window");
@@ -2075,7 +2085,7 @@ mod tests {
                 id: ids[i],
                 app: format!("qa{i}.exe"),
                 desk: "default".into(),
-                screen: "left".into(),
+                screen: home.key.clone(),
                 at,
                 put_by: PutBy::Us,
                 owned: false,
@@ -2096,7 +2106,7 @@ mod tests {
         let dir = std::env::temp_dir();
         eng.before_path = dir.join(format!("bar-tiling-left-before-{}.json", std::process::id()));
         eng.layouts_path = dir.join(format!("bar-tiling-left-layouts-{}.json", std::process::id()));
-        eng.scr_list = vec![Screen { id: 2, key: "left".into(), label: "left".into(), room: Area::new(-1920, 360, 1920, 1022), scale: 1.0, primary: false }];
+        eng.scr_list = vec![home];
         eng.board.sync(&facts, |_| false, 0, &eng.scr_list, &eng.cfg);
         let rank = |eng: &Engine| eng.board.places_on_desk(&eng.scr_list, "default", &eng.cfg).into_iter().map(|p| p.0).collect::<Vec<_>>();
         assert_eq!(rank(&eng), ids, "rank before the drop");

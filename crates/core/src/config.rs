@@ -1322,6 +1322,10 @@ pub struct Ai {
     pub without: Vec<String>,
     /// On the bar only the agents that work or wait.
     pub busy: bool,
+    /// Agents pinned by the user to appear first on the island and in the panel.
+    pub pinned: Vec<String>,
+    /// On the bar only the pinned agents are shown.
+    pub only_pinned: bool,
     /// By account. For the others see `usage::seats`.
     pub accounts: BTreeMap<String, Showing>,
 }
@@ -1622,6 +1626,8 @@ impl Default for Ai {
             warn: true,
             without: vec![],
             busy: false,
+            pinned: vec![],
+            only_pinned: false,
             accounts: BTreeMap::new(),
         }
     }
@@ -1630,6 +1636,18 @@ impl Ai {
     /// Whether the agents of this program are among those of the island.
     pub fn with(&self, by: Maker) -> bool {
         !self.without.iter().any(|n| n == by.name())
+    }
+    /// Whether this agent was pinned by the user.
+    pub fn is_pinned(&self, id: &str) -> bool {
+        self.pinned.iter().any(|x| x == id)
+    }
+    /// Pin or unpin an agent.
+    pub fn toggle_pin(&mut self, id: &str) {
+        if self.is_pinned(id) {
+            self.pinned.retain(|x| x != id);
+        } else if !id.is_empty() {
+            self.pinned.push(id.to_string());
+        }
     }
     pub fn toggle(&mut self, by: Maker) {
         if self.with(by) {

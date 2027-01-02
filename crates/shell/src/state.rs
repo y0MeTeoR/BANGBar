@@ -135,7 +135,7 @@ pub enum Menu {
     End(os::stats::Process),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Page {
     /// Kept so an open page from an older session still has a name. The nav no longer shows it.
     #[allow(dead_code)]
@@ -251,6 +251,8 @@ pub enum Deed {
     Thread(String),
     /// Show all of them, or no longer.
     Threads,
+    /// Pin or unpin this agent on the bar and in the panel.
+    Pin(String),
     /// One of the answers that it offers.
     Take {
         request: String,
@@ -1059,6 +1061,8 @@ pub struct State {
     pub installed: bool,
     /// How far the settings were moved from the middle of the screen.
     pub settings_at: (f32, f32),
+    /// Scroll position remembered per Settings page across page switches, tests, monitor hops, and restarts.
+    pub settings_scroll: HashMap<Page, f32>,
 }
 
 /// A screen, as the settings list it.
@@ -1246,6 +1250,7 @@ impl State {
             autostart: false,
             installed: false,
             settings_at: (0.0, 0.0),
+            settings_scroll: HashMap::new(),
         }
     }
     /// Whether things move, or are where they belong at once.
@@ -1738,8 +1743,9 @@ impl State {
         let mut all: Vec<_> = self.agents.iter().flatten().filter(|a| here(a.by) && (a.by == Maker::OpenBot || goes_on(a))).collect();
         all.sort_by_key(|a| match a.phase {
             p if p.waits() => 0,
-            Phase::Working => 1,
-            _ => 2,
+            _ if self.cfg.ai.is_pinned(&a.id) => 1,
+            Phase::Working => 2,
+            _ => 3,
         });
         all
     }

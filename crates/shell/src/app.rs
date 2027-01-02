@@ -2367,7 +2367,19 @@ impl App {
         // The screens may still be waking up.
         self.after(Tick::Display, 2000);
     }
+    /// Save the active Settings page scroll position so switching pages, testing, moving monitors, or restarting restores it.
+    pub fn save_settings_scroll(&mut self) {
+        let Some(Panel { what: What::Settings(p), monitor, .. }) = self.shown.panel.as_ref() else { return };
+        if crate::views::settings::finding(&self.st) {
+            return;
+        }
+        let (page, mon) = (*p, *monitor);
+        if let Some(y) = self.screen(mon).and_then(|s| s.surface(Slot::Sheet)).and_then(|s| s.page.body_scroll()) {
+            self.st.settings_scroll.insert(page, y);
+        }
+    }
     pub fn start_over(&mut self) {
+        self.save_settings_scroll();
         self.end_peek();
         (self.shown, self.hover, self.edge, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None, None);
         self.st.keys = None;
@@ -2970,6 +2982,7 @@ impl App {
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
+        self.save_settings_scroll();
         if let Some(Panel { what: What::Settings(p), monitor: m, .. }) = &self.shown.panel {
             if !matches!(what, What::Settings(_)) {
                 self.pinned_settings = Some((*p, *m));
@@ -3153,6 +3166,7 @@ impl App {
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
+        self.save_settings_scroll();
         let Some(p) = self.shown.panel.take() else { return };
         self.cover();
         match p.what {

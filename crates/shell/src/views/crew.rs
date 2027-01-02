@@ -33,7 +33,10 @@ pub const MOST: usize = 5;
 /// Those on the bar.
 pub fn on_bar(st: &State) -> Vec<&Agent> {
     let mut all = st.crew();
-    all.retain(|a| !st.cfg.ai.busy || a.phase.waits() || a.phase == Phase::Working);
+    all.retain(|a| {
+        (!st.cfg.ai.only_pinned || st.cfg.ai.is_pinned(&a.id))
+            && (!st.cfg.ai.busy || a.phase.waits() || a.phase == Phase::Working)
+    });
     all
 }
 
@@ -420,6 +423,9 @@ fn row(ui: &mut Ui, a: &mut Rect, whole: bool) {
         }
         let size = (cell.w - 6.0).min(42.0);
         face(ui, x, cell.center(size, size), false);
+        if st.cfg.ai.is_pinned(&x.id) {
+            ui.p.circle(cell.right() - 7.0, cell.y + 7.0, 3.5, c.accent);
+        }
         let says = status(x, now);
         let s = ui.spot(cell, &x.title, 14.0, Act::Crew(Deed::Visit(x.id.clone())));
         (s.role, s.detail, s.tip) = (if whole { Role::Radio(on) } else { Role::Button }, says.clone(), Some(bar_core::i18n::pair(&x.title, says)));
@@ -431,6 +437,10 @@ fn row(ui: &mut Ui, a: &mut Rect, whole: bool) {
     let mut l = a.cut_top(LINE);
     l.cut_top(4.0);
     ui.icon_button(l.cut_right(24.0), g::WINDOW, &tr("Open {}").replace("{}", program(st, one)), Act::Agent(one.id.clone()));
+    l.cut_right(4.0);
+    let pinned = st.cfg.ai.is_pinned(&one.id);
+    let pin_label = if pinned { tr("Unpin from island") } else { tr("Pin to island") };
+    ui.icon_button(l.cut_right(24.0), if pinned { g::UNPIN } else { g::PIN }, pin_label, Act::Crew(Deed::Pin(one.id.clone())));
     l.cut_right(6.0);
     let says = match one.project.as_str() {
         // Its name is right below.
@@ -721,6 +731,25 @@ mod tests {
         assert!(st.crew().is_empty());
         st.cfg.ai.toggle(Maker::OpenBot);
         assert_eq!(st.crew().len(), 4);
+    }
+    #[test]
+    fn pinned_agents_come_right_after_waiting_and_can_filter_the_bar() {
+        let mut st = state();
+        st.agents = Some(vec![
+            agent("idle1", Phase::Idle, Maker::OpenBot),
+            agent("works", Phase::Working, Maker::OpenBot),
+            agent("asks", Phase::Question, Maker::OpenBot),
+            agent("idle2", Phase::Idle, Maker::OpenBot),
+        ]);
+        st.cfg.ai.toggle_pin("idle2");
+        assert!(st.cfg.ai.is_pinned("idle2"));
+        let names = |v: Vec<&Agent>| v.iter().map(|a| a.title.clone()).collect::<Vec<_>>().join(" ");
+        assert_eq!(names(st.crew()), "asks idle2 works idle1");
+        st.cfg.ai.only_pinned = true;
+        assert_eq!(names(on_bar(&st)), "idle2");
+        st.cfg.ai.toggle_pin("idle2");
+        assert!(!st.cfg.ai.is_pinned("idle2"));
+        assert!(on_bar(&st).is_empty());
     }
     #[test]
     fn it_says_how_long() {

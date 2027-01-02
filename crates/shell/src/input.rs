@@ -290,9 +290,36 @@ impl App {
             Grab::Island(i, grip) => self.drag_island(n, *i, at - grip),
             Grab::Window | Grab::Beside => {}
             Grab::Tray => self.drag_tray(),
-            Grab::Sheet(from, was) => {
-                let by = (was.0 + x - from.0, was.1 + y - from.1);
-                self.st.settings_at = self.screens[n].move_settings(&self.st, self.motion, by);
+            Grab::Sheet(grab, sz) => {
+                let (grab, sz) = (*grab, *sz);
+                let (sx, sy) = self.last;
+                let target = self
+                    .screens
+                    .iter()
+                    .position(|s| (s.m.x..s.m.x + s.m.w).contains(&sx) && (s.m.y..s.m.y + s.m.h).contains(&sy))
+                    .unwrap_or(n);
+                let (lx, ly) = self.screens[target].desktop_point(sx, sy);
+                let m = crate::layout::middle(self.screens[target].ctx, sz);
+                let by = (lx - grab.0 - m.x, ly - grab.1 - m.y);
+                let target_id = self.screens[target].m.id;
+                let moved = self
+                    .shown
+                    .panel
+                    .as_ref()
+                    .is_some_and(|p| matches!(p.what, What::Settings(_)) && p.monitor != target_id);
+                if moved {
+                    self.save_settings_scroll();
+                    if let Some(p) = self.shown.panel.as_mut() {
+                        p.monitor = target_id;
+                    }
+                    self.st.monitor = target_id;
+                    self.st.settings_at = crate::layout::aside(self.screens[target].ctx, sz, by).1;
+                    self.dirty |= topic::VIEW;
+                } else if self.screens[target].surface(Slot::Sheet).is_some() {
+                    self.st.settings_at = self.screens[target].move_settings(&self.st, self.motion, by);
+                } else {
+                    self.st.settings_at = crate::layout::aside(self.screens[target].ctx, sz, by).1;
+                }
             }
         }
     }
@@ -444,7 +471,7 @@ impl App {
             if std::mem::replace(&mut self.st.pointed, over) != over {
                 self.dirty |= topic::VIEW;
             }
-            let chosen = over.filter(|_| !self.st.cfg.switcher.by_click);
+            let chosen = over.filter(|_| !self.st.cfg.switcher.by_click && self.st.cfg.switcher.style != bar_core::config::SwitcherStyle::Carousel);
             if let Some(i) = self.st.switch.iter().position(|x| Some(*x) == chosen).filter(|i| *i != self.st.selected) {
                 self.st.selected = i;
                 self.dirty |= topic::VIEW;
@@ -710,7 +737,8 @@ impl App {
                     self.keep_open(h);
                 }
                 win::capture(Some(h));
-                self.grab = Grab::Sheet((x, y), self.st.settings_at);
+                let grab = self.screens[n].surface(Slot::Sheet).map_or(((0.0, 0.0), (0.0, 0.0)), |s| ((x - s.rect.x, y - s.rect.y), (s.rect.w, s.rect.h)));
+                self.grab = Grab::Sheet(grab.0, grab.1);
                 return;
             }
             // On an empty part of an island the right button is about that island.
@@ -911,7 +939,16 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Tray => self.drop_tray(true),
-            Grab::Text(..) | Grab::Sheet(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside => {}
+            Grab::Sheet(..) => {
+                if let Some(Panel { what: What::Settings(_), monitor, .. }) = self.shown.panel.as_ref() {
+                    if let Some(h) = self.screen(*monitor).map(|s| s.input) {
+                        if wins::foreground() != h {
+                            win::focus(h);
+                        }
+                    }
+                }
+            }
+            Grab::Text(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside => {}
         }
     }
 
@@ -1103,6 +1140,9 @@ impl App {
             let what = s.what.clone();
             s.page.drag(cx, &what, y - s.rect.y)
         });
+        if slot == Slot::Sheet {
+            self.save_settings_scroll();
+        }
         self.rests();
     }
     /// A list was moved, and nothing else has changed.
@@ -1181,6 +1221,9 @@ impl App {
             let (what, at) = (s.what.clone(), s.local(x, y));
             s.page.scroll(cx, &what, at, turn)
         });
+        if slot == Slot::Sheet {
+            self.save_settings_scroll();
+        }
         self.rests();
         self.hover = None;
         if matches!(self.grab, Grab::Start { .. }) {

@@ -219,7 +219,8 @@ pub fn draw(ui: &mut Ui) {
                 }
                 let s = ui.spot(r, &win.title, 18.0, Act::Window(hwnd));
                 s.role = Role::Radio(on);
-                s.glow = st.cfg.switcher.by_click.then_some(18.0);
+                // Side cards shift under the pointer when selected, so hover highlights instead of rotating.
+                s.glow = (st.cfg.switcher.by_click || !on).then_some(18.0);
                 let mut t = rect(r.x + 12.0, r.y + 6.0, r.w - 18.0, 24.0);
                 ui.picture(&IconRef::App(id.clone()), t.cut_left(20.0).center(18.0, 18.0));
                 t.cut_left(8.0);

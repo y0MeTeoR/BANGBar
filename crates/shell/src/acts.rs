@@ -513,6 +513,9 @@ impl App {
                     self.act(Act::Open(What::Widget(Island::Agents)), at);
                 }
             }
+            Act::Crew(Deed::Pin(id)) => {
+                self.set(|c| c.ai.toggle_pin(&id));
+            }
             Act::Crew(d) => self.crew(d),
             Act::NoteDismiss(id) => self.dismiss(id),
             Act::NotesDismiss(ids) => ids.into_iter().for_each(|id| self.dismiss(id)),
@@ -1155,6 +1158,7 @@ impl App {
                 }
             }
             Deed::Hush => self.stop_listening(),
+            Deed::Pin(_) => {}
             Deed::Read => o.said = None,
             Deed::Allow { request, accept } => {
                 let Some(r) = o.asks.iter().find(|r| r.id == request) else { return };

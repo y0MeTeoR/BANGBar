@@ -350,7 +350,7 @@ pub struct App {
     /// What to show if no other song follows.
     next_track: Option<media::Track>,
     pub unsaved: Unsaved,
-    writer: store::Writer,
+    pub writer: store::Writer,
     lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
@@ -474,6 +474,8 @@ pub struct App {
     pub taking: Option<crate::clips::Taking>,
     /// Bring what is selected into view after the next painting.
     pub reveal: bool,
+    /// Bring the caret in the scrolled part into view after the next painting.
+    pub reveal_caret: bool,
     /// One of our own events that was just written down, to scroll to.
     pub written: Option<usize>,
     apps_at: Option<Instant>,
@@ -664,6 +666,7 @@ impl App {
             sketch: None,
             taking: None,
             reveal: false,
+            reveal_caret: false,
             written: None,
             apps_at: None,
             apps_again: vec![],
@@ -869,6 +872,14 @@ impl App {
                 let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
                     let what = s.what.clone();
                     s.page.reveal(cx, &what)
+                });
+            }
+        }
+        if std::mem::take(&mut self.reveal_caret) {
+            if let Some((n, slot)) = self.front() {
+                let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
+                    let what = s.what.clone();
+                    s.page.reveal_caret(cx, &what)
                 });
             }
         }
@@ -1451,6 +1462,7 @@ impl App {
                 }
             }
             Ev::Power => {
+                self.notebooks_save_now();
                 if self.power() {
                     self.refresh_power();
                 }
@@ -4176,6 +4188,10 @@ impl App {
     }
     /// The same for a file that could not be written on the other thread.
     fn not_saved(&mut self, path: &Path) {
+        if path.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()) == Some(bar_core::notebooks::DIR) {
+            self.notebooks_not_saved(path);
+            return;
+        }
         let u = &mut self.unsaved;
         match path.file_name().and_then(|n| n.to_str()) {
             Some(CONFIG) => u.config = true,
@@ -4192,6 +4208,7 @@ impl App {
     }
     /// Save, and wait for the disk: the program or the computer may be gone in a moment.
     pub fn save_now(&mut self) {
+        self.notebooks_save_now();
         self.save();
         self.writer.finish();
     }

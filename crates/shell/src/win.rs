@@ -376,7 +376,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 return LRESULT(1);
             }
             WM_ENDSESSION if w.0 == 0 => push(Ev::Stayed),
-            WM_ENDSESSION => bar_platform::taskbar::give_back(std::time::Duration::from_secs(2)),
+            WM_ENDSESSION => {
+                bar_core::store::finish_writing();
+                bar_platform::taskbar::give_back(std::time::Duration::from_secs(2));
+            }
             WM_GETOBJECT => {
                 if let Some(r) = crate::uia::answer(h, w, l) {
                     return r;

@@ -275,7 +275,7 @@ impl App {
             }
             Grab::Text(f, slot) => {
                 let (f, slot) = (*f, *slot);
-                self.place_caret(n, slot, f, x, true);
+                self.place_caret(n, slot, f, x, y, true);
             }
             Grab::Scroll(slot, d) => {
                 let (slot, d) = (*slot, *d);
@@ -755,7 +755,11 @@ impl App {
             }
             (Act::Field(f), Button::Left) => {
                 self.set_field(Some(*f));
-                self.place_caret(n, slot, *f, x, win::held(VK_SHIFT));
+                if *f == Field::Feature(crate::features::Input::NoteBody) {
+                    self.notebooks_press(n, slot, x, y, win::held(VK_SHIFT), true);
+                } else {
+                    self.place_caret(n, slot, *f, x, y, win::held(VK_SHIFT));
+                }
                 Grab::Text(*f, slot)
             }
             _ => {
@@ -1283,9 +1287,15 @@ impl App {
         }
     }
     fn composing(&self) -> bool {
+        if self.st.field == Some(Field::Feature(crate::features::Input::NoteBody)) {
+            return self.notebooks_composing();
+        }
         self.st.field.and_then(|f| self.st.drafts.get(&f)).is_some_and(TextBox::composing)
     }
     fn cancel_ime(&mut self) {
+        if self.st.field == Some(Field::Feature(crate::features::Input::NoteBody)) {
+            return self.notebooks_cancel_ime();
+        }
         if let Some(f) = self.st.field {
             if let Some(t) = self.st.drafts.get_mut(&f) {
                 if t.preedit.take().is_some() {
@@ -1317,7 +1327,10 @@ impl App {
         }
         self.dirty |= topic::EDIT;
     }
-    fn place_caret(&mut self, n: usize, slot: Slot, f: Field, x: f32, select: bool) {
+    fn place_caret(&mut self, n: usize, slot: Slot, f: Field, x: f32, y: f32, select: bool) {
+        if f == Field::Feature(crate::features::Input::NoteBody) {
+            return self.notebooks_press(n, slot, x, y, select, false);
+        }
         if self.composing() {
             self.cancel_ime();
         }
@@ -1380,6 +1393,9 @@ impl App {
         }
         let Some(f) = self.st.field else { return };
         self.show_focus(None);
+        if f == Field::Feature(crate::features::Input::NoteBody) {
+            return self.notebooks_ime(ime);
+        }
         match ime {
             win::Ime::Preedit(s, cursor) => {
                 self.st.drafts.entry(f).or_default().set_preedit(&s, cursor);
@@ -1422,6 +1438,9 @@ impl App {
         }
         let Some(f) = self.st.field else { return };
         self.show_focus(None);
+        if f == Field::Feature(crate::features::Input::NoteBody) {
+            return self.notebooks_insert(c.encode_utf8(&mut [0; 4]));
+        }
         self.st.drafts.entry(f).or_default().insert(c.encode_utf8(&mut [0; 4]));
         self.dirty |= topic::EDIT;
         self.edited(f);
@@ -1437,6 +1456,7 @@ impl App {
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
+            Field::Feature(x) if x.feature() == crate::features::Feature::Notebooks => self.notebooks_edited(x),
             _ => {}
         }
     }
@@ -1492,7 +1512,9 @@ impl App {
                 return;
             }
             _ if self.clips_key(k, ctrl) => return,
+            _ if !menu && self.notebooks_panel_key(k, ctrl) => return,
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
+            _ if !menu && self.focus.is_none() && self.st.field == Some(Field::Feature(crate::features::Input::NoteBody)) && self.notebooks_body_key(k, ctrl, shift) => return,
             VK_LEFT | VK_RIGHT if searching && !menu && !ctrl && !shift && self.search_side(k) => return,
             // The letters stand in rows, other menus are read down.
             VK_UP | VK_DOWN if menu && !letters => return self.step(if k == VK_UP { -1 } else { 1 }),
@@ -2334,6 +2356,10 @@ impl App {
             (Ask::Value(v), Act::Slide(x)) => {
                 self.slide_to(x, v);
                 self.slide_end(x);
+            }
+            (Ask::Text(t), Act::Field(f)) if *f == Field::Feature(crate::features::Input::NoteBody) => {
+                self.set_field(Some(*f));
+                self.notebooks_set_text(&t);
             }
             (Ask::Text(t), Act::Field(f)) => {
                 self.set_field(Some(*f));

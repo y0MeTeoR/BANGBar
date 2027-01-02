@@ -1083,6 +1083,13 @@ impl Page {
             None => Ok(()),
         }
     }
+    /// Bring the caret in the scrolled part into view.
+    pub fn reveal_caret(&mut self, cx: &Cx, w: &What) -> Result<()> {
+        match self.body.as_mut().and_then(|b| Some((b.out.caret?, b))) {
+            Some((r, b)) => b.show(cx, w, r),
+            None => Ok(()),
+        }
+    }
     /// Scroll to a height in the list. Returns the first app from there on.
     pub fn jump(&mut self, cx: &Cx, w: &What, y: f32) -> Result<Option<Place>> {
         let Some(b) = &mut self.body else { return Ok(None) };

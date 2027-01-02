@@ -331,7 +331,7 @@ impl List<'_, '_, '_> {
         self.says(s, true);
     }
     fn says(&mut self, s: &str, heard: bool) {
-        if self.find.is_some() {
+        if self.find.is_some() && !heard {
             return;
         }
         let w = self.a.w - 8.0;
@@ -2129,7 +2129,7 @@ mod tests {
         };
         assert!(heard(&st).is_empty());
         st.more.mail.add_error = Some(AddError::Missing(vec![Input::MailAddress, Input::MailPassword]));
-        assert_eq!(heard(&st), ["Missing: Email address, App password"]);
+        assert_eq!(heard(&st), ["Missing: Email address, App password"], "mail errors stay exposed and announced while the form search is active");
     }
     #[test]
     fn the_mail_form_is_whole_when_it_was_found_by_searching() {

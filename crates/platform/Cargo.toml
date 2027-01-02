@@ -10,6 +10,7 @@ license.workspace = true
 [dependencies]
 bar-batteries.workspace = true
 bar-core.workspace = true
+schannel.workspace = true
 serde_json.workspace = true
 windows.workspace = true
 windows-core.workspace = true

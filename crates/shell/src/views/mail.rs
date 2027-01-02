@@ -88,7 +88,7 @@ fn form(l: &mut List) {
     let not_offered = mail::not_offered(typed_addr);
     // Once it was tried, this is said next to the button instead.
     if let Some(why) = not_offered.filter(|_| m.add_error != Some(AddError::NotOffered)) {
-        l.note(why);
+        l.alert(why);
     }
 
     if kind == MailKind::Other {
@@ -101,10 +101,10 @@ fn form(l: &mut List) {
     l.field(tr("App password"), tr("Never stored in clear text"), Field::Feature(Input::MailPassword), "•••• •••• •••• ••••");
 
     match &m.add_error {
-        Some(AddError::NotOffered) => not_offered.into_iter().for_each(|why| l.note(why)),
-        Some(AddError::Missing(fields)) => l.note(&tr("Missing: {}").replace("{}", &fields.iter().map(|f| field_name(*f)).collect::<Vec<_>>().join(", "))),
-        Some(AddError::Wrong(f)) => l.note(&tr("Not valid: {}").replace("{}", field_name(*f))),
-        Some(AddError::Server(t)) => l.note(mail::trouble_text(*t)),
+        Some(AddError::NotOffered) => not_offered.into_iter().for_each(|why| l.alert(why)),
+        Some(AddError::Missing(fields)) => l.alert(&tr("Missing: {}").replace("{}", &fields.iter().map(|f| field_name(*f)).collect::<Vec<_>>().join(", "))),
+        Some(AddError::Wrong(f)) => l.alert(&tr("Not valid: {}").replace("{}", field_name(*f))),
+        Some(AddError::Server(t)) => l.alert(mail::trouble_text(*t)),
         None => {}
     }
     let test_label = if m.trying { tr("Testing…") } else { tr("Test and add") };

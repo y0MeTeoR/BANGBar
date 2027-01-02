@@ -49,6 +49,20 @@ pub fn program(p: &Process) -> Option<Act> {
 fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
+    // Nothing on the bar opens these. With islands apart there is no bar to click between them, so each island has them too.
+    let panels = || {
+        let mut v = vec![];
+        if st.cfg.spaces.on {
+            v.push(i(g::TASK_VIEW, tr("Spaces"), Act::Open(What::Feature(crate::features::Panel::Spaces))));
+        }
+        if st.cfg.session.on && st.more.session.can_resume() {
+            v.push(i(g::RESTART, tr("Open my apps again"), Act::Open(What::Feature(crate::features::Panel::Resume))));
+        }
+        if !v.is_empty() {
+            v.push(None);
+        }
+        v
+    };
     let says = |glyph, label| Some(Item { glyph, label, act: Act::None, bad: false });
     match m {
         Menu::App(id) => {
@@ -191,15 +205,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             if !super::bar::opens_quick(st) {
                 v.extend([i(g::WIFI[4], tr("Quick settings"), Act::Open(What::Quick(Quick::Main))), None]);
             }
-            if st.cfg.spaces.on {
-                v.push(i(g::TASK_VIEW, tr("Spaces"), Act::Open(What::Feature(crate::features::Panel::Spaces))));
-            }
-            if st.cfg.session.on && st.more.session.can_resume() {
-                v.push(i(g::RESTART, tr("Open my apps again"), Act::Open(What::Feature(crate::features::Panel::Resume))));
-            }
-            if st.cfg.spaces.on || (st.cfg.session.on && st.more.session.can_resume()) {
-                v.push(None);
-            }
+            v.extend(panels());
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
@@ -213,7 +219,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Island(island) => {
             let island = *island;
-            let mut v = vec![];
+            let mut v = panels();
             if island == Island::System {
                 v.push(i(g::CPU, tr("On the bar"), Act::Toggle(What::Widget(Island::System))));
             }
@@ -603,6 +609,28 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn spaces_and_the_last_session_open_from_the_bar_and_from_each_island() {
+        use crate::features::Panel;
+        let mut st = crate::ui::tests::state();
+        let opens = |st: &State, m: &Menu| -> Vec<Panel> {
+            let all = items(st, crate::ui::tests::screen(1080.0), m);
+            all.into_iter().flatten().filter_map(|i| if let Act::Open(What::Feature(p)) = i.act { Some(p) } else { None }).collect()
+        };
+        // A right click opens the first with the islands on one bar, and the others with the islands apart.
+        let menus: Vec<Menu> = [Menu::Bar].into_iter().chain(Island::ALL.iter().map(|i| Menu::Island(*i))).collect();
+        crate::views::session::sample(&mut st, "resume");
+        for (spaces, session) in [(false, false), (true, false), (false, true), (true, true)] {
+            (st.cfg.spaces.on, st.cfg.session.on) = (spaces, session);
+            let want: Vec<Panel> = [(spaces, Panel::Spaces), (session, Panel::Resume)].into_iter().filter(|p| p.0).map(|p| p.1).collect();
+            for m in &menus {
+                assert_eq!(opens(&st, m), want, "{m:?}");
+            }
+        }
+        // There is nothing to open again.
+        st.more.session.last = None;
+        assert!(menus.iter().all(|m| opens(&st, m) == [Panel::Spaces]));
+    }
     #[test]
     fn the_typeface_in_use_comes_first_and_only_once() {
         let mut st = crate::ui::tests::state();

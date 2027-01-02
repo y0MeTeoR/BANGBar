@@ -324,6 +324,13 @@ impl List<'_, '_, '_> {
         }
     }
     pub(super) fn note(&mut self, s: &str) {
+        self.says(s, false);
+    }
+    /// A note about what the user has just done. A screen reader finds it, and says it when it appears.
+    pub(super) fn alert(&mut self, s: &str) {
+        self.says(s, true);
+    }
+    fn says(&mut self, s: &str, heard: bool) {
         if self.find.is_some() {
             return;
         }
@@ -332,6 +339,10 @@ impl List<'_, '_, '_> {
         let r = self.a.cut_top(h + 12.0);
         if !self.dry {
             self.ui.para(s, rect(r.x + 4.0, r.y + 4.0, w, h), 12.5, self.ui.c.dim);
+            if heard {
+                let spot = self.ui.spot(r, s, 0.0, Act::None);
+                (spot.role, spot.glow) = (Role::Text, None);
+            }
         }
     }
 }
@@ -2101,6 +2112,24 @@ mod tests {
     #[test]
     fn programs_are_known_by_their_whole_name() {
         assert_eq!(others(["Hermes Agent", "Cursors", "Codex", "Notes", "Claude Code"].into_iter()), ["Claude", "Codex", "Hermes"]);
+    }
+    #[test]
+    fn a_screen_reader_finds_what_is_wrong_in_the_mail_form() {
+        use crate::features::Input;
+        use crate::mail::AddError;
+        use crate::ui::tests::{screen, state, Easel};
+        let easel = Easel::new();
+        let (ctx, mut st) = (screen(1080.0), state());
+        st.cfg.mail.on = true;
+        st.more.mail.add_open = true;
+        st.drafts.insert(Field::Find, bar_core::edit::TextBox::new(tr("Add a mail account")));
+        let heard = |st: &State| -> Vec<String> {
+            let out = easel.draw(st, ctx, (600.0, 4000.0), |ui| body(ui, Page::General));
+            out.spots.into_iter().filter(|s| s.role == Role::Text).map(|s| s.label).collect()
+        };
+        assert!(heard(&st).is_empty());
+        st.more.mail.add_error = Some(AddError::Missing(vec![Input::MailAddress, Input::MailPassword]));
+        assert_eq!(heard(&st), ["Missing: Email address, App password"]);
     }
     #[test]
     fn the_mail_form_is_whole_when_it_was_found_by_searching() {

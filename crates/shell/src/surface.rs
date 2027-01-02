@@ -1003,6 +1003,10 @@ impl Page {
         all.extend(chrome.into_iter().map(Place::Chrome));
         all
     }
+    /// Those the keyboard goes to.
+    pub fn stops(&self) -> Vec<Place> {
+        self.order().into_iter().filter(|p| self.spot(*p).is_some_and(|s| s.role != crate::ui::Role::Text)).collect()
+    }
     /// The place of a field's text on the page and the size of its letters.
     pub fn edit(&self, f: Field) -> Option<(Rect, f32)> {
         let find = |o: &Out| o.edits.iter().find(|e| e.0 == f).map(|e| (e.1, e.2));

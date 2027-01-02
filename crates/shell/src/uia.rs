@@ -68,6 +68,8 @@ thread_local! {
     static SNAPS: RefCell<HashMap<isize, Rc<Snap>>> = RefCell::default();
     /// What was chosen in a list last time, so that a change is said once.
     static CHOSEN: RefCell<String> = RefCell::default();
+    /// The messages that were shown last time, for the same reason.
+    static TOLD: RefCell<String> = RefCell::default();
 }
 fn snap(win: isize) -> Rc<Snap> {
     SNAPS.with_borrow(|s| s.get(&win).cloned().unwrap_or_default())
@@ -158,7 +160,12 @@ pub fn publish(a: &App) {
         (s.input, Rc::new(out))
     });
     let all: HashMap<_, _> = all.collect();
+    let told = messages(all.values().flat_map(|s| &s.nodes));
     SNAPS.set(all);
+    if TOLD.with_borrow(|t| *t != told) {
+        announce(a, &told);
+        TOLD.set(told);
+    }
     // The keyboard stays in the field while the arrows move through a list: say what is chosen.
     let chosen = match a.panel() {
         Some(What::Start | What::Spotlight) => a.st.results.get(a.st.selected).map(|h| format!("{}, {}", h.title, h.kind)),
@@ -171,6 +178,10 @@ pub fn publish(a: &App) {
         announce(a, &chosen);
         CHOSEN.set(chosen);
     }
+}
+/// What is there only to be read.
+fn messages<'a>(nodes: impl Iterator<Item = &'a Node>) -> String {
+    nodes.filter(|n| n.role == Some(Role::Text)).map(|n| n.name.as_str()).collect::<Vec<_>>().join(" ")
 }
 /// Say something that has no place of its own, such as a notification.
 pub fn announce(a: &App, text: &str) {
@@ -346,10 +357,11 @@ impl IRawElementProviderSimple_Impl for Item_Impl {
                     Some(Role::Slider) => UIA_SliderControlTypeId,
                     Some(Role::Progress) => UIA_ProgressBarControlTypeId,
                     Some(Role::Field) => UIA_EditControlTypeId,
+                    Some(Role::Text) => UIA_TextControlTypeId,
                 }
                 .0,
             ),
-            UIA_IsKeyboardFocusablePropertyId => VARIANT::from(n.role.is_some()),
+            UIA_IsKeyboardFocusablePropertyId => VARIANT::from(n.role.is_some_and(|r| r != Role::Text)),
             UIA_HasKeyboardFocusPropertyId => VARIANT::from(focus),
             UIA_IsEnabledPropertyId | UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId => VARIANT::from(true),
             UIA_IsOffscreenPropertyId => VARIANT::from(n.hidden),

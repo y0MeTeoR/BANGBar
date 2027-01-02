@@ -119,6 +119,8 @@ pub enum Role {
     /// Work that goes on by itself.
     Progress,
     Field,
+    /// Nothing to press: a message, said when it appears.
+    Text,
 }
 
 #[derive(Clone)]

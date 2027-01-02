@@ -1180,6 +1180,8 @@ mod tests {
             }
         }
         assert!(done, "tiling thread should stop cleanly");
+        // It has asked for the way back. This thread still has to go it.
+        pump(100);
 
         let back1 = seen(h1).unwrap();
         let back2 = seen(h2).unwrap();
@@ -1281,6 +1283,7 @@ mod tests {
                 break;
             }
         }
+        pump(100);
         let back1 = seen(h1);
         let back2 = seen(h2);
         unsafe {

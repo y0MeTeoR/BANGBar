@@ -253,6 +253,38 @@ pub fn reply(json: &str) -> Reply {
 pub fn trouble(json: &str) -> String {
     serde_json::from_str::<Value>(json).map_or(String::new(), |v| text(&v, "error"))
 }
+/// A conversation as the relay sends it, when the agents live on another computer.
+pub fn talk(json: &str) -> Option<Talk> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let agent = text(&v, "agent");
+    if agent.is_empty() {
+        return None;
+    }
+    let thread = text(&v, "thread");
+    let threads = list(&v, "threads")
+        .iter()
+        .map(|t| Thread {
+            id: text(t, "id"),
+            title: text(t, "title"),
+            at: t["at"].as_i64().unwrap_or(0),
+            works: t["works"] == true,
+        })
+        .collect();
+    let lines = list(&v, "lines")
+        .iter()
+        .filter_map(|l| {
+            let body = plain(&text(l, "text").chars().take(6000).collect::<String>());
+            (!body.is_empty()).then(|| Line {
+                id: text(l, "id"),
+                mine: l["mine"] == true,
+                text: body,
+                at: l["at"].as_i64().unwrap_or(0),
+            })
+        })
+        .collect();
+    let now = plain(&text(&v, "now").chars().take(6000).collect::<String>());
+    Some(Talk { agent, thread, threads, lines, now })
+}
 
 /// The address OpenBot has written down, if it is one on this PC and nothing else: a key goes there.
 pub fn port(url: &str) -> Option<u16> {
@@ -418,5 +450,16 @@ mod tests {
     fn an_answer_reads_like_plain_text() {
         assert_eq!(plain("## Done\n\n\n**Two** things:\n- a `b`\n  - see [the page](https://x.y/z)\n"), "Done\n\nTwo things:\n• a b\n  • see the page");
         assert_eq!(plain("#1 is [x] and [y\n```rust\nlet a = **b;\n```"), "#1 is [x] and [y\nlet a = **b;");
+    }
+    #[test]
+    fn it_reads_a_remote_conversation() {
+        let raw = r#"{"agent":"a","thread":"t2","threads":[{"id":"","title":"","at":10,"works":false},{"id":"t2","title":"Side job","at":20,"works":true}],
+            "lines":[{"id":"1","mine":true,"text":"Hi","at":10},{"id":"2","mine":false,"text":"**Hello**","at":12},{"id":"3","mine":false,"text":"   ","at":13}],
+            "now":"Checking `code`"}"#;
+        let t = talk(raw).unwrap();
+        assert_eq!((t.agent.as_str(), t.thread.as_str(), t.threads.len(), t.lines.len()), ("a", "t2", 2, 2));
+        assert_eq!((t.threads[1].title.as_str(), t.threads[1].works), ("Side job", true));
+        assert_eq!((t.lines[0].mine, t.lines[1].text.as_str(), t.now.as_str()), (true, "Hello", "Checking code"));
+        assert!(talk(r#"{"agent":""}"#).is_none() && talk("bad").is_none());
     }
 }

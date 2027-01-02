@@ -611,7 +611,7 @@ pub fn agents(link: &Link, by: Maker, all: bool, with: Option<(String, String)>)
                         desk.talk = with.and_then(|(id, thread)| os::openbot::talk(&r, &id, &thread));
                         openbot(&r, all, &mut desk)
                     }
-                    Home::Far(_) => far(&h, all, &mut desk),
+                    Home::Far(_) => far(&h, all, with, &mut desk),
                 }),
                 vec![],
             ),
@@ -634,7 +634,7 @@ fn ask_all(door: &Door, mates: Vec<Mate>, all: bool, desk: &mut Desk) {
     desk.mates = mates;
 }
 /// Those on another computer.
-fn far(home: &Home, all: bool, desk: &mut Desk) -> Option<Vec<Agent>> {
+fn far(home: &Home, all: bool, with: Option<(String, String)>, desk: &mut Desk) -> Option<Vec<Agent>> {
     /// Who was there at the last look. A network that is gone for a moment is no reason to forget them.
     static LAST: Mutex<Vec<Mate>> = Mutex::new(vec![]);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
@@ -648,6 +648,7 @@ fn far(home: &Home, all: bool, desk: &mut Desk) -> Option<Vec<Agent>> {
     };
     last.clone_from(&mates);
     desk.open = true;
+    desk.talk = with.and_then(|(id, thread)| door.talk(&id, &thread));
     ask_all(&door, mates, all, desk);
     Some(office::crew(&desk.mates))
 }

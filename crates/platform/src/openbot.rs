@@ -164,6 +164,19 @@ impl Door {
     pub fn requests(&self, agent: &str) -> Option<Vec<Request>> {
         Some(office::requests(agent, &self.ask(&format!("/v1/agents/{}/pending", office::segment(agent)), None).ok()?))
     }
+    /// The threads and last messages of an agent, when the relay exposes them in read-only mode.
+    pub fn talk(&self, agent: &str, thread: &str) -> Option<Talk> {
+        let valid = |s: &str| s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
+        if agent.is_empty() || !valid(agent) || !valid(thread) {
+            return None;
+        }
+        let path = if thread.is_empty() {
+            format!("/v1/agents/{agent}/talk")
+        } else {
+            format!("/v1/agents/{agent}/talk?thread={thread}")
+        };
+        office::talk(&self.ask(&path, None).ok()?)
+    }
     /// `state`: as OpenBot calls it.
     pub fn faces(&self, agent: &str, state: &str) -> Option<Faces> {
         let path = format!("/v1/agents/{}/avatar?size={SIZE}&state={state}&frames={STEPS}", office::segment(agent));
@@ -300,6 +313,7 @@ projection_thread_messages(thread_id, message_id, ordinal, author, item_type, cr
             ("200 OK", r#"{"ok":true}"#),
             ("429 Too Many Requests", r#"{"error":"Try later."}"#),
             ("302 Found\r\nLocation: http://127.0.0.1:1/", ""),
+            ("200 OK", r#"{"agent":"a","thread":"t2","threads":[{"id":"","title":"","at":1,"works":false},{"id":"t2","title":"Side","at":2,"works":true}],"lines":[{"id":"1","mine":true,"text":"Hi","at":1}],"now":"Thinking"}"#),
         ]);
         assert_eq!(door.mates().unwrap()[0].name, "Ada");
         assert_eq!(door.say("a", "hé", "1").as_deref(), Ok("d 1"));
@@ -307,6 +321,9 @@ projection_thread_messages(thread_id, message_id, ordinal, author, item_type, cr
         assert_eq!(door.answer("r", "a", &[("q".into(), vec!["One".into()])]), Ok(()));
         assert_eq!(door.decide("r", "a", true), Err("Try later.".into()));
         assert_eq!(door.reply("a", "d"), Err("HTTP 302".into()), "the key goes nowhere else");
+        let t = door.talk("a", "t2").unwrap();
+        assert_eq!((t.thread.as_str(), t.lines.len(), t.now.as_str()), ("t2", 1, "Thinking"));
+        assert!(door.talk("a/../x", "").is_none() && door.talk("a", "t&x=1").is_none());
         let asked = serves.join().unwrap();
         let first: Vec<_> = asked.iter().map(|a| a.lines().next().unwrap()).collect();
         assert_eq!(
@@ -319,6 +336,7 @@ projection_thread_messages(thread_id, message_id, ordinal, author, item_type, cr
                 "POST /v1/agents/a/approvals/r/respond HTTP/1.1"
             ]
         );
+        assert_eq!(first[6], "GET /v1/agents/a/talk?thread=t2 HTTP/1.1");
         // OpenBot refuses whatever comes from a web page or for another host.
         for a in &asked {
             assert!(a.contains("Authorization: Bearer secret\r\n") && a.contains(&format!("Host: 127.0.0.1:{}\r\n", door.port)) && !a.contains("Origin:"), "{a}");

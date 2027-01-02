@@ -1,0 +1,10 @@
+{} apps saved = {} apps saved
+Everything from the last session is already open. = Everything from the last session is already open.
+Never proposed = Never proposed
+Nothing to reopen = Nothing to reopen
+Offer to reopen my apps after a restart = Offer to reopen my apps after a restart
+Open {} apps again? = Open {} apps again?
+Open my apps again = Open my apps again
+Reopen ({}) = Reopen ({})
+Reopened {} of {} = Reopened {} of {}
+Reopens apps, not documents or unsaved work. = Reopens apps, not documents or unsaved work.

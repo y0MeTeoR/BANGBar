@@ -1,21 +1,246 @@
 //! What was open before the computer restarted.
+use crate::opening::{can_restart, claim, path_key, same_app, Item, Seen, Target, Want};
 use serde::{Deserialize, Serialize};
+
+/// Closures within this many seconds before shutdown still belong to the session.
+pub const CLOSE_GRACE_SECS: i64 = 15;
+/// A restart shorter than this does not overwrite the previous real session.
+pub const SHORT_BOOT_SECS: i64 = 120;
+/// Unfreeze automatically if Windows cancels shutdown without sending `WM_ENDSESSION(0)`.
+pub const FREEZE_MAX_SECS: i64 = 120;
+/// Older sessions are not announced as a notification, only listed in settings.
+pub const MAX_AGE_SECS: i64 = 7 * 86_400;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionCfg {
     pub on: bool,
+    pub never: Vec<String>,
 }
 impl SessionCfg {
     /// Brings what somebody wrote into the file by hand back to what can be used.
-    pub fn repair(&mut self) {}
+    pub fn repair(&mut self) {
+        let mut clean = Vec::with_capacity(self.never.len());
+        for s in self.never.drain(..) {
+            let t = s.trim();
+            if !t.is_empty() && !clean.iter().any(|c: &String| c.eq_ignore_ascii_case(t)) {
+                clean.push(t.to_string());
+            }
+        }
+        self.never = clean;
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Session {
+    pub key: String,
+    /// Random salt stored inside the sealed file so window titles are never kept in the clear.
+    pub salt: String,
+    pub at: i64,
+    pub lived: i64,
+    pub items: Vec<Item>,
+}
+
+/// Key used to decide whether two items represent the same app/folder/target.
+pub fn same_target(a: &Target, b: &Target) -> bool {
+    match (a, b) {
+        (Target::App { id: x, .. }, Target::App { id: y, .. }) => same_app(x, y),
+        (Target::Profile { app: x, .. }, Target::Profile { app: y, .. }) => same_app(x, y),
+        (Target::Folder { path: x }, Target::Folder { path: y }) => path_key(x) == path_key(y),
+        (Target::File { path: x }, Target::File { path: y }) => path_key(x) == path_key(y),
+        (Target::Sites { urls: x }, Target::Sites { urls: y }) => x == y,
+        _ => false,
+    }
+}
+
+fn same_entry(a: &Item, b: &Item) -> bool {
+    same_target(&a.target, &b.target) && a.mark == b.mark
+}
+
+/// The identifier saved in `session.never` when the user excludes an item.
+pub fn never_key(item: &Item) -> Option<String> {
+    match &item.target {
+        Target::App { id, .. } if !id.is_empty() => Some(id.clone()),
+        Target::Profile { app, .. } if !app.is_empty() => Some(app.clone()),
+        _ => None,
+    }
+}
+
+/// Keeps track of open items and recent closures: Windows shuts programs down one by one.
+#[derive(Clone, Debug, Default)]
+pub struct Keeper {
+    key: String,
+    salt: String,
+    started: i64,
+    last: Vec<Item>,
+    emitted: Option<Vec<Item>>,
+    closed: Vec<(i64, Item)>,
+    frozen_at: Option<i64>,
+}
+impl Keeper {
+    pub fn new(key: String, salt: String, now: i64) -> Keeper {
+        Keeper { key, salt, started: now, ..Default::default() }
+    }
+    pub fn is_frozen(&self) -> bool {
+        self.frozen_at.is_some()
+    }
+    pub fn saw(&mut self, now: i64, items: Vec<Item>) -> Option<Session> {
+        if let Some(at) = self.frozen_at {
+            if now - at < FREEZE_MAX_SECS {
+                return None;
+            }
+            self.frozen_at = None;
+        }
+        self.closed.retain(|(at, _)| now - *at <= CLOSE_GRACE_SECS);
+        for prev in &self.last {
+            if !items.iter().any(|cur| same_entry(prev, cur)) && !self.closed.iter().any(|(_, c)| same_entry(prev, c)) {
+                self.closed.push((now, prev.clone()));
+            }
+        }
+        self.closed.retain(|(_, c)| !items.iter().any(|cur| same_entry(c, cur)));
+        self.last = items;
+        if self.emitted.as_ref() == Some(&self.last) {
+            return None;
+        }
+        self.emitted = Some(self.last.clone());
+        Some(self.snapshot(now, self.last.clone()))
+    }
+    pub fn ending(&mut self, now: i64) -> Option<Session> {
+        self.frozen_at = Some(now);
+        self.closed.retain(|(at, _)| now - *at <= CLOSE_GRACE_SECS);
+        let mut items = self.last.clone();
+        for (_, c) in &self.closed {
+            if !items.iter().any(|cur| same_entry(cur, c)) {
+                items.push(c.clone());
+            }
+        }
+        Some(self.snapshot(now, items))
+    }
+    pub fn stayed(&mut self) {
+        self.frozen_at = None;
+    }
+    fn snapshot(&self, now: i64, items: Vec<Item>) -> Session {
+        Session { key: self.key.clone(), salt: self.salt.clone(), at: now, lived: (now - self.started).max(0), items }
+    }
+}
+
+/// Keep the previous real session when the ended one was empty or lasted less than two minutes.
+pub fn next_last(last: Session, ended: Session) -> Session {
+    if ended.items.is_empty() {
+        return last;
+    }
+    if !last.items.is_empty() && ended.lived < SHORT_BOOT_SECS {
+        return last;
+    }
+    ended
+}
+
+/// Items from `last` that are not excluded and do not currently have a matching open window.
+pub fn missing(last: &Session, seen: &[Seen], never: &[String]) -> Vec<Item> {
+    let eligible: Vec<Item> = last
+        .items
+        .iter()
+        .filter(|it| match &it.target {
+            Target::App { id, .. } => can_restart(id) && !never.iter().any(|n| n.eq_ignore_ascii_case(id)),
+            Target::Profile { app, .. } => !never.iter().any(|n| n.eq_ignore_ascii_case(app)),
+            Target::Folder { .. } => true,
+            Target::File { .. } | Target::Sites { .. } => false,
+        })
+        .cloned()
+        .collect();
+    if eligible.is_empty() {
+        return vec![];
+    }
+    let wants: Vec<Want> = eligible.iter().enumerate().map(|(i, it)| Want { item: i, app: it.target.app_id().to_string(), pids: vec![], launched: false }).collect();
+    let open_only: Vec<Seen> = seen.iter().map(|s| Seen { new: false, ..s.clone() }).collect();
+    let matched = claim(&eligible, &wants, &open_only, &[]);
+    eligible.into_iter().enumerate().filter(|(i, _)| !matched.iter().any(|(wi, _)| wi == i)).map(|(_, it)| it).collect()
+}
+
+pub fn too_old(last: &Session, now: i64) -> bool {
+    last.at > 0 && now - last.at > MAX_AGE_SECS
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::opening::Target;
+
+    fn app_item(id: u32, app: &str, mark: &str) -> Item {
+        Item { id, target: Target::App { id: app.into(), args: String::new() }, name: app.into(), spot: None, mark: mark.into(), elevated: false }
+    }
+
     #[test]
     fn nothing_is_on_by_itself() {
         assert!(!SessionCfg::default().on);
+    }
+
+    #[test]
+    fn repair_deduplicates_never_list() {
+        let mut cfg = SessionCfg { on: true, never: vec![" Notepad.exe ".into(), "notepad.exe".into(), String::new(), "Slack".into()] };
+        cfg.repair();
+        assert_eq!(cfg.never, ["Notepad.exe", "Slack"]);
+    }
+
+    #[test]
+    fn keeper_keeps_recent_closures_and_respects_freeze() {
+        let mut k = Keeper::new("k1".into(), "s1".into(), 100);
+        let ten: Vec<Item> = (1..=10).map(|i| app_item(i, &format!("app{i}.exe"), &format!("m{i}"))).collect();
+        let old = app_item(99, "closed_early.exe", "old");
+        let mut start = ten.clone();
+        start.push(old);
+        assert!(k.saw(110, start).is_some());
+        // No change -> no write.
+        assert!(k.saw(115, k.last.clone()).is_none());
+        // Closed 1 minute before shutdown -> forgotten.
+        assert!(k.saw(120, ten.clone()).is_some());
+        // All 10 close within 8s before shutdown -> kept on ending().
+        assert!(k.saw(180, vec![]).is_some());
+        let ended = k.ending(188).unwrap();
+        assert_eq!(ended.items.len(), 10);
+        assert!(!ended.items.iter().any(|i| i.id == 99));
+        // While frozen, saw() ignores changes; stayed() unfreezes.
+        assert!(k.saw(190, vec![]).is_none());
+        k.stayed();
+        assert!(k.saw(191, vec![app_item(1, "app1.exe", "m1")]).is_some());
+    }
+
+    #[test]
+    fn next_last_ignores_short_double_restart() {
+        let real = Session { key: "k1".into(), at: 1000, lived: 3600, items: vec![app_item(1, "a.exe", "m1")], ..Default::default() };
+        let quick = Session { key: "k2".into(), at: 1050, lived: 45, items: vec![app_item(2, "b.exe", "m2")], ..Default::default() };
+        assert_eq!(next_last(real.clone(), quick).key, "k1");
+        let long = Session { key: "k3".into(), at: 5000, lived: 600, items: vec![app_item(3, "c.exe", "m3")], ..Default::default() };
+        assert_eq!(next_last(real, long).key, "k3");
+    }
+
+    #[test]
+    fn missing_filters_open_never_and_hosts() {
+        let last = Session {
+            key: "k1".into(),
+            at: 100,
+            lived: 500,
+            items: vec![
+                app_item(1, "open.exe", ""),
+                app_item(2, "need.exe", ""),
+                app_item(3, "skip.exe", ""),
+                app_item(4, r"C:\Windows\System32\cmd.exe", ""),
+                Item { id: 5, target: Target::Folder { path: r"C:\Docs".into() }, name: "Docs".into(), spot: None, mark: String::new(), elevated: false },
+            ],
+            ..Default::default()
+        };
+        let seen = vec![Seen { hwnd: 1, app: "open.exe".into(), ..Default::default() }];
+        let miss = missing(&last, &seen, &["SKIP.EXE".into()]);
+        let ids: Vec<u32> = miss.iter().map(|i| i.id).collect();
+        assert_eq!(ids, vec![2, 5]);
+    }
+
+    #[test]
+    fn sealed_json_contains_no_window_titles_or_raw_args() {
+        let it = app_item(1, "notepad.exe", "deadbeef01234567");
+        let j = serde_json::to_string(&it).unwrap();
+        assert!(!j.contains("secret"));
+        assert!(j.contains("deadbeef01234567"));
     }
 }

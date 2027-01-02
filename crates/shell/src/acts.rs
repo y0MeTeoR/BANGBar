@@ -490,6 +490,7 @@ impl App {
             }
             Act::SnapApp(id, mode) => {
                 if let Some(&h) = self.windows_of(&id, at.monitor).first() {
+                    self.tiling_float(h);
                     self.close(false);
                     wins::snap(h, mode);
                 }

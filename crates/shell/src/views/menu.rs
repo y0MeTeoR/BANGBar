@@ -99,6 +99,15 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 v.push(i(g::WINDOW, tr("Snap right"), Act::SnapApp(id.clone(), 1)));
                 v.push(i(g::WINDOW, tr("Maximize"), Act::SnapApp(id.clone(), 2)));
                 v.push(i(g::WINDOW, tr("Center"), Act::SnapApp(id.clone(), 3)));
+                if st.cfg.tiling.on {
+                    let never = bar_core::tiling::TilingCfg::app_in(&st.cfg.tiling.never, id);
+                    v.push(i(g::WINDOW, tr("Let float"), Act::Feature(crate::features::Deed::Tiling(crate::tiling::Do::FloatApp(id.clone())))));
+                    v.push(i(
+                        if never { g::CHECK } else { g::HIDE },
+                        if never { tr("Allow tiling for this app") } else { tr("Never tile this app") },
+                        Act::Feature(crate::features::Deed::Tiling(crate::tiling::Do::ToggleNever(id.clone()))),
+                    ));
+                }
                 v.push(None);
                 // Explorer is also the desktop.
                 if !id.eq_ignore_ascii_case(bar_core::tasks::EXPLORER) {

@@ -158,7 +158,9 @@ pub enum Moment {
 }
 
 /// Before the bar is there: puts right what a copy that did not end properly has left behind.
-pub fn mend() {}
+pub fn mend() {
+    tiling::mend();
+}
 
 impl App {
     pub fn features_start(&mut self) {

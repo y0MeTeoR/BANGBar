@@ -45,6 +45,7 @@ fn again(code: u32, lived: Duration, before: u32) -> Option<u32> {
 
 /// Everything we have changed about Explorer.
 pub fn give_back() {
+    bar_platform::tiling::restore_left();
     bar_platform::cursor::restore();
     bar_platform::indicator::restore();
     let rooms = taskbar::hidden().then(taskbar::Rooms::now);

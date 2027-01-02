@@ -5,7 +5,7 @@ use std::ops::Range;
 /// Samples in a second. All of the models want that many.
 pub const RATE: usize = 16_000;
 
-/// A model in its folder below `runtimes`.
+/// A model in its folder below `runtimes` (or Bar's own `voice\models`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Model {
     pub folder: &'static str,
@@ -13,6 +13,16 @@ pub struct Model {
     /// Silence that it needs before the first word and after the last one, in samples.
     pub before: usize,
     pub after: usize,
+    /// Explicit Whisper files `[encoder, decoder, tokens]` when they do not use OpenBot's `turbo-*` layout.
+    pub whisper_files: Option<[&'static str; 3]>,
+}
+impl Model {
+    pub fn files(&self) -> Vec<String> {
+        match (&self.engine, self.whisper_files) {
+            (Engine::Whisper(_), Some(files)) => files.map(String::from).into(),
+            _ => self.engine.files(),
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Engine {
@@ -105,7 +115,7 @@ fn main(tag: &str) -> String {
 pub fn choose(settings: &str, tag: &str, has: impl Fn(&str) -> bool) -> Option<Model> {
     let v: Value = serde_json::from_str(settings).unwrap_or_default();
     let spoken = v["language"].as_str().filter(|l| *l != "automatic").unwrap_or_default();
-    let plain = |folder, engine| Model { folder, engine, before: 0, after: 0 };
+    let plain = |folder, engine| Model { folder, engine, before: 0, after: 0, whisper_files: None };
     let whisper = || plain("whisper-turbo-int8", Engine::Whisper(main(spoken)));
     let tiny = || {
         let mut of: Vec<(String, String)> = vec![];

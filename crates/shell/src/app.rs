@@ -2578,6 +2578,11 @@ impl App {
         let on = !self.run.trial && !self.game;
         self.st.cfg.spotlight.hotkey(os::keyboard::ids().len()).filter(|_| on).map_or(0, |h| h.pack())
     }
+    /// What opens voice commands now. 0: nothing does.
+    fn voice_keys(&self) -> u32 {
+        let on = !self.run.trial && !self.game;
+        self.st.cfg.voice.hotkey().filter(|_| on).map_or(0, |h| h.pack())
+    }
     pub fn take_keys(&self) {
         let g = &self.st.cfg.general;
         let on = !self.run.trial && !self.game;
@@ -2597,11 +2602,13 @@ impl App {
         // A game has the whole keyboard.
         let spotlight = self.spotlight_keys();
         keys::SPOTLIGHT.store(spotlight, Relaxed);
+        let voice_key = self.voice_keys();
+        keys::VOICE.store(voice_key, Relaxed);
         let catch = on && (self.st.cfg.spotlight.on || self.st.catch_for.is_some()) && self.st.catching.is_some();
         keys::CATCH.store(catch, Relaxed);
         let locks = self.st.cfg.pill.changes;
         keys::LOCKS.store(on && locks, Relaxed);
-        if win_only || alt_tab || spotlight != 0 || catch || on && (g.win_key || g.media_keys || clips || locks) {
+        if win_only || alt_tab || spotlight != 0 || voice_key != 0 || catch || on && (g.win_key || g.media_keys || clips || locks) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -3271,6 +3278,7 @@ impl App {
         match p.what {
             What::Switcher => self.clear_switch(),
             What::Start => self.theirs.closed(),
+            What::Feature(crate::features::Panel::Voice) => self.voice_closed(),
             _ => {}
         }
         self.commit_field();

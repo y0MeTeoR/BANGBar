@@ -1068,7 +1068,7 @@ impl App {
             self.after(Tick::Save, 500);
         }
     }
-    fn todos_changed(&mut self) {
+    pub(crate) fn todos_changed(&mut self) {
         self.unsaved.todos = true;
         self.after(Tick::Save, 500);
         self.dirty |= topic::LISTS;
@@ -1201,6 +1201,7 @@ impl App {
             }
             Deed::Speak if self.ear.is_some() => self.enough(false),
             Deed::Speak => {
+                self.voice_stop_ear();
                 self.set_field(Some(Field::Ask));
                 self.ear = jobs::listen(&self.link);
                 self.send_heard = false;

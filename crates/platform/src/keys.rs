@@ -44,6 +44,8 @@ pub enum Key {
     Lock(bool, bool),
     /// The shortcut of the quick search.
     Spotlight,
+    /// The shortcut of voice commands.
+    Voice,
     /// What was pressed while a new shortcut is being chosen.
     Caught(Hotkey),
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
@@ -64,6 +66,8 @@ pub static SEARCH: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
 /// The shortcut of the quick search, packed; 0 for none.
 pub static SPOTLIGHT: AtomicU32 = AtomicU32::new(0);
+/// The shortcut of voice commands, packed; 0 for none.
+pub static VOICE: AtomicU32 = AtomicU32::new(0);
 /// A new shortcut is being chosen: no other key gets through.
 pub static CATCH: AtomicBool = AtomicBool::new(false);
 /// Whether anybody wants to know of `Key::Language`: 1 for another language, 2 also for another way to write the same one.
@@ -156,6 +160,7 @@ struct On {
     search: bool,
     notes: bool,
     spotlight: u32,
+    voice: u32,
     catch: bool,
     switching: bool,
     /// This is the key above Tab, and Alt with it is ours. What it types depends on the keyboard.
@@ -308,11 +313,18 @@ impl Machine {
         let altgr = ctrl && self.down[VK_RMENU.0 as usize];
         let pressed = Hotkey { win: self.win, ctrl, alt: self.alt, shift: self.shift, key: vk as u8 };
         let chosen = on.spotlight != 0 && pressed.pack() == on.spotlight && !altgr;
-        if chosen || on.catch {
+        let voice = on.voice != 0 && pressed.pack() == on.voice && !altgr;
+        if chosen || voice || on.catch {
             // Neither Start nor the menu of a window opens when Win or Alt is let go.
             self.kept |= self.win;
             self.alt_kept |= self.alt && down;
-            let key = if on.catch { Key::Caught(if altgr { Hotkey::default() } else { pressed }) } else { Key::Spotlight };
+            let key = if on.catch {
+                Key::Caught(if altgr { Hotkey::default() } else { pressed })
+            } else if voice {
+                Key::Voice
+            } else {
+                Key::Spotlight
+            };
             return Verdict { swallow: true, mask: self.win && down && !was, key: (down && !was).then_some(key) };
         }
         // Together with another key they can be the shortcut of a program, and Windows takes them for the volume if nobody does.
@@ -557,6 +569,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     search: SEARCH.load(Relaxed),
                     notes: NOTES.load(Relaxed),
                     spotlight: SPOTLIGHT.load(Relaxed),
+                    voice: VOICE.load(Relaxed),
                     catch: CATCH.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
                     // By its place on the keyboard.
@@ -691,6 +704,15 @@ mod tests {
         assert_eq!(v[2], Verdict::default());
     }
     #[test]
+    fn voice_has_its_own_shortcut_and_ignores_altgr() {
+        let on = On { voice: Hotkey::parse("ctrl+alt+v").unwrap().pack(), ..ALL };
+        let v = run(&mut Machine::default(), &on, &[(VK_LCONTROL.0, true), (VK_LMENU.0, true), (0x56, true), (0x56, false)]);
+        assert_eq!(v[2], Verdict { swallow: true, mask: false, key: Some(Key::Voice) });
+        let altgr = run(&mut Machine::default(), &on, &[(VK_LCONTROL.0, true), (VK_RMENU.0, true), (0x56, true)]);
+        assert_eq!(altgr[2], Verdict::default());
+        assert_eq!(run(&mut Machine::default(), &ALL, &[(VK_LCONTROL.0, true), (VK_LMENU.0, true), (0x56, true)])[2], Verdict::default());
+    }
+    #[test]
     fn a_new_shortcut_is_caught_and_nothing_else_happens() {
         let on = On { catch: true, spotlight: Hotkey::WIN_SPACE.pack(), ..ALL };
         let v = run(&mut Machine::default(), &on, &[(LWIN, true), (0x4B, true), (0x4B, false), (LWIN, false)]);
@@ -713,6 +735,7 @@ mod tests {
         search: true,
         notes: true,
         spotlight: 0,
+        voice: 0,
         catch: false,
         switching: false,
         above_tab: false,

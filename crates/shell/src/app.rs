@@ -176,6 +176,8 @@ const OWN: &str = "events.json";
 const STASH: &str = "stash.json";
 const SCREEN: &str = "screen.json";
 const HABITS: &str = "habits.json";
+const DAILY: &str = "daily.json";
+const MEMOS: &str = "notes.json";
 
 /// Where the agents of a program come from.
 #[derive(Default)]
@@ -198,6 +200,8 @@ pub struct Unsaved {
     pub stash: bool,
     pub screen: bool,
     pub habits: bool,
+    pub daily: bool,
+    pub memos: bool,
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -479,6 +483,10 @@ pub struct App {
     quit: bool,
     /// Settings page remembered while testing another panel (Alt+Tab, bar widget, etc.) so Settings stays open until explicitly closed.
     pub pinned_settings: Option<(Page, isize)>,
+    /// When alarms and events were looked at last, in local time.
+    checked: Option<i64>,
+    /// An alarm makes itself heard.
+    pub ringing: bool,
 }
 
 pub fn file(name: &str) -> PathBuf {
@@ -530,6 +538,8 @@ impl App {
         st.stash.most = Some(st.cfg.feeds.remember);
         st.screen = store::load(&file(SCREEN));
         st.habits = store::load(&file(HABITS));
+        st.daily = store::load(&file(DAILY));
+        st.memos = store::load(&file(MEMOS));
         st.contrast = util::contrast();
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
@@ -656,6 +666,8 @@ impl App {
             pins_were: vec![],
             quit: false,
             pinned_settings: None,
+            checked: None,
+            ringing: false,
         };
         a.tidy();
         if a.st.stash.forget_codes() {
@@ -675,6 +687,7 @@ impl App {
             util::thread("tailscale-ip", move || post_ip(os::tailscale::detect_ip()));
         }
         a.windows();
+        win::unseen(a.st.cfg.general.unseen);
         a.build()?;
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
         // in build would queue a strip helper per screen ahead of that request.
@@ -778,6 +791,7 @@ impl App {
 
     /// Repaint what changed and find out when something happens next.
     fn settle(&mut self) -> Option<Instant> {
+        self.stop_ringing();
         if self.dirty != 0 {
             if self.dirty & topic::TRAY != 0 {
                 self.check_tray();
@@ -1034,7 +1048,10 @@ impl App {
             Tick::Minute => {
                 let was = std::mem::replace(&mut self.st.now, util::local_now());
                 let was_day = was.div_euclid(86_400);
-                self.remind(was);
+                // Not since the clock was looked at last, which an open panel or the seconds on the bar do in between.
+                let last = self.checked.replace(self.st.now);
+                self.remind(last.unwrap_or(was));
+                self.daily(last);
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 if self.st.now.div_euclid(86_400) != was_day {
                     self.dirty |= topic::GITHUB;
@@ -3080,6 +3097,10 @@ impl App {
                 self.st.unfolded = None;
                 self.st.now = util::local_now();
             }
+            What::Daily => {
+                self.forget_rewriting();
+                self.clocks();
+            }
             What::Quick(q) => {
                 let _ = self.to.power.send(power::Pick::Refresh);
                 let _ = self.to.light.send(power::Cmd::Refresh);
@@ -3313,7 +3334,7 @@ impl App {
         }
     }
     /// Do others see the screen? Asked when there is something to tell, so nobody has to watch for it.
-    fn shared(&self) -> bool {
+    pub fn shared(&self) -> bool {
         self.st.cfg.alerts.quiet_shared && os::privacy::shared()
     }
     pub fn quiet(&self) -> bool {
@@ -3351,7 +3372,8 @@ impl App {
                 return;
             }
         }
-        if self.st.cfg.alerts.in_pill && !self.quiet() {
+        // An alarm that rings has to stay until somebody has seen it.
+        if self.st.cfg.alerts.in_pill && !self.quiet() && !self.ringing {
             self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
             self.st.told_on = self.teller();
             self.dirty |= topic::NOTES;
@@ -3873,7 +3895,7 @@ impl App {
         self.say_long(&title, when.trim_end(), To::Event(link));
     }
     /// Say something that somebody who has just left the desk should still find.
-    fn say_long(&mut self, title: &str, body: &str, to: To) {
+    pub fn say_long(&mut self, title: &str, body: &str, to: To) {
         self.say(title, body);
         if let Some(t) = &mut self.st.toast {
             (t.to, t.until) = (to, t.until.max(Instant::now() + Duration::from_secs(20)));
@@ -4049,6 +4071,9 @@ impl App {
         if !self.run.hands_off && (was.cursor != now.cursor || (now.cursor.style != bar_core::config::CursorStyle::Default && was.look.accent != now.look.accent)) {
             os::cursor::apply(&now.cursor, self.st.pal.accent);
         }
+        if was.general.unseen != now.general.unseen {
+            win::unseen(now.general.unseen);
+        }
         if was.phone != now.phone && !self.run.hands_off {
             self.to.phone = os::tailscale::start(now.phone.clone(), self.link.post(Msg::Phone));
         }
@@ -4110,6 +4135,12 @@ impl App {
         if u.habits {
             ok &= to.save(file(HABITS), &st.habits).is_ok();
         }
+        if u.daily {
+            ok &= to.save(file(DAILY), &st.daily).is_ok();
+        }
+        if u.memos {
+            ok &= to.save(file(MEMOS), &st.memos).is_ok();
+        }
         if !ok {
             // The disk may be full or busy; what is not written yet is not forgotten.
             self.unsaved = u;
@@ -4126,6 +4157,8 @@ impl App {
             Some(STASH) => u.stash = true,
             Some(SCREEN) => u.screen = true,
             Some(HABITS) => u.habits = true,
+            Some(DAILY) => u.daily = true,
+            Some(MEMOS) => u.memos = true,
             _ => return,
         }
         self.after(Tick::Save, 30_000);

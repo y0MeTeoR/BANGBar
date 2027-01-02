@@ -712,6 +712,11 @@ pub fn reaches(h: isize, monitor: isize, (l, t, r, b): (i32, i32, i32, i32)) -> 
         seen(w).is_some_and(|q| q.left < r && q.right > l && q.top < b && q.bottom > t)
     }
 }
+/// The same for others, unless it is minimized: left, top, width, height.
+pub fn place(h: isize) -> Option<[f32; 4]> {
+    let r = Some(hwnd(h)).filter(|w| !unsafe { IsIconic(*w) }.as_bool()).and_then(seen)?;
+    (r.right > r.left && r.bottom > r.top).then_some([r.left, r.top, r.right - r.left, r.bottom - r.top].map(|v| v as f32))
+}
 /// Where a window is, without the invisible edges that are there to be grabbed.
 fn seen(w: HWND) -> Option<RECT> {
     let mut q = RECT::default();

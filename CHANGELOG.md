@@ -3,6 +3,23 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Bar: what they will notice, in plain words.
 
+## 0.10.0
+
+### Nouveau
+
+Rien ne change tant que vous n'activez rien, dans les Paramètres de Bar.
+
+- **Chaque jour** (page **Accueil**) : alarmes et rappels, abonnements, habitudes, convertisseur et heure d'autres villes. Une alarme ne sonne que si le PC est allumé et éveillé.
+- **Thèmes tout prêts** (page **Apparence**) : huit apparences, à copier et à partager en une ligne de texte.
+- **Alt+Tab** : deux nouveaux styles, **Accordéon** et **Plan de l'écran**, et sept façons d'apparaître.
+- **Masquer Bar dans les captures** et les partages d'écran (page **Confidentialité**).
+
+### Corrigé
+
+- Les **notes rapides** de l'accueil disparaissaient quand Bar redémarrait. Elles sont maintenant gardées.
+- Avec les secondes affichées, le rappel d'un événement du calendrier pouvait ne pas venir.
+- **Alt+Tab**, style Carrousel : un clic ouvre maintenant la bonne fenêtre, et les flèches haut et bas ne changent plus de fenêtre au hasard.
+
 ## 0.9.0
 
 ### Nouveau

@@ -214,6 +214,30 @@ The words of a song (`core/lyrics.rs`) are off until somebody wants them. Then l
 and what it says stays in memory. Only a recording of the same length is taken, or the words would come at the wrong time. A timer waits for the next
 line, and only while it can be seen. All lines share one width in the pill.
 
+## Every day
+
+Alarms, subscriptions, habits, other clocks and the converter are off until somebody wants them (`[daily]` in the settings). What they know and how
+typed words are read is in `core/daily.rs`, `core/units.rs` and `core/cities.rs`; `shell/daily.rs` does the rest.
+
+There is no timer for an alarm. The minute of the clock asks for everything that has come since the minute before, so one is neither skipped nor
+told twice, and after sleep whatever was missed is told. At the start something that happens once is told however late it is, what comes back only if it is now. A PC that sleeps is not woken. An alarm rings for as long as its
+notification is there: whatever takes that away also ends the sound. Without the pill it has a corner of the screen, as agents do.
+
+How far a city is ahead comes from the time zones of Windows, which know about summer time. Some zones are only in newer versions; then the next name
+in the list is taken.
+
+A look is one line of text, `bar-look:1 theme=dark …` (`core/themes.rs`). It can only hold what is on the page for the look, and a line with
+anything unknown or wrong in it is refused, so one from a stranger can do nothing else.
+
+## Alt+Tab
+
+Live pictures of windows are drawn by Windows above everything of ours. So on the map of the screen no picture may lie across the ring around the
+chosen window, and a small window is above a large one, or nobody could point at it. Windows of the same size behind each other are icons below the map.
+
+## Not in pictures
+
+`general.unseen` gives our windows `WDA_EXCLUDEFROMCAPTURE`. Windows then leaves them out of screenshots, recordings and shared screens.
+
 ## Handing on the keyboard
 
 Start needs the keyboard, so its window is the one in front when something is launched from it. Windows lets a program we start take over from there,
@@ -608,6 +632,8 @@ In `%LOCALAPPDATA%\Bar` (or the folder in `BAR_HOME`):
 |---|---|
 | `config.toml` | settings; read again when somebody else changes it; a wrong value falls back alone, an unreadable file is kept as `config.broken.toml` |
 | `todos.json`, `events.json`, `stash.json`, `screen.json` | your data; `stash.json` is sealed |
+| `daily.json` | alarms, subscriptions, habits and cities |
+| `notes.json` | the quick notes, the newest first |
 | `habits.json` | what was chosen in the search for which letters: the last 400, only apps, tools and pages of the settings |
 | `stash` | the pictures that were copied |
 | `taskbar.txt` | there only while the taskbar is hidden |

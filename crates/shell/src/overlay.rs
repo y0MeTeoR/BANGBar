@@ -9,9 +9,9 @@ use crate::win;
 use bar_compose::painter::Shared;
 use bar_compose::parts::{Frame, Lens};
 use bar_compose::play::{Away, Carrier, Held, Touch};
-use bar_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Thumbs};
+use bar_compose::{Backdrop, Bitmap, Entrance, Gfx, Glass, GlassStyle, Layer, Shape, Thumbs};
 use bar_core::color::Color;
-use bar_core::config::{Backing, Corner, Edge, Island, StartAt, SwitcherAt, TrayDrop};
+use bar_core::config::{Backing, Corner, Edge, Island, StartAt, SwitcherAt, SwitcherOpens, TrayDrop};
 use bar_core::layout::Seat;
 use bar_core::{rect, Rect};
 use bar_motion::Motion;
@@ -81,7 +81,7 @@ pub fn floats(st: &State, w: &What) -> bool {
 /// The island that normally expands, even when the panel is set to float.
 pub fn panel_owner(w: &What) -> Option<Island> {
     match w {
-        What::Home | What::Player | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
+        What::Home | What::Player | What::Daily | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
         _ => layout::widget_owner(w),
     }
@@ -130,6 +130,18 @@ pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>
 /// Start can open in the middle of the screen too.
 fn centred(st: &State, w: &What) -> bool {
     *w == What::Start && st.cfg.search.start_at == StartAt::Middle
+}
+/// Somebody who chooses how Alt+Tab opens wants to see it, so it takes longer than it does otherwise.
+const CHOSEN: f32 = 1.6;
+fn entrance(o: SwitcherOpens) -> Option<Entrance> {
+    Some(match o {
+        SwitcherOpens::Grow | SwitcherOpens::Once => return None,
+        SwitcherOpens::Fade => Entrance::Fade,
+        SwitcherOpens::Slide => Entrance::Slide,
+        SwitcherOpens::Rise => Entrance::Rise,
+        SwitcherOpens::Zoom => Entrance::Zoom,
+        SwitcherOpens::Unroll => Entrance::Unroll,
+    })
 }
 pub fn in_the_middle(w: &What) -> bool {
     matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher | What::Spotlight)
@@ -257,6 +269,8 @@ pub struct Overlay {
     lens: Lens,
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
+    /// Until then what has just opened is still on its way.
+    entering: Instant,
     thumbs_for: Vec<(isize, Rect)>,
     strip: Option<Strip>,
     strip_tries: u8,
@@ -350,6 +364,7 @@ impl Overlay {
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
             thumbs_at: None,
+            entering: Instant::now(),
             thumbs_for: vec![],
             strip: None,
             strip_tries: 0,
@@ -834,8 +849,19 @@ impl Overlay {
                         _ => edge.turn((edge.turn(p.from.center_point()).0, edge.turn(foot(r)).1)),
                     };
                     // Alt+Tab has waited already, and somebody is waiting for it.
-                    let time = if p.what == What::Switcher { motion.popover().mul_f32(0.4) } else { motion.popover() };
-                    note(s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time));
+                    let at = (at.0 * self.scale, at.1 * self.scale);
+                    let opens = st.cfg.switcher.opens;
+                    note(match entrance(opens) {
+                        _ if p.what != What::Switcher => s.glass.pop_in(at, motion.popover()),
+                        // One that was chosen to be seen takes the time for it.
+                        Some(how) => {
+                            let time = motion.popover().mul_f32(CHOSEN);
+                            self.entering = Instant::now() + time;
+                            s.glass.enter(how, time)
+                        }
+                        None if opens == SwitcherOpens::Once => s.glass.show(),
+                        None => s.glass.pop_in(at, motion.popover().mul_f32(0.4)),
+                    });
                     *slot = Some(s);
                 }
                 (Some(_), None) => {
@@ -844,7 +870,11 @@ impl Overlay {
                         What::StartFolder(_) => s.fold(motion, folder_icon),
                         _ => match source(&s.what, &self.bar) {
                             Some(to) => s.fold(motion, Some(to)),
-                            None => s.glass.pop_out(motion.popover().mul_f32(0.8)),
+                            None if s.what == What::Switcher && st.cfg.switcher.opens == SwitcherOpens::Once => s.glass.hide(),
+                            None => match entrance(st.cfg.switcher.opens).filter(|_| s.what == What::Switcher) {
+                                Some(how) => s.glass.leave(how, motion.popover().mul_f32(0.8)),
+                                None => s.glass.pop_out(motion.popover().mul_f32(0.8)),
+                            },
                         },
                     });
                     self.leaving.push((s, None));
@@ -990,6 +1020,8 @@ impl Overlay {
         let now = Instant::now();
         let there = self.pop.as_ref().map_or(Duration::ZERO, |s| s.glass.left(now));
         let delay = if self.sheet.is_some() { motion.content_out() / 2 } else { motion.popover().max(there) };
+        // They lie on top of the glass and do not move with it, so they wait until it is there.
+        let delay = delay.max(self.entering.saturating_duration_since(now));
         match plan_thumbs(&list, self.thumbs.shows(&list), self.thumbs_at, &self.thumbs_for, now, delay) {
             ThumbPlan::Clear => {
                 self.thumbs.clear();
@@ -1622,7 +1654,7 @@ mod tests {
         st.cfg.search.start_at = StartAt::Pill;
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;
-            for what in [What::Start, What::Home, What::Player, What::Clips, What::Code, What::Shot, What::Update] {
+            for what in [What::Start, What::Home, What::Player, What::Daily, What::Clips, What::Code, What::Shot, What::Update] {
                 assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Pill));
             }
             for what in [What::Quick(Quick::Main), What::Weather] {

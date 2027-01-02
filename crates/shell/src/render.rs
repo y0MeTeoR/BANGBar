@@ -363,7 +363,54 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.update = new_version(true);
             What::Home
         }
+        n if n.starts_with("daily") || n.starts_with("menu-alarm") || matches!(n, "menu-bill" | "menu-habit") => {
+            use bar_core::daily::{alarm, bill, Repeat};
+            st.cfg.daily = bar_core::config::DailyCfg { alarms: true, bills: true, habits: true, converter: true, cities: true };
+            let (now, today) = (st.now, st.today());
+            let empty = n == "daily-empty";
+            for (text, repeat) in [("Water the plants 8:15", Some(Repeat::Days(0b0100101))), ("Wake up 6:45", Some(Repeat::WORKDAYS)), ("Dentist tomorrow 15:00", None)].into_iter().filter(|_| !empty)
+            {
+                let mut w = alarm(text, now)?;
+                w.repeat = repeat.unwrap_or(w.repeat);
+                st.daily.add_alarm(w, now);
+            }
+            for text in ["Music 10.99 €", "Cloud storage 2.99 €", "Domain 14 €"] {
+                st.daily.add_bill(bill(text, today)?, today, 1);
+            }
+            for (title, days) in [("Read for twenty minutes", 5), ("Walk", 2)] {
+                st.daily.add_habit(title);
+                let id = st.daily.habits.last()?.id;
+                (1..=days).for_each(|d| st.daily.tick(id, Date::from_days(today.days() - d)));
+            }
+            for (city, minutes) in [("Tokyo", 420), ("New York", -360), ("London", -60)] {
+                let p = bar_core::cities::find(city).into_iter().next()?;
+                st.ahead.insert(p.zone.clone(), now - os::util::now() + minutes * 60);
+                st.daily.add_place(p);
+            }
+            st.drafts.insert(Field::Convert, TextBox::new("10 km"));
+            let alarm = st.daily.alarms.first().map_or(0, |a| a.id);
+            st.kit = match n {
+                "daily-bills" => Kit::Bills,
+                "daily-habits" => Kit::Habits,
+                "daily-convert" => Kit::Convert,
+                "daily-cities" => Kit::Cities,
+                _ => Kit::Alarms,
+            };
+            match n {
+                "menu-alarm" => What::Menu(Menu::Alarm(alarm)),
+                "menu-alarm-days" => What::Menu(Menu::AlarmDays(alarm)),
+                "menu-bill" => What::Menu(Menu::Bill(st.daily.bills.first()?.id)),
+                "menu-habit" => What::Menu(Menu::Habit(st.daily.habits.first()?.id)),
+                _ => What::Daily,
+            }
+        }
+        "menu-themes" => What::Menu(Menu::Themes),
+        "menu-switcher-style" => What::Menu(Menu::SwitcherStyle),
+        "menu-switcher-opens" => What::Menu(Menu::SwitcherOpens),
         "switcher" => {
+            st.map = vec![rect(0.0, 0.0, 1920.0, 1080.0)];
+            let spots = [rect(0.0, 0.0, 1920.0, 1080.0), rect(120.0, 90.0, 980.0, 700.0), rect(900.0, 300.0, 900.0, 680.0), rect(300.0, 500.0, 700.0, 500.0)];
+            st.places = st.switch.iter().copied().filter(|h| !st.wins.iter().any(|w| w.hwnd == *h && w.minimized)).zip(spots.into_iter().cycle()).take(4).collect();
             st.pointed = st.switch.get(st.selected).copied();
             What::Switcher
         }

@@ -95,6 +95,20 @@ pub struct Shape {
     pub radius: f32,
 }
 
+/// How a piece of glass can come into sight when it does not grow from its place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Entrance {
+    Fade,
+    /// From the side.
+    Slide,
+    /// From below.
+    Rise,
+    /// From in front, larger than it is going to be.
+    Zoom,
+    /// From a line in its middle.
+    Unroll,
+}
+
 pub struct Glass {
     gfx: Rc<Gfx>,
     pub root: ContainerVisual,
@@ -435,6 +449,38 @@ impl Glass {
         self.fade_out(time)?;
         zoom(&self.root, None, 0.96, time)
     }
+    /// Come into sight in a way that was chosen for it.
+    pub fn enter(&self, how: Entrance, time: Duration) -> Result<()> {
+        self.show()?;
+        if time.is_zero() {
+            return Ok(());
+        }
+        let r = self.target().rect;
+        self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy(), Z: 0.0 })?;
+        fade(&self.root, Some(0.0), 1.0, time, Duration::ZERO)?;
+        match how {
+            Entrance::Fade => Ok(()),
+            Entrance::Slide => ramp(&self.root, h!("Offset.X"), Some(-r.w.min(900.0) * 0.22), 0.0, time),
+            Entrance::Rise => ramp(&self.root, h!("Offset.Y"), Some(r.h.min(700.0) * 0.25), 0.0, time),
+            Entrance::Zoom => zoom(&self.root, Some(1.18), 1.0, time),
+            Entrance::Unroll => ramp(&self.root, h!("Scale.Y"), Some(0.06), 1.0, time),
+        }
+    }
+    /// And out of it, the same way on.
+    pub fn leave(&self, how: Entrance, time: Duration) -> Result<()> {
+        if time.is_zero() || !self.visible() {
+            return self.hide();
+        }
+        self.fade_out(time)?;
+        let r = self.target().rect;
+        match how {
+            Entrance::Fade => Ok(()),
+            Entrance::Slide => ramp(&self.root, h!("Offset.X"), None, r.w.min(900.0) * 0.22, time),
+            Entrance::Rise => ramp(&self.root, h!("Offset.Y"), None, r.h.min(700.0) * 0.25, time),
+            Entrance::Zoom => zoom(&self.root, None, 1.12, time),
+            Entrance::Unroll => ramp(&self.root, h!("Scale.Y"), None, 0.06, time),
+        }
+    }
     /// Appear in place. On its way out it turns around where it is.
     pub fn fade_in(&self, time: Duration) -> Result<()> {
         let from = (!self.leaving()).then_some(0.0);
@@ -513,6 +559,10 @@ fn fade_by(ease: impl Fn(&Compositor) -> Result<CubicBezierEasingFunction>, v: &
 const SIDES: [&HSTRING; 2] = [h!("Scale.X"), h!("Scale.Y")];
 
 pub fn zoom(v: &impl Interface, from: Option<f32>, to: f32, time: Duration) -> Result<()> {
+    SIDES.iter().try_for_each(|n| ramp(v, n, from, to, time))
+}
+/// One number of it on its way to a value, in that time.
+fn ramp(v: &impl Interface, name: &HSTRING, from: Option<f32>, to: f32, time: Duration) -> Result<()> {
     let v: Visual = v.cast()?;
     let c = v.Compositor()?;
     let a = c.CreateScalarKeyFrameAnimation()?;
@@ -521,7 +571,7 @@ pub fn zoom(v: &impl Interface, from: Option<f32>, to: f32, time: Duration) -> R
     }
     a.InsertKeyFrameWithEasingFunction(1.0, to, &ease(&c)?)?;
     a.SetDuration(span(time.max(Duration::from_millis(1))))?;
-    SIDES.iter().try_for_each(|n| v.StartAnimation(n, &a))
+    v.StartAnimation(name, &a)
 }
 
 /// Set one number of something that may be moving, at once. An animation surely takes the place of

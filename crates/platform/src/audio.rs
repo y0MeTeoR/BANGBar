@@ -278,6 +278,12 @@ pub fn ring(on: bool) {
     };
 }
 
+/// Ring over and over, until `ring(false)`.
+pub fn ring_on() {
+    let file = HSTRING::from(crate::util::system("..\\Media\\Alarm01.wav"));
+    let _ = unsafe { PlaySoundW(&file, None, SND_FILENAME | SND_ASYNC | SND_LOOP) };
+}
+
 /// Runs until the sender is dropped.
 pub fn start(post: Post<Sound>) -> Sender<Cmd> {
     let (tx, rx) = channel();

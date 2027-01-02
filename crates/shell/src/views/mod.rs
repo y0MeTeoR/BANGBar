@@ -2,6 +2,7 @@
 pub mod bar;
 pub mod clips;
 pub mod crew;
+pub mod daily;
 pub mod home;
 pub mod marks;
 pub mod menu;
@@ -65,6 +66,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Player => tr("Music").into(),
         What::StartFolder(_) => st.start_folder().map_or_else(|| tr("Folder").into(), |f| f.name.clone()),
         What::Calendar => tr("Calendar").into(),
+        What::Daily => tr("Every day").into(),
         What::Start => tr("Start").into(),
         What::Spotlight => tr("Quick search").into(),
         What::Code => tr("Login code").into(),
@@ -82,6 +84,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Menu(Menu::End(p)) => menu::ending(st, p),
         What::Menu(Menu::Reset(p)) => settings::reset(*p).0.into(),
         What::Menu(Menu::Keyboard) => tr("Keyboard language").into(),
+        What::Menu(Menu::Themes) => tr("Ready-made themes").into(),
         What::Menu(Menu::Desktops) => tr("Virtual desktops").into(),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
@@ -119,6 +122,7 @@ pub fn topics(w: &What) -> u32 {
         What::Player => MEDIA | SOUND | ICONS | VIEW,
         What::Start | What::Spotlight | What::StartFolder(_) => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Calendar => AGENDA | CLOCK | EDIT | VIEW,
+        What::Daily => LISTS | CLOCK | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
         What::Shot => PILL | LISTS | ICONS | VIEW,
@@ -130,6 +134,7 @@ pub fn topics(w: &What) -> u32 {
         What::Carried(_) => APPS | ICONS,
         What::Menu(Menu::Keyboard) => VIEW | KEYBOARD,
         What::Menu(Menu::Desktops) => VIEW | APPS,
+        What::Menu(Menu::AlarmDays(_)) => VIEW | LISTS,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
         What::Note => NOTES | ICONS,
@@ -195,6 +200,7 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
         What::Note => (st.toast.as_ref().map_or(String::new(), |t| format!("note{}{}", t.note.id, t.note.title)), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Player => ("player".into(), (st.tab == Tab::Lyrics).to_string()),
+        What::Daily => ("daily".into(), format!("{:?}", daily::kit(st))),
         What::Clips => (format!("clips{}", st.peek), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).trim().is_empty()), String::new()),
@@ -216,6 +222,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Home => home::size(st, sh, ctx),
         What::Player => home::player_size(st),
         What::Calendar => home::month_size(st, ctx),
+        What::Daily => daily::size(st, ctx),
         What::Start => start::size(st, ctx),
         What::Spotlight => start::spotlight_size(st, ctx),
         What::StartFolder(_) => start::folder_size(st, ctx),
@@ -263,6 +270,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Home => home::draw(ui),
         What::Player => home::draw_player(ui),
         What::Calendar => home::month(ui),
+        What::Daily => daily::draw(ui),
         What::Start => start::draw(ui),
         What::Spotlight => start::spotlight(ui),
         What::StartFolder(_) => start::folder(ui),
@@ -294,6 +302,7 @@ pub use home::{crowded_out, day, day_row};
 pub fn body(ui: &mut Ui, w: &What) {
     match w {
         What::Home | What::Player => home::body(ui),
+        What::Daily => daily::body(ui),
         What::Start => start::body(ui),
         What::StartFolder(_) => start::folder_body(ui),
         What::Clips => clips::body(ui),

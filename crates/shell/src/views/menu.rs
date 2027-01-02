@@ -4,12 +4,14 @@ use crate::state::*;
 use crate::ui::*;
 use bar_compose::painter::Shared;
 use bar_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine, Island};
-use bar_core::i18n::tr;
+use bar_core::daily::{Every, Repeat};
+use bar_core::date::Date;
+use bar_core::i18n::{capital, plural, tr, weekday_alone};
 use bar_core::jumps;
 use bar_core::removal::{self, Remove};
 use bar_core::start::Tile;
 use bar_core::stash::StashKind;
-use bar_core::{rect, Rect};
+use bar_core::{rect, themes, Rect};
 use bar_platform::stats::{may_end, Process};
 use bar_platform::util;
 
@@ -233,6 +235,66 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 i(if st.cfg.cursor.style == style { g::CHECK } else { NONE }, super::settings::cursor_style_name(style), Act::Set(std::rc::Rc::new(move |c: &mut Config| c.cursor.style = style)))
             };
             super::settings::CURSOR_STYLES.map(line).into()
+        }
+        Menu::Themes => {
+            let now = &st.cfg.look;
+            let mut v: Vec<_> = themes::READY.iter().enumerate().map(|(n, (name, line))| i(if themes::worn(line, now) { g::CHECK } else { NONE }, tr(name), Act::Look(Wear::Ready(n)))).collect();
+            v.extend([None, i(g::COPY, tr("Copy this look"), Act::Look(Wear::Copy)), i(g::PASTE, tr("Paste a look"), Act::Look(Wear::Paste))]);
+            if st.look_before.is_some() {
+                v.push(i(g::BACK, tr("The look before"), Act::Look(Wear::Back)));
+            }
+            v
+        }
+        Menu::SwitcherStyle => {
+            let now = st.cfg.switcher.style;
+            let line = |(s, label)| i(if now == s { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c: &mut Config| c.switcher.style = s)));
+            super::settings::switcher_styles().map(line).into()
+        }
+        Menu::SwitcherOpens => {
+            let now = st.cfg.switcher.opens;
+            let line = |(s, label)| i(if now == s { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c: &mut Config| c.switcher.opens = s)));
+            super::settings::switcher_opens().map(line).into()
+        }
+        Menu::Alarm(id) => {
+            let Some(a) = st.daily.alarms.iter().find(|a| a.id == *id) else { return vec![] };
+            let day = a.next(st.now).map_or(st.today(), Date::of);
+            let choice = [
+                (Repeat::Once(day), tr("Only once")),
+                (Repeat::DAILY, tr("Every day")),
+                (Repeat::WORKDAYS, tr("Weekdays")),
+                (Repeat::WEEKEND, tr("Weekends")),
+                (Repeat::Month(day.d), tr("Every month")),
+                (Repeat::Year(day.m, day.d), tr("Every year")),
+            ];
+            let same = |r: Repeat| std::mem::discriminant(&r) == std::mem::discriminant(&a.repeat) && (!matches!(r, Repeat::Days(_)) || r == a.repeat);
+            let own = matches!(a.repeat, Repeat::Days(_)) && !choice.iter().any(|c| c.0 == a.repeat);
+            let mut v: Vec<_> = choice.into_iter().map(|(r, label)| i(if same(r) { g::CHECK } else { NONE }, label, Act::Daily(Do::Repeat(*id, r)))).collect();
+            v.extend([
+                i(if own { g::CHECK } else { NONE }, tr("On certain days…"), Act::Open(What::Menu(Menu::AlarmDays(*id)))),
+                None,
+                i(if a.ring { g::CHECK } else { NONE }, tr("Ring"), Act::Daily(Do::Ring(*id))),
+                i(g::EDIT, tr("Edit"), Act::Daily(Do::Edit(Kit::Alarms, *id))),
+                bad(g::DELETE, tr("Delete"), Act::Daily(Do::Delete(Kit::Alarms, *id))),
+            ]);
+            v
+        }
+        Menu::AlarmDays(id) => {
+            let Some(a) = st.daily.alarms.iter().find(|a| a.id == *id) else { return vec![] };
+            let on = |d: usize| matches!(a.repeat, Repeat::Days(m) if m >> d & 1 == 1);
+            let days = (0..7).map(|n| (st.first_day() + n) % 7);
+            days.map(|d| i(if on(d) { g::CHECK } else { NONE }, &capital(weekday_alone(d)), Act::Daily(Do::Day(*id, d)))).collect()
+        }
+        Menu::Bill(id) => {
+            let Some(b) = st.daily.bills.iter().find(|b| b.id == *id) else { return vec![] };
+            let mut v: Vec<_> = Every::ALL.iter().map(|e| i(if b.every == *e { g::CHECK } else { NONE }, super::daily::every(*e), Act::Daily(Do::Every(*id, *e)))).collect();
+            v.push(None);
+            let before = [(0, tr("No reminder").to_string())].into_iter().chain([1, 3, 7].map(|n| (n, tr("Remind {} before").replace("{}", &plural(n as u64, "day", "days")))));
+            v.extend(before.map(|(n, label)| i(if b.before == n { g::BELL } else { NONE }, &label, Act::Daily(Do::Before(*id, n)))));
+            v.extend([None, i(g::EDIT, tr("Edit"), Act::Daily(Do::Edit(Kit::Bills, *id))), bad(g::DELETE, tr("Delete"), Act::Daily(Do::Delete(Kit::Bills, *id)))]);
+            v
+        }
+        Menu::Habit(id) => {
+            vec![i(g::EDIT, tr("Rename"), Act::Daily(Do::Edit(Kit::Habits, *id))), bad(g::DELETE, tr("Delete"), Act::Daily(Do::Delete(Kit::Habits, *id)))]
         }
         Menu::SecondCalendar => {
             let line = |of: Calendar| {

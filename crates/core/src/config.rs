@@ -62,7 +62,12 @@ choice!(
 );
 choice!(
     /// Layout of Alt+Tab: live preview grid, carousel, spotlight split, large cards, compact list, or icon strip.
-    SwitcherStyle { Grid, Carousel, Spotlight, Cards, List, Strip }
+    /// Accordion unfolds the chosen one between the others, and the map shows all windows where they are on the screen.
+    SwitcherStyle { Grid, Carousel, Spotlight, Cards, List, Strip, Accordion, Map }
+);
+choice!(
+    /// How Alt+Tab comes into sight.
+    SwitcherOpens { Grow, Fade, Slide, Rise, Zoom, Unroll, Once }
 );
 choice!(
     /// Which virtual desktops Alt+Tab includes.
@@ -364,6 +369,21 @@ pub struct Config {
     pub tools: Tools,
     pub cursor: CursorCfg,
     pub phone: PhoneCfg,
+    pub daily: DailyCfg,
+}
+
+/// The tools for every day, each with a switch of its own. What is in them is kept in a file of its own, see `daily`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DailyCfg {
+    pub alarms: bool,
+    /// Subscriptions.
+    pub bills: bool,
+    pub habits: bool,
+    /// Units, in the search as well.
+    pub converter: bool,
+    /// The clocks of other places.
+    pub cities: bool,
 }
 
 /// Tailscale iPhone bridge settings (no Wi-Fi or KDE Connect needed).
@@ -500,6 +520,8 @@ pub struct General {
     pub welcomed: bool,
     /// Ask GitHub for new versions.
     pub updates: bool,
+    /// Leave Bar out of screenshots, recordings and what is shared of the screen.
+    pub unseen: bool,
 }
 
 /// Alt+Tab, unless it is left to Windows.
@@ -508,6 +530,7 @@ pub struct General {
 pub struct Switcher {
     pub place: SwitcherAt,
     pub style: SwitcherStyle,
+    pub opens: SwitcherOpens,
     pub size: SwitcherSize,
     pub desktops: SwitcherDesktops,
     /// Pointing at a window does not choose it.
@@ -527,11 +550,18 @@ pub struct Switcher {
     /// Open Alt+Tab immediately without the 90 ms quick-switch delay.
     pub instant: bool,
 }
+impl Switcher {
+    /// Whether pointing at a window chooses it. The carousel would turn, and bring another one under the pointer.
+    pub fn pointing_chooses(&self) -> bool {
+        !self.by_click && self.style != SwitcherStyle::Carousel
+    }
+}
 impl Default for Switcher {
     fn default() -> Self {
         Self {
             place: SwitcherAt::Middle,
             style: SwitcherStyle::Grid,
+            opens: SwitcherOpens::Grow,
             size: SwitcherSize::Normal,
             desktops: SwitcherDesktops::Windows,
             by_click: false,
@@ -1316,6 +1346,7 @@ impl Default for General {
             second_calendar: Calendar::Off,
             welcomed: false,
             updates: true,
+            unseen: false,
         }
     }
 }
@@ -1658,6 +1689,7 @@ impl Config {
             tools: section(&t, "tools"),
             cursor: section(&t, "cursor"),
             phone: section(&t, "phone"),
+            daily: section(&t, "daily"),
         };
         // Up to 0.6 there was one row, and at its end the button for the desktop went to the corner by itself.
         if t.get("bar").is_some_and(|b| b.get("right").is_none()) && c.bar.order.last() == Some(&Island::ShowDesktop) {
@@ -1769,6 +1801,14 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_carousel_does_not_turn_under_the_pointer() {
+        let mut s = Switcher::default();
+        assert!(s.pointing_chooses());
+        s.style = SwitcherStyle::Carousel;
+        assert!(!s.pointing_chooses());
+        assert!(!Switcher { by_click: true, ..Default::default() }.pointing_chooses());
+    }
     #[test]
     fn batteries_show_for_a_new_user_and_a_choice_is_kept() {
         for new in [Config::default(), Config::parse(""), Config::parse("[status]\nseconds = true")] {

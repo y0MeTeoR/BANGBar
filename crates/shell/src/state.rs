@@ -37,6 +37,8 @@ pub enum What {
     Player,
     /// The whole month, which the clock can open.
     Calendar,
+    /// Alarms, subscriptions, habits, the converter and other clocks.
+    Daily,
     Start,
     /// The search in the middle of the screen, without anything of Start.
     Spotlight,
@@ -102,6 +104,16 @@ pub enum Menu {
     Fonts,
     /// The cursor styles to choose from.
     CursorStyle,
+    /// The ready-made looks, and the ways to hand one on.
+    Themes,
+    /// The layouts of Alt+Tab, and how it comes into sight.
+    SwitcherStyle,
+    SwitcherOpens,
+    /// What can be done with an alarm, and the days of the week it comes on.
+    Alarm(u32),
+    AlarmDays(u32),
+    Bill(u32),
+    Habit(u32),
     /// The screens to change the settings for.
     Screens,
     /// The ways to show the date.
@@ -208,6 +220,68 @@ pub enum Tab {
     Lyrics,
 }
 
+/// The tools for every day, in their panel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Kit {
+    #[default]
+    Alarms,
+    Bills,
+    Habits,
+    Convert,
+    Cities,
+}
+impl Kit {
+    pub const ALL: [Kit; 5] = [Kit::Alarms, Kit::Bills, Kit::Habits, Kit::Convert, Kit::Cities];
+    pub fn on(self, c: &bar_core::config::DailyCfg) -> bool {
+        match self {
+            Kit::Alarms => c.alarms,
+            Kit::Bills => c.bills,
+            Kit::Habits => c.habits,
+            Kit::Convert => c.converter,
+            Kit::Cities => c.cities,
+        }
+    }
+    /// Where one types for it.
+    pub fn field(self) -> Field {
+        match self {
+            Kit::Alarms => Field::Alarm,
+            Kit::Bills => Field::Bill,
+            Kit::Habits => Field::Habit,
+            Kit::Convert => Field::Convert,
+            Kit::Cities => Field::Place,
+        }
+    }
+}
+/// What one can do there. Everything goes by its number: the lists change their order.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Do {
+    Show(Kit),
+    /// Switch an alarm on or off.
+    Alarm(u32),
+    Ring(u32),
+    Repeat(u32, bar_core::daily::Repeat),
+    /// One of the days of the week more or less.
+    Day(u32, usize),
+    Every(u32, bar_core::daily::Every),
+    /// Speak of a subscription so many days before.
+    Before(u32, i64),
+    Habit(u32, Date),
+    Place(bar_core::daily::Place),
+    Leave(String),
+    /// Put it back into the field to write it anew.
+    Edit(Kit, u32),
+    Delete(Kit, u32),
+}
+/// What to do with the look as a whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wear {
+    Ready(usize),
+    Copy,
+    Paste,
+    /// The one before the last change of this kind.
+    Back,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
     Search,
@@ -239,6 +313,12 @@ pub enum Field {
     Calc,
     /// What to say to an agent, or the answer to its question.
     Ask,
+    /// A new alarm, subscription, habit, something to convert, a city.
+    Alarm,
+    Bill,
+    Habit,
+    Convert,
+    Place,
 }
 
 /// What one can do with an agent without leaving the bar. What answers a request names it: another one may have taken its place.
@@ -560,6 +640,8 @@ pub enum Act {
     Agent(String),
     /// On the card of the agents.
     Crew(Deed),
+    Daily(Do),
+    Look(Wear),
     NoteDismiss(u32),
     NotesDismiss(Vec<u32>),
     /// Show all notifications of a sender, or only the newest again.
@@ -728,6 +810,10 @@ pub enum To {
     Upgrade,
     /// A timer that is over; whether it was one to focus.
     Timer(bool),
+    /// An alarm with that name, to be put off.
+    Alarm(String),
+    /// One of the tools for every day.
+    Daily(Kit),
     /// Something in the calendar, with the address if it is a video call.
     Event(Option<String>),
 }
@@ -985,6 +1071,15 @@ pub struct State {
     pub stash: Stash,
     pub screen: ScreenTime,
     pub habits: Habits,
+    pub daily: bar_core::daily::Daily,
+    /// The one of its tools that is on show.
+    pub kit: Kit,
+    /// What is being written anew in its field.
+    pub rewriting: Option<(Kit, u32)>,
+    /// How many seconds the clock of a time zone is ahead of UTC, as of when that was asked.
+    pub ahead: HashMap<String, i64>,
+    /// The look before a ready-made one took its place.
+    pub look_before: Option<bar_core::config::Look>,
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
@@ -1035,6 +1130,9 @@ pub struct State {
     pub replying: Option<u32>,
     /// Detected local Tailscale IPv4 address (100.x.y.z), if available.
     pub tailscale_ip: Option<String>,
+    /// Where the screens are, and the windows in the switcher on them, for its map: in pixels, as of when it opened.
+    pub map: Vec<bar_core::Rect>,
+    pub places: HashMap<isize, bar_core::Rect>,
     /// The window under the pointer in the switcher.
     pub pointed: Option<isize>,
     pub monitor: isize,
@@ -1198,6 +1296,11 @@ impl State {
             stash: Default::default(),
             screen: Default::default(),
             habits: Default::default(),
+            daily: Default::default(),
+            kit: Kit::default(),
+            rewriting: None,
+            ahead: Default::default(),
+            look_before: None,
             accounts: vec![],
             found: Default::default(),
             github: vec![],
@@ -1231,6 +1334,8 @@ impl State {
             switch: vec![],
             replying: None,
             tailscale_ip: None,
+            map: vec![],
+            places: Default::default(),
             pointed: None,
             monitor: 0,
             main: 0,
@@ -1592,10 +1697,10 @@ impl State {
         let there = self.tells(monitor) && self.toast.as_ref().is_some_and(|t| t.until > Instant::now());
         Some(self.corner()).filter(|c| there && *c != Corner::Off)
     }
-    /// The corner for the newest notification, or `Off` if the pill has it. A bar without the pill still tells about agents: nobody
+    /// The corner for the newest notification, or `Off` if the pill has it. A bar without the pill still tells about agents and alarms: nobody
     /// else would. Away from the bar, where the panels open.
     pub fn corner(&self) -> Corner {
-        let agents = self.toast.as_ref().is_some_and(|t| matches!(t.to, To::Crew(_) | To::Thread(_)));
+        let agents = self.toast.as_ref().is_some_and(|t| matches!(t.to, To::Crew(_) | To::Thread(_) | To::Alarm(_) | To::Daily(_)));
         match self.cfg.alerts.card {
             Corner::Off if agents && self.cfg.bar.zone(Island::Pill).is_none() => {
                 if self.cfg.bar.edge == Edge::Top {
@@ -2074,6 +2179,8 @@ pub mod tests {
         assert_eq!(st.card(1), None);
         st.toast.as_mut().unwrap().to = To::Crew("a".into());
         assert!(st.card(1) == Some(Corner::TopRight) && st.pill(1) == Pill::Idle);
+        st.toast.as_mut().unwrap().to = To::Alarm("a".into());
+        assert!(st.card(1) == Some(Corner::TopRight), "one that rings has to say why");
     }
     pub fn track(app: &str, playing: bool) -> os::media::Track {
         let (title, artist) = ("Northern Lights".into(), "The Quiet Hours".into());

@@ -3,12 +3,89 @@ use crate::state::*;
 use crate::ui::*;
 use bar_core::config::{SwitcherSize, SwitcherStyle};
 use bar_core::i18n::tr;
-use bar_core::rect;
+use bar_core::{rect, Rect};
 
 const PAD: f32 = 16.0;
 const HEAD: f32 = 32.0;
 const LIST_ROW: f32 = 44.0;
 const STRIP_TILE: f32 = 96.0;
+/// A folded window of the accordion with the gap next to it.
+const FOLD: f32 = 62.0;
+const GAP: f32 = 6.0;
+/// An icon below the map, for a window that is nowhere on the screen.
+const CHIP: f32 = 48.0;
+const FOOT: f32 = 30.0;
+
+/// How wide the unfolded window of the accordion is, and how many windows are there at once.
+fn accordion(n: usize, ctx: Ctx, size: SwitcherSize) -> (f32, usize) {
+    let room = ctx.w * 0.86 - 2.0 * PAD;
+    let main = match size {
+        SwitcherSize::Small => 420.0,
+        SwitcherSize::Normal => 560.0,
+        SwitcherSize::Large => 720.0_f32,
+    };
+    let main = main.min((ctx.h * 0.74 - 2.0 * PAD - HEAD - 40.0) * 1.6).min(room).max(200.0);
+    (main, n.min(1 + ((room - main) / FOLD).max(0.0) as usize))
+}
+/// The first of those at once. They change by the page: would they move along with the choice, another window would come
+/// under the pointer each time.
+fn first_shown(selected: usize, n: usize, shown: usize) -> usize {
+    (selected / shown.max(1) * shown).min(n.saturating_sub(shown))
+}
+
+/// The screens on the map, one next to the other as on the desk: where they begin and what one of their pixels is there.
+struct Map {
+    from: (f32, f32),
+    size: (f32, f32),
+    k: f32,
+}
+impl Map {
+    fn used(st: &State, m: &Rect) -> bool {
+        st.switch.iter().filter_map(|h| st.places.get(h)).any(|p| m.contains(p.cx(), p.cy()))
+    }
+    fn new(st: &State, ctx: Ctx) -> Map {
+        // A screen without any window on it says nothing.
+        let screens: Vec<Rect> = Some(st.map.iter().filter(|m| Self::used(st, m)).copied().collect::<Vec<_>>()).filter(|m| !m.is_empty()).unwrap_or(vec![rect(0.0, 0.0, ctx.w, ctx.h)]);
+        let least = |f: fn(&Rect) -> f32| screens.iter().map(f).fold(f32::MAX, f32::min);
+        let most = |f: fn(&Rect) -> f32| screens.iter().map(f).fold(f32::MIN, f32::max);
+        let from = (least(|r| r.x), least(|r| r.y));
+        let all = ((most(|r| r.right()) - from.0).max(1.0), (most(|r| r.bottom()) - from.1).max(1.0));
+        let wide: f32 = match st.cfg.switcher.size {
+            SwitcherSize::Small => 620.0,
+            SwitcherSize::Normal => 860.0,
+            SwitcherSize::Large => 1120.0,
+        };
+        // Two screens side by side get more room, and one that stands upright no more height than there is.
+        let wide = (wide * if all.0 > all.1 * 2.4 { 1.4 } else { 1.0 }).min(ctx.w * 0.86 - 2.0 * PAD);
+        let k = (wide / all.0).min((ctx.h * 0.74 - 2.0 * PAD - FOOT - CHIP * 2.0 - 40.0).max(120.0) / all.1);
+        Map { from, size: (all.0 * k, all.1 * k), k }
+    }
+    fn place(&self, r: Rect, a: Rect) -> Rect {
+        let at = rect(a.x + (r.x - self.from.0) * self.k, a.y + (r.y - self.from.1) * self.k, r.w * self.k, r.h * self.k);
+        // A maximized window hangs over the edges of its screen a little.
+        let (x, y) = (at.x.clamp(a.x, a.right() - 8.0), at.y.clamp(a.y, a.bottom() - 8.0));
+        rect(x, y, (at.right().min(a.right()) - x).max(8.0), (at.bottom().min(a.bottom()) - y).max(8.0))
+    }
+    /// How wide the glass is, how many icons are in a row below the map, and how many rows of them there are.
+    fn chips(&self, st: &State) -> (f32, usize, usize) {
+        let wide = self.size.0.max(360.0);
+        let cols = (wide / CHIP).floor().max(1.0) as usize;
+        (wide, cols, stack(st).1.len().div_ceil(cols).min(2))
+    }
+}
+/// Which windows lie on the map, from the lowest to the highest, and which are icons below it: those that are nowhere, and
+/// those right behind another one of the same size. A small one is above a large one, or nobody could point at it.
+fn stack(st: &State) -> (Vec<usize>, Vec<usize>) {
+    let at = |i: usize| st.places.get(&st.switch[i]).copied();
+    let same = |a: Rect, b: Rect| [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h].iter().all(|d| d.abs() < 40.0);
+    let hidden = |i: usize| at(i).is_none_or(|r| (0..i).filter_map(at).any(|o| same(o, r)));
+    let (below, mut there): (Vec<usize>, Vec<usize>) = (0..st.switch.len()).partition(|i| hidden(*i));
+    there.sort_by(|a, b| {
+        let area = |i: usize| at(i).map_or(0.0, |r| r.w * r.h);
+        area(*b).total_cmp(&area(*a)).then(b.cmp(a))
+    });
+    (there, below)
+}
 
 fn tile_cap(size: SwitcherSize) -> f32 {
     match size {
@@ -42,6 +119,28 @@ fn grid_sized(n: usize, ctx: Ctx, sz: SwitcherSize) -> (usize, f32, f32) {
     let cols = (1..=n.min(9)).filter(|c| tile(*c) >= most * 0.95).min_by(|a, b| shape(*a).total_cmp(&shape(*b))).unwrap_or(1);
     let w = tile(cols);
     (cols, w, w / 1.6 + HEAD)
+}
+
+/// The carousel's cards, previous then next then the chosen one, already inset as drawn.
+/// The chosen card is the large one; the others are smaller and centred on the row, so their tops sit lower.
+fn carousel_cards(a: Rect, n: usize, sel: usize) -> Vec<(usize, Rect)> {
+    let n = n.max(1);
+    let sel = sel.min(n - 1);
+    let main_w = (a.w * 0.52).clamp(280.0, 560.0);
+    let main_h = (a.h - 32.0).max(160.0);
+    let side_w = ((a.w - main_w - 20.0) * 0.5).max(120.0);
+    let side_h = main_h * 0.74;
+    let mut order = Vec::new();
+    if n > 1 {
+        let prev = (sel + n - 1) % n;
+        order.push((prev, rect(a.x, a.cy() - side_h * 0.5 - 10.0, side_w, side_h)));
+        if n > 2 {
+            let next = (sel + 1) % n;
+            order.push((next, rect(a.right() - side_w, a.cy() - side_h * 0.5 - 10.0, side_w, side_h)));
+        }
+    }
+    order.push((sel, rect(a.cx() - main_w * 0.5, a.y, main_w, main_h)));
+    order.into_iter().map(|(i, r)| (i, r.inset(3.0, 3.0))).collect()
 }
 
 /// Column and row of the `i`th of `n` windows. A last row that is not full stands in the middle.
@@ -109,6 +208,15 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
             let card_h = card_w / 1.55 + HEAD + 18.0;
             let rows = n.div_ceil(cols);
             ((cols as f32 * card_w + 2.0 * PAD).max(340.0), (rows as f32 * card_h + 2.0 * PAD + filter).min(ctx.h * 0.80))
+        }
+        SwitcherStyle::Accordion => {
+            let (main, shown) = accordion(n, ctx, st.cfg.switcher.size);
+            (main + (shown - 1) as f32 * FOLD + 2.0 * PAD, main / 1.6 + HEAD + 2.0 * PAD + filter)
+        }
+        SwitcherStyle::Map => {
+            let map = Map::new(st, ctx);
+            let (wide, _, rows) = map.chips(st);
+            (wide + 2.0 * PAD, map.size.1 + FOOT + rows as f32 * CHIP + 2.0 * PAD + filter)
         }
         SwitcherStyle::Grid => {
             let (cols, w, h) = grid_sized(n, ctx, st.cfg.switcher.size);
@@ -195,31 +303,17 @@ pub fn draw(ui: &mut Ui) {
         SwitcherStyle::Carousel => {
             let n = st.switch.len();
             let sel = st.selected.min(n - 1);
-            let main_w = (a.w * 0.52).clamp(280.0, 560.0);
-            let main_h = (a.h - 32.0).max(160.0);
-            let side_w = ((a.w - main_w - 20.0) * 0.5).max(120.0);
-            let side_h = main_h * 0.74;
-            let mut order = Vec::new();
-            if n > 1 {
-                let prev = (sel + n - 1) % n;
-                order.push((prev, rect(a.x, a.cy() - side_h * 0.5 - 10.0, side_w, side_h), false));
-                if n > 2 {
-                    let next = (sel + 1) % n;
-                    order.push((next, rect(a.right() - side_w, a.cy() - side_h * 0.5 - 10.0, side_w, side_h), false));
-                }
-            }
-            order.push((sel, rect(a.cx() - main_w * 0.5, a.y, main_w, main_h), true));
-            for (idx, r, on) in order {
+            for (idx, r) in carousel_cards(a, n, sel) {
+                let on = idx == sel;
                 let hwnd = st.switch[idx];
                 let Some(win) = st.wins.iter().find(|x| x.hwnd == hwnd) else { continue };
                 let id = st.owner.get(&hwnd).cloned().unwrap_or_default();
-                let r = r.inset(3.0, 3.0);
                 if on {
                     ui.out.ring = Some((r, 18.0));
                 }
                 let s = ui.spot(r, &win.title, 18.0, Act::Window(hwnd));
                 s.role = Role::Radio(on);
-                s.glow = st.cfg.switcher.by_click.then_some(18.0);
+                s.glow = (!on).then_some(18.0);
                 let mut t = rect(r.x + 12.0, r.y + 6.0, r.w - 18.0, 24.0);
                 ui.picture(&IconRef::App(id.clone()), t.cut_left(20.0).center(18.0, 18.0));
                 t.cut_left(8.0);
@@ -341,6 +435,148 @@ pub fn draw(ui: &mut Ui) {
                 }
             }
         }
+        SwitcherStyle::Accordion => {
+            let n = st.switch.len();
+            let sel = st.selected.min(n - 1);
+            let (_, shown) = accordion(n, ui.ctx, st.cfg.switcher.size);
+            let main = a.w - (shown - 1) as f32 * FOLD;
+            let from = first_shown(sel, n, shown);
+            for i in from..(from + shown).min(n) {
+                let on = i == sel;
+                let cell = a.cut_left(if on { main } else { FOLD });
+                let r = if on { cell } else { rect(cell.x, cell.y, cell.w - GAP, cell.h) };
+                // The gap is always on the side away from the unfolded one.
+                let r = if !on && i > sel { r.offset(GAP, 0.0) } else { r };
+                let hwnd = st.switch[i];
+                let Some(win) = st.wins.iter().find(|x| x.hwnd == hwnd) else { continue };
+                let id = st.owner.get(&hwnd).cloned().unwrap_or_default();
+                if on {
+                    ui.out.ring = Some((r, 18.0));
+                } else {
+                    ui.plate(r, 18.0, c.card);
+                }
+                let s = ui.spot(r, &win.title, 18.0, Act::Window(hwnd));
+                s.role = Role::Radio(on);
+                s.glow = (st.cfg.switcher.by_click || !on).then_some(18.0);
+                let number = (show_num && i < 9).then(|| (i + 1).to_string());
+                if !on {
+                    ui.picture(&IconRef::App(id), r.center(32.0, 32.0));
+                    if let Some(n) = number {
+                        ui.center(&n, rect(r.x, r.bottom() - 30.0, r.w, 18.0), 11.5, 600, c.faint);
+                    }
+                    continue;
+                }
+                let mut t = rect(r.x + 12.0, r.y + 6.0, r.w - 20.0, 24.0);
+                ui.picture(&IconRef::App(id.clone()), t.cut_left(20.0).center(18.0, 18.0));
+                t.cut_left(8.0);
+                if st.pointed == Some(hwnd) {
+                    close = Some((t.cut_right(24.0).center(24.0, 24.0), format!("{} {}", tr("Close"), win.title), hwnd));
+                } else if let Some(n) = number {
+                    ui.center(&n, t.cut_right(18.0), 11.5, 600, c.faint);
+                }
+                ui.text(&win.title, t, 13.0, 600, c.text);
+                let shot = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
+                ui.plate(shot, 12.0, c.card);
+                if win.minimized || !st.cfg.switcher.show_previews {
+                    ui.picture(&IconRef::App(id), shot.center(56.0, 56.0));
+                }
+                if st.cfg.switcher.show_previews {
+                    ui.out.thumbs.push((hwnd, shot));
+                }
+            }
+        }
+        SwitcherStyle::Map => {
+            let map = Map::new(st, ui.ctx);
+            let (_, cols, rows) = map.chips(st);
+            let sel = st.selected.min(st.switch.len() - 1);
+            let area = a.cut_top(map.size.1);
+            let board = area.center(map.size.0, map.size.1);
+            for m in &st.map {
+                if Map::used(st, m) {
+                    ui.plate(map.place(*m, board), 10.0, c.well);
+                }
+            }
+            let (mut there, nowhere) = stack(st);
+            let spot = |i: usize| st.places.get(&st.switch[i]).map(|at| map.place(*at, board).inset(1.0, 1.0));
+            let chosen = spot(sel);
+            // One that is behind another comes forward while it is the chosen one, right above those of its size.
+            let brought = chosen.filter(|_| !there.contains(&sel));
+            if let Some(r) = brought {
+                let up = there.iter().position(|i| spot(*i).is_some_and(|o| o.w * o.h < r.w * r.h * 0.9)).unwrap_or(there.len());
+                there.insert(up, sel);
+            }
+            for i in there {
+                let hwnd = st.switch[i];
+                let (Some(win), Some(at)) = (st.wins.iter().find(|x| x.hwnd == hwnd), st.places.get(&hwnd)) else { continue };
+                let (r, on) = (map.place(*at, board).inset(1.0, 1.0), i == sel);
+                ui.plate(r, 7.0, c.line);
+                ui.plate(r.inset(1.0, 1.0), 6.0, c.card);
+                ui.picture(
+                    &IconRef::App(st.owner.get(&hwnd).cloned().unwrap_or_default()),
+                    if on {
+                        r.center(r.w.min(r.h).min(40.0), r.w.min(r.h).min(40.0))
+                    } else {
+                        // In the corner that a smaller one above it rarely covers.
+                        let side = (r.w.min(r.h) - 4.0).clamp(4.0, 24.0);
+                        rect(r.right() - side - 2.0 - side / 4.0, r.bottom() - side - 2.0 - side / 4.0, side, side)
+                    },
+                );
+                if on {
+                    ui.out.ring = Some((r.inset(-3.0, -3.0), 10.0));
+                }
+                // Pointing at it there still means the one that was in front.
+                if !on || brought.is_none() {
+                    let s = ui.spot(r, &win.title, 7.0, Act::Window(hwnd));
+                    s.role = Role::Radio(on);
+                    s.glow = st.cfg.switcher.by_click.then_some(7.0);
+                }
+                // Live pictures are above everything of ours, so none may lie across the ring.
+                let clear = on
+                    || chosen.is_none_or(|o| {
+                        let out = o.inset(-4.0, -4.0);
+                        let apart = r.right() <= out.x || r.x >= out.right() || r.bottom() <= out.y || r.y >= out.bottom();
+                        apart || r.x >= o.x && r.y >= o.y && r.right() <= o.right() && r.bottom() <= o.bottom()
+                    });
+                if st.cfg.switcher.show_previews && clear {
+                    ui.out.thumbs.push((hwnd, r));
+                }
+            }
+            // Where they do not all fit, those around the chosen one are there.
+            let fit = cols * rows;
+            let from = nowhere.iter().position(|i| *i == sel).map_or(0, |at| at / fit.max(1) * fit);
+            for (k, i) in nowhere.iter().skip(from).take(fit).enumerate() {
+                let hwnd = st.switch[*i];
+                let Some(win) = st.wins.iter().find(|x| x.hwnd == hwnd) else { continue };
+                let (x, y) = cell(k, nowhere.len().saturating_sub(from).min(fit), cols.min(nowhere.len()));
+                let wide = cols.min(nowhere.len()) as f32 * CHIP;
+                let r = rect(a.cx() - wide / 2.0 + x * CHIP, a.y + y * CHIP, CHIP, CHIP).inset(4.0, 4.0);
+                let on = *i == sel;
+                if on && chosen.is_some() {
+                    ui.plate(r, 12.0, c.raised);
+                } else if on {
+                    ui.out.ring = Some((r, 12.0));
+                }
+                let s = ui.spot(r, &win.title, 12.0, Act::Window(hwnd));
+                s.role = Role::Radio(on);
+                s.glow = st.cfg.switcher.by_click.then_some(12.0);
+                ui.picture(&IconRef::App(st.owner.get(&hwnd).cloned().unwrap_or_default()), r.center(26.0, 26.0));
+            }
+            let mut foot = rect(a.x, a.bottom() - FOOT + 8.0, a.w, FOOT - 8.0);
+            if let Some(win) = st.wins.iter().find(|x| x.hwnd == st.switch[sel]) {
+                let end = foot.cut_right(26.0);
+                if st.pointed == Some(win.hwnd) {
+                    close = Some((end.center(24.0, 24.0), format!("{} {}", tr("Close"), win.title), win.hwnd));
+                } else if show_num && sel < 9 {
+                    ui.center(&(sel + 1).to_string(), end, 11.5, 600, c.faint);
+                }
+                foot.cut_left(26.0);
+                let w = ui.p.measure(&win.title, 13.0, 600).min(foot.w - 28.0);
+                let mut line = foot.center(w + 28.0, foot.h);
+                ui.picture(&IconRef::App(st.owner.get(&win.hwnd).cloned().unwrap_or_default()), line.cut_left(20.0).center(18.0, 18.0));
+                line.cut_left(8.0);
+                ui.text(&win.title, line, 13.0, 600, c.text);
+            }
+        }
         SwitcherStyle::Grid => {
             let (cols, w, h) = grid_sized(st.switch.len(), ui.ctx, st.cfg.switcher.size);
             let left = a.cx() - cols as f32 * w / 2.0;
@@ -454,6 +690,57 @@ mod tests {
     }
 
     #[test]
+    fn the_new_layouts_keep_everything_inside_on_every_screen() {
+        for style in [SwitcherStyle::Accordion, SwitcherStyle::Map] {
+            for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (1080.0, 1920.0), (1280.0, 600.0)] {
+                let ctx = Ctx { apps: 0, monitor: 0, w, h };
+                for n in [1, 2, 7, 40] {
+                    let mut st = state();
+                    st.cfg.switcher.style = style;
+                    st.map = vec![rect(0.0, 0.0, 2560.0, 1440.0), rect(2560.0, 200.0, 1080.0, 1920.0)];
+                    st.switch = (0..n).collect();
+                    st.places = (0..n).step_by(2).map(|i| (i, rect(i as f32 * 90.0 - 8.0, -8.0, 900.0, 700.0))).collect();
+                    let (sw, sh) = size(&st, ctx);
+                    assert!(sw <= w * 0.9 && sh <= h * 0.8 && sw > 100.0 && sh > 100.0, "{style:?}: {n} on {w}x{h}: {sw}x{sh}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn the_accordion_keeps_the_window_under_the_pointer() {
+        // Unfolding one never moves it away from where it was folded.
+        let (main, n) = (500.0, 8);
+        for was in 0..n {
+            for to in 0..n {
+                let folded = to as f32 * FOLD + if to > was { main - FOLD } else { 0.0 };
+                let open = to as f32 * FOLD;
+                assert!(open <= folded && folded + FOLD <= open + main || to == was);
+            }
+        }
+        assert_eq!((first_shown(3, 20, 8), first_shown(8, 20, 8), first_shown(19, 20, 8), first_shown(2, 3, 8)), (0, 8, 12, 0));
+    }
+    #[test]
+    fn on_the_map_every_window_can_be_had_and_the_ring_is_seen() {
+        let mut st = state();
+        st.cfg.switcher.style = SwitcherStyle::Map;
+        st.map = vec![rect(0.0, 0.0, 1920.0, 1080.0)];
+        let full = rect(0.0, 0.0, 1920.0, 1080.0);
+        st.places = [(1, full), (2, rect(100.0, 100.0, 800.0, 600.0)), (4, full)].into();
+        // The chosen one, and the live pictures from the lowest to the highest.
+        for (chosen, live) in [(0, vec![1, 2]), (1, vec![2]), (2, vec![1, 2]), (3, vec![4, 2])] {
+            (st.wins, st.switch, st.selected) = (vec![], vec![], chosen);
+            let out = out(&mut st, &[(1, "", false), (2, "", false), (3, "", true), (4, "", false)]);
+            let mut pictures: Vec<_> = out.thumbs.iter().map(|t| t.0).collect();
+            // The one that it came in front of.
+            pictures.retain(|h| chosen != 3 || *h != 1);
+            assert_eq!(pictures, live, "{chosen}");
+            let is: Vec<_> = out.spots.iter().filter_map(|s| if let Act::Window(h) = s.act { Some(h) } else { None }).collect();
+            assert_eq!(is, [1, 2, 3, 4], "nothing moves away from under the pointer");
+            assert!(out.ring.is_some());
+        }
+    }
+
+    #[test]
     fn a_short_last_row_stands_in_the_middle() {
         let cells = |n, cols| (0..n).map(|i| cell(i, n, cols)).collect::<Vec<_>>();
         assert_eq!(cells(5, 3), [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (0.5, 1.0), (1.5, 1.0)]);
@@ -482,5 +769,57 @@ mod tests {
         let cols = |n| grid(n, ctx).0;
         assert_eq!((cols(1), cols(2), cols(3), cols(4)), (1, 2, 3, 2));
         assert_eq!((cols(5), cols(6), cols(7), cols(8), cols(9)), (3, 3, 4, 4, 5));
+    }
+    #[test]
+    fn an_unlisted_window_does_not_keep_an_empty_screen_on_the_map() {
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        let mut st = state();
+        st.cfg.switcher.style = SwitcherStyle::Map;
+        st.map = vec![rect(0.0, 0.0, 1920.0, 1080.0), rect(1920.0, 0.0, 1920.0, 1080.0)];
+        st.switch = vec![1];
+        st.places = [(1, rect(100.0, 100.0, 800.0, 600.0))].into();
+        let clean = Map::new(&st, ctx).size;
+        st.places.insert(2, rect(2020.0, 100.0, 800.0, 600.0));
+        assert_eq!(Map::new(&st, ctx).size, clean);
+    }
+
+    #[test]
+    fn carousel_arrows_stay_on_its_one_row() {
+        let switch: Vec<isize> = (1..=8).collect();
+        for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (1280.0, 720.0), (2560.0, 1440.0)] {
+            let mut st = state();
+            st.cfg.switcher.style = SwitcherStyle::Carousel;
+            st.switch = switch.clone();
+            let (sw, sh) = size(&st, Ctx { apps: 0, monitor: 0, w, h });
+            let area = rect(0.0, 0.0, sw, sh).inset(PAD, PAD);
+            for sel in [0usize, 3, 7] {
+                let cards = carousel_cards(area, switch.len(), sel);
+                let main = cards.iter().find(|(i, _)| *i == sel).unwrap().1;
+                let side = cards.iter().find(|(i, _)| *i != sel).unwrap().1;
+                assert!(side.y > main.y + 1.0, "the side cards start lower, which a comparison of tops takes for Down");
+                let spots: Vec<_> = cards.iter().map(|(i, r)| (*r, Act::Window(switch[*i]))).collect();
+                for dy in [-1.0, 1.0] {
+                    assert_eq!(crate::input::vertical_choice(&switch, sel, spots.iter().map(|(r, a)| (*r, a)), dy), None, "{w}x{h} sel {sel} {dy}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn carousel_cards_are_what_gets_drawn() {
+        let mut st = state();
+        st.cfg.switcher.style = SwitcherStyle::Carousel;
+        st.selected = 3;
+        st.switch = (1..=8).collect();
+        let (w, h) = size(&st, Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 });
+        let expect = carousel_cards(rect(0.0, 0.0, w, h).inset(PAD, PAD), 8, 3);
+        st.switch.clear();
+        let drawn = out(&mut st, &[(1, "", false), (2, "", false), (3, "", false), (4, "", false), (5, "", false), (6, "", false), (7, "", false), (8, "", false)]);
+        let got: Vec<_> = drawn.spots.iter().filter_map(|s| if let Act::Window(hwnd) = s.act { Some((hwnd as usize - 1, s.r)) } else { None }).collect();
+        assert_eq!(got.len(), expect.len());
+        for ((i, r), (j, q)) in got.iter().zip(&expect) {
+            assert_eq!(i, j);
+            assert!((r.x - q.x).abs() < 0.1 && (r.y - q.y).abs() < 0.1 && (r.w - q.w).abs() < 0.1 && (r.h - q.h).abs() < 0.1, "{r:?} {q:?}");
+        }
     }
 }

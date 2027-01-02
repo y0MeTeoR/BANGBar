@@ -122,6 +122,12 @@ fn home() -> PathBuf {
 fn shortcut() -> PathBuf {
     folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Bar.lnk")
 }
+fn write_shortcut(link: &Path, exe: &str, about: &str) -> Done {
+    if let Some(dir) = link.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(wrong)?;
+    }
+    apps::write_link(link, exe, "", about)
+}
 
 /// Ask the running copy to leave, and wait until its file is free.
 fn stop(file: &Path) -> Done {
@@ -160,7 +166,7 @@ pub fn install() -> Done {
         std::fs::copy(&from, &to).map_err(wrong)?;
     }
     let path = to.to_string_lossy();
-    apps::write_link(&shortcut(), &path, "", tr("A shell for Windows 11"))?;
+    write_shortcut(&shortcut(), &path, tr("A shell for Windows 11"))?;
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
     for (k, v) in [
         ("DisplayName", APP),
@@ -473,5 +479,17 @@ mod tests {
         ] {
             assert_eq!(copy(own), None, "{own}");
         }
+    }
+    #[test]
+    fn shortcut_creates_missing_parent_folder() {
+        let _ = unsafe { super::CoInitializeEx(None, super::COINIT_APARTMENTTHREADED) };
+        let base = std::env::temp_dir().join(format!("bar-install-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let link = base.join(r"Microsoft\Windows\Start Menu\Programs\Bar.lnk");
+        let exe = std::env::current_exe().unwrap();
+        let res = super::write_shortcut(&link, &exe.to_string_lossy(), "Bar");
+        let exists = link.is_file();
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(res.is_ok() && exists, "shortcut creation failed: {res:?}");
     }
 }

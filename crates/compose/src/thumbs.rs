@@ -147,6 +147,8 @@ impl Thumbs {
     }
     fn apply(&mut self, list: &[(isize, Rect)], radius: f32, rounded: bool) {
         let mut old = std::mem::take(&mut self.shown);
+        // From the lowest to the highest, as they are going to lie without any help: a new one comes on top.
+        let mut stack: Vec<isize> = old.iter().map(|p| p.id).collect();
         for (source, at) in list {
             // Starting over makes it blink, so one that has only moved is moved. Rounding to whole
             // pixels may have changed its size by one.
@@ -158,7 +160,17 @@ impl Thumbs {
             self.shown.extend(pic);
         }
         for p in old {
+            stack.retain(|id| *id != p.id);
             self.drop_pic(p);
+        }
+        stack.extend(self.shown.iter().map(|p| p.id).filter(|id| !stack.contains(id)).collect::<Vec<_>>());
+        // On the map of Alt+Tab they lie over each other, the chosen one on top.
+        if stack.iter().ne(self.shown.iter().map(|p| &p.id)) {
+            if let Some(t) = &self.tree {
+                for page in self.shown.iter().filter_map(|p| p.page.as_ref()) {
+                    let _ = unsafe { t.host.RemoveVisual(page).and_then(|()| t.host.AddVisual(page, false, None)) };
+                }
+            }
         }
     }
     /// Whether any of these windows is on show.

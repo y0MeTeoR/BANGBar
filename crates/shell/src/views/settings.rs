@@ -14,7 +14,7 @@ use bar_core::search::mentions;
 use bar_core::stash::Stash;
 use bar_core::tasks::Aside;
 use bar_core::usage::seats;
-use bar_core::{rect, Rect};
+use bar_core::{rect, themes, Rect};
 use std::rc::Rc;
 
 pub const W: f32 = 880.0;
@@ -497,6 +497,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "switcher.by_click",
             "switcher.this_screen",
             "switcher.style",
+            "switcher.opens",
             "switcher.size",
             "switcher.desktops",
             "switcher.show_previews",
@@ -520,6 +521,11 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.timers",
             "home.remind_minutes",
             "home.ring",
+            "daily.alarms",
+            "daily.bills",
+            "daily.habits",
+            "daily.converter",
+            "daily.cities",
         ],
         Page::Quick => &["quick.tiles", "quick.percent", "quick.all_screens", "quick.chime", "quick.drives"],
         Page::Search => &[
@@ -565,9 +571,19 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn", "ai.without", "ai.busy"],
         Page::Feeds => &["weather.units", "weather.air"],
-        Page::Privacy => {
-            &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember", "phone.enabled", "phone.bind", "phone.port", "phone.token", "phone.clipboard", "phone.files"]
-        }
+        Page::Privacy => &[
+            "feeds.clipboard",
+            "feeds.skip_secrets",
+            "feeds.forget_days",
+            "feeds.remember",
+            "general.unseen",
+            "phone.enabled",
+            "phone.bind",
+            "phone.port",
+            "phone.token",
+            "phone.clipboard",
+            "phone.files",
+        ],
         Page::About => &["general.updates"],
         Page::Icons => &["bar.tray_arrow", "bar.gear"],
         Page::Performance => {
@@ -589,6 +605,11 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.timers",
             "home.remind_minutes",
             "home.ring",
+            "daily.alarms",
+            "daily.bills",
+            "daily.habits",
+            "daily.converter",
+            "daily.cities",
             "quick.tiles",
             "quick.percent",
             "quick.all_screens",
@@ -640,6 +661,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "feeds.skip_secrets",
             "feeds.forget_days",
             "feeds.remember",
+            "general.unseen",
             "general.updates",
             "phone.enabled",
             "phone.bind",
@@ -857,6 +879,9 @@ fn look(l: &mut List) {
     if !own {
         l.note(tr("A contrast theme is switched on in Windows, so its colours are used here too."));
     } else {
+        let worn = themes::READY.iter().find(|t| themes::worn(t.1, &cfg.look)).map_or(tr("Your own"), |t| tr(t.0));
+        let widest = themes::READY.iter().map(|t| tr(t.0)).chain([tr("Your own")]).map(|t| l.ui.p.measure(t, 13.0, 600)).fold(0.0, f32::max);
+        l.select(tr("Ready-made themes"), tr("Yours can be copied as text for a friend"), worn, widest, Menu::Themes);
         l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
         if st.look.transparency {
             l.pick(
@@ -1368,20 +1393,13 @@ fn switcher(l: &mut List) {
         return;
     }
     l.section("Alt+Tab");
-    l.pick(
-        tr("Style"),
-        "",
-        picks!(
-            cfg.switcher.style,
-            switcher.style;
-            tr("Grid") => SwitcherStyle::Grid,
-            tr("Carousel") => SwitcherStyle::Carousel,
-            "Spotlight" => SwitcherStyle::Spotlight,
-            tr("Cards") => SwitcherStyle::Cards,
-            tr("List") => SwitcherStyle::List,
-            tr("Strip") => SwitcherStyle::Strip
-        ),
-    );
+    let chosen = |l: &List, all: &[&'static str], on: Option<usize>| (on.and_then(|i| all.get(i)).copied().unwrap_or(""), all.iter().map(|t| l.ui.p.measure(t, 13.0, 600)).fold(0.0, f32::max));
+    let (label, widest) = chosen(l, &switcher_styles().map(|s| s.1), switcher_styles().iter().position(|s| s.0 == cfg.switcher.style));
+    l.select(tr("Style"), "", label, widest, Menu::SwitcherStyle);
+    if l.ui.st.moves() {
+        let (label, widest) = chosen(l, &switcher_opens().map(|s| s.1), switcher_opens().iter().position(|s| s.0 == cfg.switcher.opens));
+        l.select(tr("How it opens"), "", label, widest, Menu::SwitcherOpens);
+    }
     l.pick(tr("Size"), "", picks!(cfg.switcher.size, switcher.size; tr("Small") => SwitcherSize::Small, tr("Normal") => SwitcherSize::Normal, tr("Large") => SwitcherSize::Large));
     l.pick(tr("Place on the screen"), "", picks!(cfg.switcher.place, switcher.place; tr("Middle") => SwitcherAt::Middle, tr("At the bar") => SwitcherAt::Bar));
     l.pick(
@@ -1396,6 +1414,24 @@ fn switcher(l: &mut List) {
     l.toggle(tr("Group windows by app"), "", cfg.switcher.group_by_app, |c| c.switcher.group_by_app ^= true);
     l.toggle(tr("Open immediately"), tr("No 90 ms delay on Alt+Tab"), cfg.switcher.instant, |c| c.switcher.instant ^= true);
     l.toggle(tr("Choose only by click"), tr("Pointing at a window does not select it"), cfg.switcher.by_click, |c| c.switcher.by_click ^= true);
+}
+
+pub fn switcher_styles() -> [(SwitcherStyle, &'static str); 8] {
+    use SwitcherStyle::*;
+    [
+        (Grid, tr("Grid")),
+        (Carousel, tr("Carousel")),
+        (Spotlight, "Spotlight"),
+        (Cards, tr("Cards")),
+        (List, tr("List")),
+        (Strip, tr("Strip")),
+        (Accordion, tr("Accordion")),
+        (Map, tr("Map of the screen")),
+    ]
+}
+pub fn switcher_opens() -> [(SwitcherOpens, &'static str); 7] {
+    use SwitcherOpens::*;
+    [(Grow, tr("Normal")), (Fade, tr("Fade in")), (Slide, tr("Slide in")), (Rise, tr("Rise")), (Zoom, tr("Zoom")), (Unroll, tr("Unroll")), (Once, tr("At once"))]
 }
 
 fn home(l: &mut List) {
@@ -1413,6 +1449,13 @@ fn home(l: &mut List) {
         l.toggle(tr("Agents"), tr("Write to those of OpenBot, and answer them"), cfg.home.agents, |c| c.home.agents ^= true);
     }
     l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
+    l.section(tr("Every day"));
+    l.note(tr("What you switch on here gets a button next to the clock in the panel of the pill, and is found by the search."));
+    l.toggle(tr("Alarms"), tr("And reminders. They ring while this PC is on and awake"), cfg.daily.alarms, |c| c.daily.alarms ^= true);
+    l.toggle(tr("Subscriptions"), tr("What they cost each month, and a word before the next payment"), cfg.daily.bills, |c| c.daily.bills ^= true);
+    l.toggle(tr("Habits"), "", cfg.daily.habits, |c| c.daily.habits ^= true);
+    l.toggle(tr("Converter"), tr("In the search too: 10 km in miles"), cfg.daily.converter, |c| c.daily.converter ^= true);
+    l.toggle(tr("World clock"), tr("Their clocks work without internet"), cfg.daily.cities, |c| c.daily.cities ^= true);
     l.section(tr("Timer and focus"));
     l.toggle(tr("Ring when the time is up"), "", cfg.home.ring, |c| c.home.ring ^= true);
     l.pick(tr("Quick timers"), tr("Minutes"), picks!(cfg.home.timers, home.timers; "3 · 10" => [3, 10], "5 · 15" => [5, 15], "10 · 30" => [10, 30], "20 · 60" => [20, 60]));
@@ -1886,6 +1929,7 @@ fn privacy(l: &mut List) {
         &tr("And up to {} pictures").replace("{}", &Stash::pictures(cfg.feeds.remember).to_string()),
         picks!(cfg.feeds.remember, feeds.remember; "50" => 50, "150" => 150, "500" => 500),
     );
+    l.toggle(tr("Hide Bar in screenshots"), tr("And in recordings and while you share the screen. You still see it yourself"), cfg.general.unseen, |c| c.general.unseen ^= true);
     l.section(tr("What goes online"));
     l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
     l.note(tr("Lyrics come from lrclib.net, also only if you switch them on. It is told the title and the artist of each song, once."));

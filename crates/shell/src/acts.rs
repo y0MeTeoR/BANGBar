@@ -61,6 +61,8 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::EndProcess(_)
             | Act::EndProgram(_)
             | Act::Set(_)
+            | Act::Look(_)
+            | Act::Daily(_)
             | Act::Hush(..)
             | Act::Only(_)
             | Act::RestartExplorer
@@ -102,8 +104,8 @@ impl App {
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
-        // A menu is gone once something was chosen from it.
-        let chosen = at.slot == Slot::Menu;
+        // A menu is gone once something was chosen from it. Of the days of an alarm there is mostly more than one to choose.
+        let chosen = at.slot == Slot::Menu && !matches!(a, Act::Daily(Do::Day(..)));
         if chosen {
             self.close_menu();
         }
@@ -361,6 +363,9 @@ impl App {
                 if let Some(Toast { to: To::Timer(focus), .. }) = self.st.toast {
                     self.dismiss(0);
                     self.timer(Timer::new(5 * 60, focus));
+                } else if let Some(Toast { to: To::Alarm(title), .. }) = self.st.toast.clone() {
+                    self.dismiss(0);
+                    self.put_off(title);
                 }
             }
             Act::Tab(t) => {
@@ -470,7 +475,7 @@ impl App {
             Act::MemoDelete(i) => {
                 if i < self.st.memos.len() {
                     self.st.memos.remove(i);
-                    self.dirty |= topic::LISTS;
+                    self.memos_changed();
                 }
             }
             Act::CalcCopy(i) => {
@@ -514,6 +519,8 @@ impl App {
                 }
             }
             Act::Crew(d) => self.crew(d),
+            Act::Daily(d) => self.do_daily(d, at),
+            Act::Look(w) => self.wear(w),
             Act::NoteDismiss(id) => self.dismiss(id),
             Act::NotesDismiss(ids) => ids.into_iter().for_each(|id| self.dismiss(id)),
             Act::Unfold(from) => {
@@ -1047,6 +1054,11 @@ impl App {
         self.after(Tick::Save, 500);
         self.dirty |= topic::LISTS;
     }
+    fn memos_changed(&mut self) {
+        self.unsaved.memos = true;
+        self.after(Tick::Save, 500);
+        self.dirty |= topic::LISTS;
+    }
     fn events_changed(&mut self) {
         self.unsaved.own = true;
         self.after(Tick::Save, 500);
@@ -1327,7 +1339,7 @@ impl App {
             Field::Memo => {
                 if !text.is_empty() {
                     self.st.memos.insert(0, text);
-                    self.dirty |= topic::LISTS;
+                    self.memos_changed();
                 }
                 clear(self);
             }
@@ -1346,6 +1358,11 @@ impl App {
                 clear(self);
             }
             Field::FolderName => self.set_field(None),
+            Field::Alarm | Field::Bill | Field::Habit | Field::Convert | Field::Place => {
+                if let Some(k) = Kit::ALL.into_iter().find(|k| k.field() == f) {
+                    self.submit_daily(k, &text);
+                }
+            }
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.

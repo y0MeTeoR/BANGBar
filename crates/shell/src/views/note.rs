@@ -18,7 +18,8 @@ const MOST: f32 = 68.0;
 /// What it says, and where a click on it leads.
 pub fn whole(t: &Toast) -> (String, Act) {
     let act = match &t.to {
-        To::Sender | To::Flash | To::Timer(_) | To::Event(_) => Act::NoteOpen(t.note.id),
+        To::Sender | To::Flash | To::Timer(_) | To::Event(_) | To::Alarm(_) => Act::NoteOpen(t.note.id),
+        To::Daily(k) => Act::Daily(Do::Show(*k)),
         To::Thread(id) => Act::Agent(id.clone()),
         To::Crew(id) => Act::Crew(Deed::Visit(id.clone())),
         To::File(p) if bar_core::downloads::starts_something(p) => Act::Reveal(p.clone()),
@@ -34,7 +35,7 @@ pub fn about(st: &State, n: &bar_platform::notify::Note, flash: bool) -> Option<
 /// What else can be done about it: the words on the button, what they mean, and how wide it is.
 pub fn extra(sh: &Shared, t: &Toast) -> Option<(String, &'static str, Act, f32)> {
     let (label, name, act) = match &t.to {
-        To::Timer(_) => (format!("+5 {}", tr("min")), tr("Five more minutes"), Act::Snooze),
+        To::Timer(_) | To::Alarm(_) => (format!("+5 {}", tr("min")), tr("Five more minutes"), Act::Snooze),
         To::Upgrade => (tr("Update now").into(), tr("Update now"), Act::Update),
         To::Event(Some(link)) => (tr("Join").into(), tr("Join"), Act::Join(link.clone())),
         _ => return None,

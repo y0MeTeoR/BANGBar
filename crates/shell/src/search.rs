@@ -3,7 +3,7 @@ use crate::state::*;
 use crate::ui::g;
 use bar_core::i18n::{pair, tr};
 use bar_core::removal::Remove;
-use bar_core::{calc, quickadd, search};
+use bar_core::{calc, quickadd, search, units};
 use bar_platform::apps::App;
 
 /// Pages of Windows settings and tools people look for: the name, what they might type instead, separated by commas, and
@@ -156,6 +156,15 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         let s = calc::show(x, comma);
         v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
     }
+    if let Some(a) = (wanted.answers && st.cfg.daily.converter).then_some(q).and_then(|q| units::read(q, comma, bar_platform::util::thousand_points())) {
+        // `3d` is more likely the beginning of a name.
+        let clear = a.to.is_some() || q.chars().filter(|c| c.is_alphabetic()).count() > 1;
+        let to = a.best();
+        let n = units::show(a.turned(to), comma);
+        if clear {
+            v.push(hit(&format!("{n} {}", to.sign), q, IconRef::Glyph(g::CALC), tr("Converter"), Act::Copy(n), if a.to.is_some() { 995 } else { 180 }));
+        }
+    }
     let words: Vec<&str> = q.split_whitespace().collect();
     if let Some(s) = quickadd::timer(q).filter(|_| wanted.answers) {
         v.push(hit(&format!("{} {}", tr("Timer"), bar_core::i18n::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
@@ -196,6 +205,12 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Calendar", g::CALENDAR, Act::Open(What::Calendar)),
         ("Weather", g::SUN, Act::Open(What::Weather)),
     ];
+    for k in crate::views::daily::kits(&st.cfg.daily).into_iter().filter(|_| wanted.settings) {
+        let (name, english) = (crate::views::daily::name(k), crate::views::daily::english(k));
+        if let Some(s) = score(name).max(score(english)) {
+            v.push(hit(name, bar_core::APP, IconRef::Glyph(crate::views::daily::glyph(k)), tr("Command"), Act::Daily(Do::Show(k)), s - 30));
+        }
+    }
     for (name, glyph, act) in commands.into_iter().filter(|_| wanted.settings) {
         if name == "Weather" && st.weather.is_none() || name == "Hibernate" && !st.can_hibernate {
             continue;
@@ -288,6 +303,22 @@ mod tests {
         assert_eq!(first("shut"), "Shut down");
         assert_eq!(first("how tall is the eiffel tower"), "how tall is the eiffel tower");
         assert!(results(&st, "  ").is_empty());
+    }
+    #[test]
+    fn what_is_for_every_day_is_found_only_once_it_is_on() {
+        let mut st = state();
+        let has = |st: &State, q: &str| results(st, q).iter().any(|h| h.kind == "Converter" || matches!(h.act, Act::Daily(_)));
+        for q in ["10 km in miles", "habits", "alarms"] {
+            assert!(!has(&st, q), "{q}");
+        }
+        st.cfg.daily = bar_core::config::DailyCfg { alarms: true, bills: true, habits: true, converter: true, cities: true };
+        // With a comma or a point, as this Windows writes it.
+        let miles = &results(&st, "10 km in miles")[0].title;
+        assert!(miles.starts_with("6") && miles.ends_with("mi"), "{miles}");
+        assert!(has(&st, "habits") && has(&st, "alarms"));
+        assert!(!results(&st, "3d").iter().any(|h| h.kind == "Converter"));
+        st.cfg.daily.habits = false;
+        assert!(!has(&st, "habits"));
     }
     #[test]
     fn the_quick_search_looks_only_where_it_may() {
@@ -490,6 +521,8 @@ mod tests {
             }
         }
         let mut all: Vec<String> = PAGES.iter().flat_map(|p| [p.0, p.1]).filter(|t| !t.is_empty()).map(String::from).collect();
+        all.extend(bar_core::themes::READY.iter().map(|t| t.0.to_string()));
+        all.extend(Kit::ALL.map(|k| crate::views::daily::english(k).to_string()));
         walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
         all.retain(|t| !t.contains("\").skip"));
         assert!(all.len() > 300);

@@ -14,7 +14,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Registry::*;
-use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, GetSystemWindowsDirectoryW};
+use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, GetSystemTime, GetSystemWindowsDirectoryW};
 use windows::Win32::System::Threading::*;
 use windows::Win32::System::Time::*;
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
@@ -78,6 +78,30 @@ pub fn to_local(utc: i64) -> i64 {
         }
         ((out.dwHighDateTime as u64) << 32 | out.dwLowDateTime as u64) as i64 / 10_000_000 - EPOCH
     }
+}
+/// How many seconds the clocks of a time zone are ahead of UTC now, summer time included. Takes the first of the names that
+/// this Windows knows.
+pub fn ahead<'a>(names: impl Iterator<Item = &'a str>) -> Option<i64> {
+    let known = || {
+        (0..).map_while(|i| {
+            let mut z = DYNAMIC_TIME_ZONE_INFORMATION::default();
+            (unsafe { EnumDynamicTimeZoneInformation(i, &mut z) } == 0).then_some(z)
+        })
+    };
+    let zone = names.into_iter().find_map(|n| known().find(|z| text(&z.TimeZoneKeyName) == n))?;
+    let secs = |f: &FILETIME| ((f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64) as i64 / 10_000_000;
+    unsafe {
+        let (utc, mut there) = (GetSystemTime(), SYSTEMTIME::default());
+        SystemTimeToTzSpecificLocalTimeEx(Some(&zone), &utc, &mut there).ok()?;
+        let (mut a, mut b) = (FILETIME::default(), FILETIME::default());
+        SystemTimeToFileTime(&utc, &mut a).ok()?;
+        SystemTimeToFileTime(&there, &mut b).ok()?;
+        Some(secs(&b) - secs(&a))
+    }
+}
+/// The short sound of a message.
+pub fn beep() {
+    let _ = unsafe { windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK) };
 }
 pub fn local_now() -> i64 {
     to_local(now())

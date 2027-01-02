@@ -5,7 +5,7 @@ use crate::state::*;
 use crate::ui::*;
 use bar_compose::painter::Shared;
 use bar_compose::Align;
-use bar_core::date::{countdown, minutes, part, Part};
+use bar_core::date::{countdown, minutes, part, Date, Part};
 use bar_core::i18n::{capital, pair, tr, weekday_short};
 use bar_core::stash::StashKind;
 use bar_core::{rect, Rect};
@@ -160,6 +160,9 @@ pub fn draw(ui: &mut Ui) {
     a.cut_top(12.0);
     let set = head.cut_right(36.0);
     ui.icon_button(set.center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
+    if !super::daily::kits(&st.cfg.daily).is_empty() {
+        tools(ui, head.cut_right(36.0).center(34.0, 34.0));
+    }
     if let Some(r) = st.update.newer() {
         let b = head.cut_right(36.0).center(30.0, 30.0);
         ui.chosen(b, 15.0, 0.18);
@@ -272,6 +275,18 @@ fn month_events(st: &State, ctx: Ctx) -> (usize, f32) {
 }
 pub fn month_size(st: &State, ctx: Ctx) -> (f32, f32) {
     (384.0, month_events(st, ctx).1)
+}
+/// Opens what is for every day, and says when the next alarm comes.
+fn tools(ui: &mut Ui, r: Rect) {
+    let st = ui.st;
+    let next = st.daily.next(st.now).filter(|_| st.cfg.daily.alarms).map(|t| {
+        let day = Some(Date::of(t)).filter(|d| *d != st.today()).map_or(String::new(), |d| super::daily::day_name(st, d) + " ");
+        pair(tr("Next alarm"), day + &st.clock(minutes(t)))
+    });
+    let s = ui.icon_button(r, g::CLOCK, tr("Alarms, habits and more"), Act::Open(What::Daily));
+    if let Some(t) = next {
+        (s.detail, s.tip) = (t.clone(), Some(t));
+    }
 }
 /// The month on its own, for the clock.
 pub fn month(ui: &mut Ui) {
@@ -654,6 +669,10 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
     let today = st.today();
     ui.out.leaves = Some(rect(a.x, a.y, a.w, 34.0 + 22.0 + weeks as f32 * 40.0));
     let mut head = a.cut_top(34.0);
+    // Whoever has the calendar behind the clock instead of the panel of the pill.
+    if fixed.is_some() && !super::daily::kits(&st.cfg.daily).is_empty() {
+        tools(ui, head.cut_right(30.0).center(28.0, 28.0));
+    }
     let step = |n: i64| Act::Day(st.leaf(n, whole));
     ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::RIGHT, tr("Later"), step(1));
     ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::LEFT, tr("Earlier"), step(-1));

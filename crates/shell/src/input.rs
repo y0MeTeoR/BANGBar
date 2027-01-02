@@ -445,7 +445,7 @@ impl App {
             if std::mem::replace(&mut self.st.pointed, over) != over {
                 self.dirty |= topic::VIEW;
             }
-            let chosen = over.filter(|_| !self.st.cfg.switcher.by_click);
+            let chosen = over.filter(|_| self.st.cfg.switcher.pointing_chooses());
             if let Some(i) = self.st.switch.iter().position(|x| Some(*x) == chosen).filter(|i| *i != self.st.selected) {
                 self.st.selected = i;
                 self.dirty |= topic::VIEW;
@@ -1948,6 +1948,10 @@ impl App {
         }
         let minimized = list.first().is_some_and(|h| wins::minimized(*h));
         st.selected = begin(&list, &self.recent, minimized, back);
+        if st.cfg.switcher.style == bar_core::config::SwitcherStyle::Map {
+            st.map = util::monitors().iter().map(|m| rect(m.x as f32, m.y as f32, m.w as f32, m.h as f32)).collect();
+            st.places = list.iter().filter_map(|h| wins::place(*h).map(|[x, y, w, t]| (*h, rect(x, y, w, t)))).collect();
+        }
         st.switch = list.clone();
         self.switch_all = list;
         st.drafts.remove(&Field::Filter);
@@ -1978,6 +1982,8 @@ impl App {
         self.cancel(Tick::Switcher);
         keys::SWITCHING.store(false, Relaxed);
         self.st.switch.clear();
+        self.st.map.clear();
+        self.st.places.clear();
         self.st.pointed = None;
         self.switch_all.clear();
     }
@@ -1999,6 +2005,7 @@ impl App {
             return;
         }
         self.switch_all.retain(|x| *x != h);
+        self.st.places.remove(&h);
         self.st.selected = bar_core::tasks::leave(&mut self.st.switch, self.st.selected, h);
         self.dirty |= topic::VIEW;
         if self.switch_all.is_empty() {
@@ -2040,14 +2047,7 @@ impl App {
     fn go_switcher(&mut self, dy: f32) {
         let Some((n, slot)) = self.front() else { return };
         let Some(s) = self.screens[n].surface(slot) else { return };
-        // The windows come first, in their order; behind them is the button of the one that is pointed at.
-        let windows = &s.page.out.spots[..self.st.switch.len().min(s.page.out.spots.len())];
-        let Some(here) = windows.get(self.st.selected).map(|s| s.r) else { return };
-        let best = windows.iter().enumerate().filter(|(_, s)| (s.r.y - here.y) * dy > 1.0).min_by(|a, b| {
-            let d = |r: &Rect| (r.y - here.y).abs() * 10.0 + (r.cx() - here.cx()).abs();
-            d(&a.1.r).total_cmp(&d(&b.1.r))
-        });
-        if let Some((i, _)) = best {
+        if let Some(i) = vertical_choice(&self.st.switch, self.st.selected, s.page.out.spots.iter().map(|s| (s.r, &s.act)), dy) {
             self.st.selected = i;
             self.dirty |= topic::VIEW;
         }
@@ -2454,6 +2454,27 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
     }
 }
 
+/// Next window above or below the selected one, matching spots by their window handle rather than list position.
+pub(crate) fn vertical_choice<'a>(switch: &[isize], selected: usize, spots: impl IntoIterator<Item = (Rect, &'a Act)>, dy: f32) -> Option<usize> {
+    let windows: Vec<(usize, Rect)> = spots
+        .into_iter()
+        .filter_map(|(r, act)| match act {
+            Act::Window(h) => switch.iter().position(|x| x == h).map(|i| (i, r)),
+            _ => None,
+        })
+        .collect();
+    let here = windows.iter().find(|(i, _)| *i == selected)?.1;
+    windows
+        .into_iter()
+        // By the middles: in the carousel the ones at the sides are smaller and centred, so their tops sit lower.
+        .filter(|(_, r)| (r.cy() - here.cy()) * dy > (r.h.min(here.h) * 0.15).max(1.0))
+        .min_by(|a, b| {
+            let d = |r: &Rect| (r.cy() - here.cy()).abs() * 10.0 + (r.cx() - here.cx()).abs();
+            d(&a.1).total_cmp(&d(&b.1))
+        })
+        .map(|(i, _)| i)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2549,5 +2570,50 @@ mod tests {
         assert!(pointer_moved(&mut origin, (505, 300)));
         assert_eq!(origin, None);
         assert!(pointer_moved(&mut origin, (500, 300)));
+    }
+    #[test]
+    fn vertical_navigation_follows_window_handles_when_spots_are_reordered() {
+        let switch = [10, 20, 30];
+        let spots = [(rect(0.0, 0.0, 200.0, 100.0), Act::Window(20)), (rect(0.0, 120.0, 200.0, 100.0), Act::Window(10)), (rect(0.0, 240.0, 200.0, 100.0), Act::Window(30))];
+        // Window 10 (switch[0]) is in the middle row: Up goes to 20 (switch[1]), Down goes to 30 (switch[2]).
+        assert_eq!(vertical_choice(&switch, 0, spots.iter().map(|(r, a)| (*r, a)), -1.0), Some(1));
+        assert_eq!(vertical_choice(&switch, 0, spots.iter().map(|(r, a)| (*r, a)), 1.0), Some(2));
+    }
+    #[test]
+    fn a_smaller_window_beside_is_neither_above_nor_below() {
+        // As the carousel puts them: the chosen one in the middle, the others smaller and a few pixels lower.
+        let switch = [10, 20, 30];
+        let spots = [(rect(0.0, 55.0, 240.0, 290.0), Act::Window(30)), (rect(820.0, 55.0, 240.0, 290.0), Act::Window(20)), (rect(250.0, 0.0, 560.0, 388.0), Act::Window(10))];
+        for dy in [-1.0, 1.0] {
+            assert_eq!(vertical_choice(&switch, 0, spots.iter().map(|(r, a)| (*r, a)), dy), None);
+        }
+    }
+
+    #[test]
+    fn up_and_down_move_only_between_rows() {
+        let go = |switch: &[isize], spots: &[(Rect, Act)], sel, dy| vertical_choice(switch, sel, spots.iter().map(|(r, a)| (*r, a)), dy);
+        // Grid, cards and strip: equal cells on two rows. Down leaves the top-left, Up comes back.
+        let grid = [
+            (rect(0.0, 0.0, 200.0, 120.0), Act::Window(1)),
+            (rect(220.0, 0.0, 200.0, 120.0), Act::Window(2)),
+            (rect(0.0, 140.0, 200.0, 120.0), Act::Window(3)),
+            (rect(220.0, 140.0, 200.0, 120.0), Act::Window(4)),
+        ];
+        let four = [1, 2, 3, 4];
+        assert_eq!(go(&four, &grid, 0, 1.0), Some(2));
+        assert_eq!(go(&four, &grid, 2, -1.0), Some(0));
+        // List and spotlight: one column. The preview beside a spotlight row is not a window spot.
+        let list = [(rect(0.0, 0.0, 280.0, 40.0), Act::Window(1)), (rect(0.0, 44.0, 280.0, 40.0), Act::Window(2)), (rect(0.0, 88.0, 280.0, 40.0), Act::Window(3))];
+        assert_eq!(go(&four, &list, 0, 1.0), Some(1));
+        assert_eq!(go(&four, &list, 1, -1.0), Some(0));
+        // Accordion and strip on one row: a wider chosen window is not above or below its neighbours.
+        let band = [(rect(0.0, 0.0, 56.0, 240.0), Act::Window(1)), (rect(62.0, 0.0, 480.0, 240.0), Act::Window(2)), (rect(548.0, 0.0, 56.0, 240.0), Act::Window(3))];
+        assert_eq!(go(&four, &band, 1, 1.0), None);
+        assert_eq!(go(&four, &band, 1, -1.0), None);
+        // Map: the window under it, not the shorter one beside it whose top is lower only because it is smaller.
+        let map = [(rect(0.0, 0.0, 500.0, 400.0), Act::Window(1)), (rect(520.0, 80.0, 220.0, 240.0), Act::Window(2)), (rect(0.0, 430.0, 500.0, 360.0), Act::Window(3))];
+        let three = [1, 2, 3];
+        assert_eq!(go(&three, &map, 0, 1.0), Some(2));
+        assert_eq!(go(&three, &map, 2, -1.0), Some(0));
     }
 }

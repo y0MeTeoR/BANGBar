@@ -507,6 +507,26 @@ pub fn host() -> Result<isize> {
     }
 }
 
+/// Whether screenshots, recordings and what is shared of the screen leave our windows out.
+static UNSEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn unseen(on: bool) {
+    UNSEEN.store(on, Ordering::Relaxed);
+    unsafe extern "system" fn each(h: HWND, _: LPARAM) -> BOOL {
+        veil(h);
+        true.into()
+    }
+    let _ = unsafe { EnumThreadWindows(windows::Win32::System::Threading::GetCurrentThreadId(), Some(each), LPARAM(0)) };
+}
+fn veil(h: HWND) {
+    let how = if UNSEEN.load(Ordering::Relaxed) { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+    let mut is = 0;
+    unsafe {
+        if GetWindowDisplayAffinity(h, &mut is).is_ok() && is != how.0 {
+            let _ = SetWindowDisplayAffinity(h, how);
+        }
+    }
+}
+
 /// A pair of windows for one screen: one covering it that shows things and lets every click through,
 /// and one invisible window sized tightly to its active region so fullscreen detectors (such as live
 /// wallpaper engines and Windows itself) do not mistake a focused panel for a fullscreen app.
@@ -532,6 +552,7 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
             let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
             // Neither shows up in Win+Tab, and "show desktop" leaves them alone.
             let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
+            veil(h);
         }
         Ok((id(show), id(input)))
     }

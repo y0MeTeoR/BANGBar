@@ -743,7 +743,7 @@ impl App {
             self.keep_open(h);
         }
         // Back from another window to one of ours that stayed open.
-        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && wins::foreground() != h {
+        if slot == Slot::Sheet && self.panel().is_some_and(|w| crate::overlay::stays(w) && *w != What::Switcher) && wins::foreground() != h {
             self.keep_open(h);
         }
         win::capture(Some(h));
@@ -1354,7 +1354,7 @@ impl App {
             VK_C | VK_X | VK_INSERT if ctrl => {
                 let s = t.selected();
                 // A password is never copied out.
-                if !s.is_empty() && f != Field::WifiPassword {
+                if !s.is_empty() && !f.secret() {
                     clipboard::write(host, &clipboard::Clip::Text(s));
                     if k == VK_X {
                         t.insert("");

@@ -82,6 +82,7 @@ pub fn floats(st: &State, w: &What) -> bool {
 pub fn panel_owner(w: &What) -> Option<Island> {
     match w {
         What::Home | What::Player | What::Daily | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
+        What::Feature(p) if !views::features::in_the_middle(*p) => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
         _ => layout::widget_owner(w),
     }
@@ -144,11 +145,11 @@ fn entrance(o: SwitcherOpens) -> Option<Entrance> {
     })
 }
 pub fn in_the_middle(w: &What) -> bool {
-    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher | What::Spotlight)
+    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher | What::Spotlight) || matches!(w, What::Feature(p) if views::features::in_the_middle(*p))
 }
 /// Those among them that stay next to other windows.
 pub fn stays(w: &What) -> bool {
-    in_the_middle(w) && *w != What::Spotlight
+    in_the_middle(w) && *w != What::Spotlight && !matches!(w, What::Feature(p) if !views::features::stays(*p))
 }
 
 /// Room around the bar for its shadow, for magnified apps and for the light where the pointer calls it.

@@ -1,0 +1,7 @@
+Spaces = Espaces
+Open again = Rouvrir
+Notebooks = Carnets
+Call = Appel
+Commands = Commandes
+Mail = E-mails
+Phone = Téléphone

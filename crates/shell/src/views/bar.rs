@@ -33,10 +33,10 @@ const WORDS_W: f32 = 320.0;
 pub const CODE_SIZE: (f32, f32) = (400.0, 196.0);
 
 /// Lays things out along the bar: from left to right, or `down`. Without a painter it only measures.
-struct Flow<'u, 'a, 'p> {
+pub struct Flow<'u, 'a, 'p> {
     ui: Option<&'u mut Ui<'a, 'p>>,
     sh: &'u Shared,
-    c: Palette,
+    pub(super) c: Palette,
     /// How far it has got, and how thick the island is.
     x: f32,
     h: f32,
@@ -53,6 +53,9 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
         };
         Flow { ui, sh, c: st.pal, x: 0.0, h, down }
     }
+    pub(super) fn down(&self) -> bool {
+        self.down
+    }
     fn size(&self) -> (f32, f32) {
         if self.down {
             (self.h, self.x.ceil())
@@ -68,21 +71,21 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
             rect(from, side, self.x - from, self.h - 2.0 * side)
         }
     }
-    fn add(&mut self, w: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
+    pub(super) fn add(&mut self, w: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
         let r = if self.down { rect(0.0, self.x, self.h, w) } else { rect(self.x, 0.0, w, self.h) };
         if let Some(ui) = &mut self.ui {
             f(ui, r);
         }
         self.x += w;
     }
-    fn gap(&mut self, w: f32) {
+    pub(super) fn gap(&mut self, w: f32) {
         self.x += w;
     }
-    fn text(&mut self, s: &str, size: f32, weight: u16, col: Color) {
+    pub(super) fn text(&mut self, s: &str, size: f32, weight: u16, col: Color) {
         self.sized(s, s, size, weight, col);
     }
     /// Text in the space `like` would take, so that the island does not twitch with every digit.
-    fn sized(&mut self, s: &str, like: &str, size: f32, weight: u16, col: Color) {
+    pub(super) fn sized(&mut self, s: &str, like: &str, size: f32, weight: u16, col: Color) {
         if self.down {
             // Smaller, if it has to be, but with the same height.
             let fit = (self.h - 7.0) / self.wide(s, size, weight).max(self.wide(like, size, weight)).max(1.0);
@@ -99,11 +102,11 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     fn wide(&self, s: &str, size: f32, weight: u16) -> f32 {
         self.sh.measure(s, size, weight, None).0
     }
-    fn icon(&mut self, glyph: char, size: f32, col: Color) {
+    pub(super) fn icon(&mut self, glyph: char, size: f32, col: Color) {
         self.add(size + 2.0, |ui, r| ui.p.icon(glyph, r, size, col));
     }
     /// Between a sign and its number. They are closer below each other.
-    fn step(&mut self, w: f32) {
+    pub(super) fn step(&mut self, w: f32) {
         self.x += if self.down { 2.0 } else { w };
     }
 }
@@ -288,6 +291,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
             },
             Pill::Hint => (st.hint.as_ref().map(|h| format!("{} {}", h.what, h.how).trim().into())?, Act::Toggle(What::Home)),
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
+            Pill::Feature(p) => super::features::pill_act(st, p),
             Pill::Code => (pair(tr("Copy"), &st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(if st.cfg.pill.player { What::Player } else { What::Home })),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
@@ -1703,6 +1707,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             let Some(Hint { glyph, what, how, .. }) = &st.hint else { return };
             hint(f, *glyph, what, how, wide);
         }
+        Pill::Feature(p) => super::features::pill(f, st, p),
         Pill::Next(start, title) => {
             let min = (start - st.now + 59) / 60;
             f.gap(16.0);
@@ -1812,6 +1817,7 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
             f.sized(&time, &time.replace(|c: char| c.is_ascii_digit(), "0"), 12.5, 600, c.text);
             f.gap(9.0);
         }
+        Pill::Feature(p) => super::features::pill(f, st, p),
         Pill::Next(start, _) => {
             let min = (start - st.now + 59) / 60;
             f.gap(10.0);

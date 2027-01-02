@@ -1,28 +1,38 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod acts;
+mod android;
 mod app;
 mod ask;
+mod calls;
 mod clips;
 mod daily;
 mod drop;
+mod features;
 mod guard;
 mod icons;
 mod input;
 mod install;
 mod jobs;
 mod layout;
+mod mail;
+mod notebooks;
 mod overlay;
 mod pick;
 mod render;
 mod search;
+mod session;
+mod spaces;
 mod start;
 mod state;
 mod surface;
 mod take;
+mod tiling;
+mod transfers;
 mod ui;
 mod uia;
 mod update;
 mod views;
+mod voice;
 mod win;
 
 use bar_platform::{taskbar, util};
@@ -122,6 +132,8 @@ fn run(trial: bool) {
         // A copy that did not end properly may have left the taskbar hidden.
         taskbar::give_back(PATIENCE);
         guard::start();
+        // Here goes what a copy that did not end properly may have left of the larger features.
+        features::mend();
         if !how.hands_off {
             util::thread("autostart", install::mend_autostart);
         }

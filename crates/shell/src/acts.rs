@@ -520,6 +520,8 @@ impl App {
             }
             Act::Crew(d) => self.crew(d),
             Act::Daily(d) => self.do_daily(d, at),
+            Act::Feature(d) => self.features_do(d, at),
+            Act::CatchFor(f, n) => self.catch_for(f, n),
             Act::Look(w) => self.wear(w),
             Act::NoteDismiss(id) => self.dismiss(id),
             Act::NotesDismiss(ids) => ids.into_iter().for_each(|id| self.dismiss(id)),
@@ -1072,6 +1074,9 @@ impl App {
             return;
         }
         self.st.catching = on.then_some(false);
+        if !on {
+            self.st.catch_for = None;
+        }
         self.cancel(Tick::Catch);
         if on {
             // Somebody who has gone wants to type again.
@@ -1085,6 +1090,15 @@ impl App {
             return;
         }
         let escape = bar_core::hotkey::Hotkey { key: 0x1B, ..Default::default() };
+        if let Some((f, n)) = self.st.catch_for {
+            if h == escape || self.features_key(f, n, h) {
+                self.catch_keys(false);
+            } else {
+                self.st.catching = Some(true);
+            }
+            self.dirty |= topic::VIEW;
+            return;
+        }
         if h == escape || h.fits() {
             self.catch_keys(false);
         }
@@ -1358,6 +1372,7 @@ impl App {
                 clear(self);
             }
             Field::FolderName => self.set_field(None),
+            Field::Feature(f) => self.features_submit(f, &text),
             Field::Alarm | Field::Bill | Field::Habit | Field::Convert | Field::Place => {
                 if let Some(k) = Kit::ALL.into_iter().find(|k| k.field() == f) {
                     self.submit_daily(k, &text);

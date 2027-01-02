@@ -14,11 +14,18 @@ fn texts(file: &str) -> impl Iterator<Item = (&str, &str)> {
 
 fn main() {
     println!("cargo:rerun-if-changed=src/lang");
+    // The texts of a larger feature have a folder of their own, with a file for each language.
+    let mut folders: Vec<_> = fs::read_dir("src/lang").expect("src/lang").flatten().map(|f| f.path()).filter(|p| p.is_dir()).collect();
+    folders.sort();
+    let whole = |p: &Path| {
+        let parts = [p.to_path_buf()].into_iter().chain(folders.iter().map(|f| f.join(p.file_name().unwrap_or_default())).filter(|f| f.exists()));
+        parts.map(|f| fs::read_to_string(f).expect("a language is UTF-8")).collect::<Vec<_>>().join("\n")
+    };
     let out = env::var("OUT_DIR").expect("cargo says where to");
     let write = |name: String, what: &[u8]| fs::write(Path::new(&out).join(name), what).expect("the packed languages can be written");
     let mut files: Vec<_> = fs::read_dir("src/lang").expect("src/lang").flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|x| x == "txt")).collect();
     files.sort();
-    let files: Vec<_> = files.iter().map(|p| (p.file_stem().unwrap_or_default().to_string_lossy(), fs::read_to_string(p).expect("a language is UTF-8"))).collect();
+    let files: Vec<_> = files.iter().map(|p| (p.file_stem().unwrap_or_default().to_string_lossy(), whole(p))).collect();
 
     let mut keys = vec![];
     let mut seen = HashSet::new();

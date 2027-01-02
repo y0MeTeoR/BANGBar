@@ -692,7 +692,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 What::Island(Island::Pill)
             }
-            _ => return None,
+            _ => crate::views::features::sample(st, name)?,
         },
     }])
 }

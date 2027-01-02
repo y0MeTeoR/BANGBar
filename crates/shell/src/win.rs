@@ -88,6 +88,8 @@ pub enum Ev {
     Strip,
     /// The session ends; keep what must be kept.
     Ending,
+    /// It does not end after all.
+    Stayed,
     /// Another instance was started with this request.
     Call(Call),
     /// Something dragged over a window, at a point of the desktop; `None` when it leaves.
@@ -373,7 +375,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 push(Ev::Ending);
                 return LRESULT(1);
             }
-            WM_ENDSESSION if w.0 != 0 => bar_platform::taskbar::give_back(std::time::Duration::from_secs(2)),
+            WM_ENDSESSION if w.0 == 0 => push(Ev::Stayed),
+            WM_ENDSESSION => bar_platform::taskbar::give_back(std::time::Duration::from_secs(2)),
             WM_GETOBJECT => {
                 if let Some(r) = crate::uia::answer(h, w, l) {
                     return r;

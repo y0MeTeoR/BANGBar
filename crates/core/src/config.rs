@@ -370,6 +370,15 @@ pub struct Config {
     pub cursor: CursorCfg,
     pub phone: PhoneCfg,
     pub daily: DailyCfg,
+    pub tiling: crate::tiling::TilingCfg,
+    pub spaces: crate::spaces::SpacesCfg,
+    pub session: crate::session::SessionCfg,
+    pub notebooks: crate::notebooks::NotebooksCfg,
+    pub calls: crate::calls::CallsCfg,
+    pub transfers: crate::transfers::TransfersCfg,
+    pub voice: crate::voice::VoiceCfg,
+    pub mail: crate::mail::MailCfg,
+    pub android: crate::android::AndroidCfg,
 }
 
 /// The tools for every day, each with a switch of its own. What is in them is kept in a file of its own, see `daily`.
@@ -1690,6 +1699,15 @@ impl Config {
             cursor: section(&t, "cursor"),
             phone: section(&t, "phone"),
             daily: section(&t, "daily"),
+            tiling: section(&t, "tiling"),
+            spaces: section(&t, "spaces"),
+            session: section(&t, "session"),
+            notebooks: section(&t, "notebooks"),
+            calls: section(&t, "calls"),
+            transfers: section(&t, "transfers"),
+            voice: section(&t, "voice"),
+            mail: section(&t, "mail"),
+            android: section(&t, "android"),
         };
         // Up to 0.6 there was one row, and at its end the button for the desktop went to the corner by itself.
         if t.get("bar").is_some_and(|b| b.get("right").is_none()) && c.bar.order.last() == Some(&Island::ShowDesktop) {
@@ -1742,6 +1760,15 @@ impl Config {
         self.home.remind_minutes = self.home.remind_minutes.clamp(0, 24 * 60);
         self.home.timers = self.home.timers.map(|m| m.clamp(1, 180));
         self.feeds.remember = self.feeds.remember.clamp(10, 1000);
+        self.tiling.repair();
+        self.spaces.repair();
+        self.session.repair();
+        self.notebooks.repair();
+        self.calls.repair();
+        self.transfers.repair();
+        self.voice.repair();
+        self.mail.repair();
+        self.android.repair();
     }
     /// The settings after somebody else changed the file. `None` while it is not whole: an editor may be halfway through, and a slip
     /// must not throw away what is in use.

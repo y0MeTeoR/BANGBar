@@ -1,4 +1,6 @@
 //! Everything the interface can show, and everything it can ask for.
+use crate::features;
+pub use crate::features::Input;
 use crate::ui::Badge;
 use bar_compose::Bitmap;
 use bar_core::agents::{Agent, Maker, Phase};
@@ -39,6 +41,9 @@ pub enum What {
     Calendar,
     /// Alarms, subscriptions, habits, the converter and other clocks.
     Daily,
+    /// A panel of one of the larger features.
+    #[allow(dead_code)] // 0.20: until something uses it.
+    Feature(features::Panel),
     Start,
     /// The search in the middle of the screen, without anything of Start.
     Spotlight,
@@ -319,6 +324,14 @@ pub enum Field {
     Habit,
     Convert,
     Place,
+    /// One of a larger feature.
+    #[allow(dead_code)] // 0.20: until something uses it.
+    Feature(Input),
+}
+impl Field {
+    pub fn secret(self) -> bool {
+        self == Field::WifiPassword || matches!(self, Field::Feature(f) if f.secret())
+    }
 }
 
 /// What one can do with an agent without leaving the bar. What answers a request names it: another one may have taken its place.
@@ -641,6 +654,11 @@ pub enum Act {
     /// On the card of the agents.
     Crew(Deed),
     Daily(Do),
+    #[allow(dead_code)] // 0.20: until something uses it.
+    Feature(features::Deed),
+    /// Choose the shortcut with that number of a feature, or leave it after all.
+    #[allow(dead_code)] // 0.20: until something uses it.
+    CatchFor(features::Feature, u8),
     Look(Wear),
     NoteDismiss(u32),
     NotesDismiss(Vec<u32>),
@@ -816,6 +834,8 @@ pub enum To {
     Daily(Kit),
     /// Something in the calendar, with the address if it is a video call.
     Event(Option<String>),
+    #[allow(dead_code)] // 0.20: until something uses it.
+    Feature(features::Goto),
 }
 
 /// What is known about new versions.
@@ -909,6 +929,8 @@ pub enum Pill {
     Media,
     /// When it starts, and its title.
     Next(i64, String),
+    /// Something of a larger feature.
+    Feature(features::Panel),
     Idle,
 }
 
@@ -1072,6 +1094,9 @@ pub struct State {
     pub screen: ScreenTime,
     pub habits: Habits,
     pub daily: bar_core::daily::Daily,
+    /// What the larger features show.
+    #[allow(dead_code)] // 0.20: until something uses it.
+    pub more: features::Models,
     /// The one of its tools that is on show.
     pub kit: Kit,
     /// What is being written anew in its field.
@@ -1103,6 +1128,8 @@ pub struct State {
     pub quick_search: bool,
     /// A new shortcut is being chosen for it. `Some(true)`: what was pressed cannot be one.
     pub catching: Option<bool>,
+    /// Not for the quick search but for this feature, which has given it a number.
+    pub catch_for: Option<(features::Feature, u8)>,
     pub start_folder: Option<u32>,
     /// The folders that are open in the list of all apps.
     pub open_folders: std::collections::BTreeSet<String>,
@@ -1297,6 +1324,7 @@ impl State {
             screen: Default::default(),
             habits: Default::default(),
             daily: Default::default(),
+            more: Default::default(),
             kit: Kit::default(),
             rewriting: None,
             ahead: Default::default(),
@@ -1318,6 +1346,7 @@ impl State {
             results: vec![],
             quick_search: false,
             catching: None,
+            catch_for: None,
             start_folder: None,
             open_folders: Default::default(),
             pin_drag: None,
@@ -1408,7 +1437,7 @@ impl State {
     }
     /// Whether dots stand for what is typed here.
     pub fn masked(&self, f: Field) -> bool {
-        f == Field::WifiPassword && !self.wifi_show
+        f.secret() && !(f == Field::WifiPassword && self.wifi_show)
     }
     /// The time at `secs` as the bar shows it.
     pub fn bar_clock(&self, secs: i64) -> String {
@@ -1700,7 +1729,7 @@ impl State {
     /// The corner for the newest notification, or `Off` if the pill has it. A bar without the pill still tells about agents and alarms: nobody
     /// else would. Away from the bar, where the panels open.
     pub fn corner(&self) -> Corner {
-        let agents = self.toast.as_ref().is_some_and(|t| matches!(t.to, To::Crew(_) | To::Thread(_) | To::Alarm(_) | To::Daily(_)));
+        let agents = self.toast.as_ref().is_some_and(|t| matches!(t.to, To::Crew(_) | To::Thread(_) | To::Alarm(_) | To::Daily(_) | To::Feature(_)));
         match self.cfg.alerts.card {
             Corner::Off if agents && self.cfg.bar.zone(Island::Pill).is_none() => {
                 if self.cfg.bar.edge == Edge::Top {
@@ -1747,18 +1776,23 @@ impl State {
     }
     /// What it shows when nothing has just happened. That can last for hours.
     pub fn pill_rest(&self) -> Pill {
-        if self.timer.is_some() {
+        use crate::views::features::{in_pill, FIRST, LAST, THEN};
+        if let Some(p) = in_pill(self, &FIRST) {
+            p
+        } else if self.timer.is_some() {
             Pill::Timer
         } else if self.music().is_some_and(|t| t.playing || self.keys.is_some_and(|k| k.hold)) {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
             Pill::Next(start, title.into())
+        } else if let Some(p) = in_pill(self, &THEN) {
+            p
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
         } else if self.music().is_some() && self.gives_way().is_none_or(|t| t > Instant::now()) {
             Pill::Media
         } else {
-            Pill::Idle
+            in_pill(self, &LAST).unwrap_or(Pill::Idle)
         }
     }
     /// Between two songs Windows reports a pause, or nothing at all, for a moment. Whether that is worth waiting for: the
@@ -1788,6 +1822,7 @@ impl State {
             Pill::Agents => self.busy_agents().first().map(|a| format!("{}{}", a.id, a.phase.waits())),
             Pill::Next(start, title) => Some(format!("{start}{title}")),
             Pill::Media => Some("music".into()),
+            Pill::Feature(p) => Some(format!("{p:?}")),
             _ => None,
         }
     }

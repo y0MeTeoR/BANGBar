@@ -46,6 +46,9 @@ pub static DOCUMENTS: Turn = Turn(AtomicU64::new(0));
 
 /// Everything that arrives from other threads. A number in front is the turn it belongs to.
 pub enum Msg {
+    /// For one of the larger features.
+    #[allow(dead_code)] // 0.20: until something uses it.
+    Feature(crate::features::News),
     /// What is pinned in the Start menu of Windows, if it tells.
     StartPins(Option<Vec<bar_core::tasks::Shortcut>>),
     Key(os::keys::Key),

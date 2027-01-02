@@ -211,6 +211,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(hit(name, bar_core::APP, IconRef::Glyph(crate::views::daily::glyph(k)), tr("Command"), Act::Daily(Do::Show(k)), s - 30));
         }
     }
+    v.extend(crate::views::features::hits(st, q));
     for (name, glyph, act) in commands.into_iter().filter(|_| wanted.settings) {
         if name == "Weather" && st.weather.is_none() || name == "Hibernate" && !st.can_hibernate {
             continue;

@@ -20,6 +20,7 @@ pub fn whole(t: &Toast) -> (String, Act) {
     let act = match &t.to {
         To::Sender | To::Flash | To::Timer(_) | To::Event(_) | To::Alarm(_) => Act::NoteOpen(t.note.id),
         To::Daily(k) => Act::Daily(Do::Show(*k)),
+        To::Feature(to) => Act::Feature(to.act.clone()),
         To::Thread(id) => Act::Agent(id.clone()),
         To::Crew(id) => Act::Crew(Deed::Visit(id.clone())),
         To::File(p) if bar_core::downloads::starts_something(p) => Act::Reveal(p.clone()),
@@ -37,6 +38,7 @@ pub fn extra(sh: &Shared, t: &Toast) -> Option<(String, &'static str, Act, f32)>
     let (label, name, act) = match &t.to {
         To::Timer(_) | To::Alarm(_) => (format!("+5 {}", tr("min")), tr("Five more minutes"), Act::Snooze),
         To::Upgrade => (tr("Update now").into(), tr("Update now"), Act::Update),
+        To::Feature(crate::features::Goto { button: Some((label, deed)), .. }) => (label.to_string(), *label, Act::Feature(deed.clone())),
         To::Event(Some(link)) => (tr("Join").into(), tr("Join"), Act::Join(link.clone())),
         _ => return None,
     };

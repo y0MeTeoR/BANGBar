@@ -115,8 +115,8 @@ fn fill(ui: &mut Ui, a: Rect, dry: bool, p: Page) -> f32 {
     l.a.h
 }
 
-struct List<'u, 'a, 'p> {
-    ui: &'u mut Ui<'a, 'p>,
+pub struct List<'u, 'a, 'p> {
+    pub(super) ui: &'u mut Ui<'a, 'p>,
     a: Rect,
     dry: bool,
     /// What the next row says below its title is a warning.
@@ -135,7 +135,7 @@ struct Find {
 type Pick<'x> = (&'x str, bool, Change);
 
 impl List<'_, '_, '_> {
-    fn section(&mut self, s: &'static str) {
+    pub(super) fn section(&mut self, s: &'static str) {
         if let Some(f) = &mut self.find {
             f.section = s;
             return;
@@ -169,7 +169,7 @@ impl List<'_, '_, '_> {
         true
     }
     /// Inline controls use the padded content area. A switch uses the entire card.
-    fn row(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
+    pub(super) fn row(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
         self.card(title, sub, ctl).map(|r| r.inset(ROW_PAD, 0.0))
     }
     fn card(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
@@ -207,10 +207,10 @@ impl List<'_, '_, '_> {
             ""
         }
     }
-    fn toggle(&mut self, title: &str, sub: &str, on: bool, f: fn(&mut Config)) {
+    pub(super) fn toggle(&mut self, title: &str, sub: &str, on: bool, f: fn(&mut Config)) {
         self.switch(title, sub, on, Act::Set(Rc::new(f)));
     }
-    fn switch(&mut self, title: &str, sub: &str, on: bool, act: Act) {
+    pub(super) fn switch(&mut self, title: &str, sub: &str, on: bool, act: Act) {
         if let Some(r) = self.card(title, sub, 44.0) {
             self.ui.toggle(r, ROW_PAD, ROW_RADIUS, on, title, act);
         }
@@ -269,10 +269,10 @@ impl List<'_, '_, '_> {
         self.ui.text(title, rect(q.x, q.y + 6.0, q.w, 18.0), 13.5, 400, c.dim);
         self.ui.text(sub, rect(q.x, q.y + 26.0, q.w, 16.0), 12.0, 400, c.faint);
     }
-    fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
+    pub(super) fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
         self.choose(title, sub, &items.iter().map(|(l, on, f)| (l.to_string(), *on, Act::Set(f.clone()))).collect::<Vec<_>>());
     }
-    fn choose(&mut self, title: &str, sub: &str, items: &[(String, bool, Act)]) {
+    pub(super) fn choose(&mut self, title: &str, sub: &str, items: &[(String, bool, Act)]) {
         let texts = items.iter().map(|i| self.ui.p.measure(&i.0, 12.5, 600) + 26.0);
         let (sum, widest) = texts.fold((0.0, 0.0), |(sum, widest): (f32, f32), w| (sum + w, widest.max(w)));
         // Where equal parts take too much, `segments` shares by need, and the rest is for the words beside it.
@@ -287,7 +287,7 @@ impl List<'_, '_, '_> {
         self.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = title.into());
     }
     /// A choice among many, which opens as a menu under the pointer.
-    fn select(&mut self, title: &str, sub: &str, label: &str, widest: f32, menu: Menu) {
+    pub(super) fn select(&mut self, title: &str, sub: &str, label: &str, widest: f32, menu: Menu) {
         let w = (widest + 68.0).min((self.a.w - 2.0 * ROW_PAD) * 0.5);
         let Some(q) = self.row(title, sub, w) else { return };
         let r = rect(q.right() - w, q.cy() - 16.0, w, 32.0);
@@ -295,20 +295,20 @@ impl List<'_, '_, '_> {
         self.ui.button(r.inset(0.0, 0.0), None, label, Kind::Normal, Act::Open(What::Menu(menu))).detail = title.into();
     }
     /// A slider with the number it stands for.
-    fn amount(&mut self, title: &str, label: &str, at: f32, slide: Slide) {
+    pub(super) fn amount(&mut self, title: &str, label: &str, at: f32, slide: Slide) {
         let Some(q) = self.row(title, "", 250.0) else { return };
         self.ui.slider(rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0), at, None, title, slide);
         let color = self.ui.c.text;
         self.ui.right(label, rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
     }
-    fn button(&mut self, title: &str, sub: &str, label: &str, act: Act) {
+    pub(super) fn button(&mut self, title: &str, sub: &str, label: &str, act: Act) {
         let w = self.ui.p.measure(label, 13.0, 600) + 32.0;
         if let Some(q) = self.row(title, sub, w) {
             self.ui.button(rect(q.right() - w, q.cy() - 16.0, w, 32.0), None, label, Kind::Normal, act).detail =
                 [title, sub].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
         }
     }
-    fn field(&mut self, title: &str, sub: &str, f: Field, hint: &str) {
+    pub(super) fn field(&mut self, title: &str, sub: &str, f: Field, hint: &str) {
         let w = (self.a.w - 2.0 * ROW_PAD) * 0.36;
         if let Some(q) = self.row(title, sub, w) {
             self.ui.field(rect(q.right() - w, q.cy() - 17.0, w, 34.0), f, hint, None, 13.0);
@@ -317,7 +317,7 @@ impl List<'_, '_, '_> {
             }
         }
     }
-    fn note(&mut self, s: &str) {
+    pub(super) fn note(&mut self, s: &str) {
         if self.find.is_some() {
             return;
         }
@@ -675,8 +675,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
 /// What starts over with a page and what that is called. With About it is everything that is on a page.
 pub fn reset(p: Page) -> (&'static str, Vec<&'static str>) {
     match p {
-        Page::About => (tr("Reset all settings"), Page::ALL.into_iter().flat_map(keys_of).copied().collect()),
-        p => (tr("Reset this page"), keys_of(p).into()),
+        Page::About => (tr("Reset all settings"), Page::ALL.into_iter().flat_map(|p| [keys_of(p), &super::features::keys(p)].concat()).collect()),
+        p => (tr("Reset this page"), [keys_of(p), &super::features::keys(p)].concat()),
     }
 }
 
@@ -710,6 +710,10 @@ fn page_rows(l: &mut List, p: Page) {
         Page::Feeds => feeds(l),
         Page::Privacy => privacy(l),
         Page::About => about(l),
+    }
+    // The islands of one screen have nothing to do with them.
+    if p != Page::Islands || l.find.is_some() || l.ui.st.only().is_none() {
+        super::features::sections(l, p);
     }
 }
 
@@ -2051,7 +2055,7 @@ mod tests {
             "ai.accounts",
         ];
         let on_pages = reset(Page::About).1;
-        let mut all: Vec<&str> = on_pages.iter().chain(&stays).copied().collect();
+        let mut all: Vec<&str> = on_pages.iter().chain(&stays).chain(&super::super::features::kept()).copied().collect();
         all.sort();
         assert!(all.windows(2).all(|w| w[0] != w[1]), "twice: {all:?}");
         let first = serde_json::to_value(Config::default()).unwrap();

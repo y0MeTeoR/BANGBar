@@ -1,17 +1,27 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
+pub mod android;
 pub mod bar;
+pub mod calls;
 pub mod clips;
 pub mod crew;
 pub mod daily;
+pub mod features;
 pub mod home;
+pub mod mail;
 pub mod marks;
 pub mod menu;
 pub mod note;
+pub mod notebooks;
 pub mod quick;
+pub mod session;
 pub mod settings;
+pub mod spaces;
 pub mod start;
 pub mod switcher;
+pub mod tiling;
+pub mod transfers;
 pub mod update;
+pub mod voice;
 pub mod welcome;
 pub mod widgets;
 
@@ -67,6 +77,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::StartFolder(_) => st.start_folder().map_or_else(|| tr("Folder").into(), |f| f.name.clone()),
         What::Calendar => tr("Calendar").into(),
         What::Daily => tr("Every day").into(),
+        What::Feature(p) => features::title(*p).into(),
         What::Start => tr("Start").into(),
         What::Spotlight => tr("Quick search").into(),
         What::Code => tr("Login code").into(),
@@ -97,7 +108,7 @@ pub fn topics(w: &What) -> u32 {
     use bar_core::config::Island as I;
     use topic::*;
     match w {
-        What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS | KEYBOARD | WEATHER,
+        What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS | KEYBOARD | WEATHER | PRIVACY,
         What::Island(I::Status) => UPDATE | CLOCK | SECOND | NET | SOUND | POWER | WEATHER | PRIVACY | KEYBOARD,
         What::Island(I::Tray) | What::Widget(I::Tray) | What::Island(I::Shelf) => TRAY | ICONS,
         What::Island(I::Batteries) | What::Widget(I::Batteries) => NET,
@@ -123,6 +134,7 @@ pub fn topics(w: &What) -> u32 {
         What::Start | What::Spotlight | What::StartFolder(_) => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Calendar => AGENDA | CLOCK | EDIT | VIEW,
         What::Daily => LISTS | CLOCK | EDIT | VIEW,
+        What::Feature(p) => features::topics(*p),
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
         What::Shot => PILL | LISTS | ICONS | VIEW,
@@ -223,6 +235,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Player => home::player_size(st),
         What::Calendar => home::month_size(st, ctx),
         What::Daily => daily::size(st, ctx),
+        What::Feature(p) => features::size(st, ctx, *p),
         What::Start => start::size(st, ctx),
         What::Spotlight => start::spotlight_size(st, ctx),
         What::StartFolder(_) => start::folder_size(st, ctx),
@@ -271,6 +284,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Player => home::draw_player(ui),
         What::Calendar => home::month(ui),
         What::Daily => daily::draw(ui),
+        What::Feature(p) => features::draw(ui, *p),
         What::Start => start::draw(ui),
         What::Spotlight => start::spotlight(ui),
         What::StartFolder(_) => start::folder(ui),
@@ -303,6 +317,7 @@ pub fn body(ui: &mut Ui, w: &What) {
     match w {
         What::Home | What::Player => home::body(ui),
         What::Daily => daily::body(ui),
+        What::Feature(p) => features::body(ui, *p),
         What::Start => start::body(ui),
         What::StartFolder(_) => start::folder_body(ui),
         What::Clips => clips::body(ui),

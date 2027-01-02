@@ -13,6 +13,11 @@ pub fn seal(plain: Vec<u8>) -> Vec<u8> {
     let sealed = std::env::var_os("BAR_HOME").is_none().then(|| crypt(&plain, true)).flatten();
     sealed.map_or(plain, |s| [MARK, &s].concat())
 }
+/// The same for what must never lie there in the clear. `None` when Windows cannot seal it, or in a folder somebody chose:
+/// then it may only be kept in memory.
+pub fn seal_strict(plain: &[u8]) -> Option<Vec<u8>> {
+    std::env::var_os("BAR_HOME").is_none().then(|| crypt(plain, true)).flatten().map(|s| [MARK, &s].concat())
+}
 /// An error if it was sealed by another user, or on another computer.
 pub fn unseal(b: Vec<u8>) -> Result<Vec<u8>> {
     match b.strip_prefix(MARK) {
@@ -58,6 +63,7 @@ mod tests {
     #[test]
     fn only_what_is_sealed_is_opened() {
         let sealed = seal(b"a secret".to_vec());
+        assert_eq!(unseal(seal_strict(b"a secret").unwrap()).unwrap(), b"a secret");
         assert!(sealed.starts_with(MARK) && !sealed.windows(6).any(|w| w == b"secret"));
         assert_eq!(unseal(sealed.clone()).unwrap(), b"a secret");
         assert_eq!(unseal(b"[]".to_vec()).unwrap(), b"[]");

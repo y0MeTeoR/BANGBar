@@ -1,6 +1,7 @@
 //! The program: one thread that waits, hears what happened, changes the state and repaints
 //! what the change touched. Between events it sleeps.
 use crate::ask::Audience;
+use crate::features::Moment;
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg};
 use crate::overlay::{floats, in_the_middle, meter_host, stays, Overlay, Panel, Scene, Shown, Side, Slot};
@@ -58,6 +59,9 @@ fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    /// One of the timers of a larger feature.
+    #[allow(dead_code)] // 0.20: until something uses it.
+    Feature(crate::features::Feature, u8),
     Minute,
     Second,
     /// The next second on the clock of the bar.
@@ -250,6 +254,8 @@ pub struct Services {
     pub stats: Sender<Option<stats::Ask>>,
     pub clips: Sender<()>,
     pub loader: Loader,
+    #[allow(dead_code)] // 0.20: until something uses it.
+    pub more: crate::features::Services,
 }
 impl Services {
     pub fn notes(&self, c: notify::Cmd) {
@@ -548,6 +554,7 @@ impl App {
         st.installed = crate::install::installed();
         media::quiet(&st.cfg.pill.quiet);
         let to = Services {
+            more: Default::default(),
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
             net: net::start(link.post(Msg::Net), link.post(|()| Msg::Device)),
@@ -713,6 +720,7 @@ impl App {
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
+        a.features_start();
         a.look_at_keyboard();
         a.look_for_drives();
         a.arrived();
@@ -1044,6 +1052,7 @@ impl App {
 
     fn tick(&mut self, t: Tick) {
         match t {
+            Tick::Feature(f, n) => self.features_tick(f, n),
             Tick::StartGroup => self.arm_start_group(),
             Tick::Minute => {
                 let was = std::mem::replace(&mut self.st.now, util::local_now());
@@ -1052,6 +1061,7 @@ impl App {
                 let last = self.checked.replace(self.st.now);
                 self.remind(last.unwrap_or(was));
                 self.daily(last);
+                self.features_moment(Moment::Minute);
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 if self.st.now.div_euclid(86_400) != was_day {
                     self.dirty |= topic::GITHUB;
@@ -1304,7 +1314,10 @@ impl App {
                 self.reserve();
                 self.look_around();
             }
-            Tick::Display => self.rebuild(),
+            Tick::Display => {
+                self.rebuild();
+                self.features_moment(Moment::Settled);
+            }
             // Not while Explorer still has a screen to go.
             Tick::Rooms if !taskbar::calm(Duration::from_millis(100)) => self.after(Tick::Rooms, 100),
             Tick::Rooms => self.rooms.follow(),
@@ -1370,7 +1383,7 @@ impl App {
                     if here(&self.shown.menu) {
                         self.close_menu();
                     }
-                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) {
+                    if matches!(self.panel(), Some(w) if stays(w) && *w != What::Switcher) {
                         // What is typed now goes elsewhere.
                         self.set_field(None);
                     }
@@ -1406,9 +1419,13 @@ impl App {
                 self.look_at_keyboard();
                 self.after(Tick::Display, 400);
             }
-            Ev::Display => self.after(Tick::Display, 400),
+            Ev::Display => {
+                self.features_moment(Moment::Display);
+                self.after(Tick::Display, 400)
+            }
             Ev::Plugged => self.after(Tick::Drives, 500),
             Ev::Resumed => {
+                self.features_moment(Moment::Resumed);
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
                 for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
@@ -1420,6 +1437,7 @@ impl App {
                 self.refresh_power();
             }
             Ev::Visible(on) => {
+                self.features_moment(Moment::Visible(on));
                 self.screen_time();
                 self.visible = on;
                 self.look_at_keyboard();
@@ -1482,7 +1500,9 @@ impl App {
                     s.check_strip(&self.st);
                 }
             }
+            Ev::Stayed => self.features_moment(Moment::Stayed),
             Ev::Ending => {
+                self.features_moment(Moment::Ending);
                 self.screen_time();
                 self.save_now();
             }
@@ -1822,6 +1842,7 @@ impl App {
                     if hub {
                         self.dirty |= topic::VIEW;
                     }
+                    self.features_moment(Moment::Net);
                 }
             }
             Msg::Screens(v) => {
@@ -1839,6 +1860,7 @@ impl App {
             Msg::InUse(v) => {
                 st.in_use = v;
                 self.dirty |= topic::PRIVACY;
+                self.features_moment(Moment::InUse);
             }
             Msg::Xbox(on) => {
                 if self.xbox != on {
@@ -1854,6 +1876,7 @@ impl App {
                 self.st.desks = d;
                 self.dirty |= topic::APPS;
             }
+            Msg::Feature(n) => self.features_news(n),
             Msg::Notes(e) => self.notes(e),
             Msg::TailscaleIp(ip) => {
                 self.st.tailscale_ip = ip;
@@ -2471,7 +2494,7 @@ impl App {
         let f = s.surface(slot).filter(|f| f.what == What::Island(Island::Pill))?;
         let what = self.st.pill(s.m.id);
         if s.edge.upright() {
-            return matches!(what, Pill::Media | Pill::Timer | Pill::Next(..) | Pill::Agents).then(|| (s.m.id, bar::pill_width(&self.st, &self.gfx.shared, s.ctx)));
+            return matches!(what, Pill::Feature(_) | Pill::Media | Pill::Timer | Pill::Next(..) | Pill::Agents).then(|| (s.m.id, bar::pill_width(&self.st, &self.gfx.shared, s.ctx)));
         }
         (self.st.cfg.pill.keys && what == Pill::Media).then_some((s.m.id, f.rect.w))
     }
@@ -2532,7 +2555,7 @@ impl App {
         // A game has the whole keyboard.
         let spotlight = self.spotlight_keys();
         keys::SPOTLIGHT.store(spotlight, Relaxed);
-        let catch = on && self.st.cfg.spotlight.on && self.st.catching.is_some();
+        let catch = on && (self.st.cfg.spotlight.on || self.st.catch_for.is_some()) && self.st.catching.is_some();
         keys::CATCH.store(catch, Relaxed);
         let locks = self.st.cfg.pill.changes;
         keys::LOCKS.store(on && locks, Relaxed);
@@ -2731,6 +2754,7 @@ impl App {
                 self.close(!self.soft);
             }
         }
+        self.features_moment(Moment::Windows);
         if let Some(p) = &self.passing {
             // The question of Windows about an administrator belongs to what was started, and may wait minimized.
             let asks = |w: &&wins::Win| if w.minimized { wins::is_consent(w.hwnd) } else { !p.known.contains(&w.hwnd) };
@@ -2810,9 +2834,10 @@ impl App {
             self.leave_to_game();
         }
         // The settings stay open next to other windows, but not on top of a video.
-        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && self.covered.contains(&p.monitor) && wins::fullscreen(front) == Some(p.monitor)) {
+        if self.shown.panel.as_ref().is_some_and(|p| matches!(&p.what, What::Settings(_) | What::Feature(_)) && self.covered.contains(&p.monitor) && wins::fullscreen(front) == Some(p.monitor)) {
             self.close(false);
         }
+        self.features_moment(Moment::Look);
         self.aside();
     }
     /// Show as much of the bar on each screen as is wanted there.
@@ -3097,6 +3122,7 @@ impl App {
                 self.st.unfolded = None;
                 self.st.now = util::local_now();
             }
+            What::Feature(p) => self.features_open(*p),
             What::Daily => {
                 self.forget_rewriting();
                 self.clocks();
@@ -3961,7 +3987,7 @@ impl App {
                 self.open(p.what, Some(p.monitor), None);
             }
         }
-        if !now.spotlight.on {
+        if !now.spotlight.on && self.st.catch_for.is_none() {
             self.catch_keys(false);
         }
         let g = |c: &Config| {
@@ -4080,6 +4106,7 @@ impl App {
         if now.bar.zone(Island::Wallpaper).is_some() && was.bar.zone(Island::Wallpaper).is_none() {
             self.wallpaper();
         }
+        self.features_changed(&was);
         self.dirty = topic::ALL;
     }
 
@@ -4174,6 +4201,7 @@ impl App {
     }
     fn leave(&mut self) {
         self.end_peek();
+        self.features_leave();
         wins::let_banner();
         // From now on nobody is told that this copy is running, so another one can take its place.
         win::destroy(self.host);

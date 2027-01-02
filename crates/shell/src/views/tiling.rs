@@ -85,7 +85,8 @@ pub fn section(l: &mut List) {
     if now.paused {
         l.button(tr("Tiling is paused"), tr("Shortcuts stay released until resumed"), tr("Resume"), act(TAct::Pause));
     } else if l.ui.st.more.spaces.opening.as_ref().is_some_and(|p| p.active) {
-        l.note(tr("Tiling is paused while this space opens"));
+        // A painted line is invisible to UI Automation. A text spot is what a screen reader finds.
+        l.alert(tr("Tiling is paused while this space opens"));
     } else if now.held {
         l.note(tr("Paused while a game, the lock screen or a display change is active"));
     }

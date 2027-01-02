@@ -2114,6 +2114,23 @@ mod tests {
         assert_eq!(others(["Hermes Agent", "Cursors", "Codex", "Notes", "Claude Code"].into_iter()), ["Claude", "Codex", "Hermes"]);
     }
     #[test]
+    fn a_screen_reader_finds_the_pause_while_a_space_opens() {
+        use crate::spaces::Progress;
+        use crate::ui::tests::{screen, state, Easel};
+        let easel = Easel::new();
+        let (ctx, mut st) = (screen(1080.0), state());
+        st.cfg.tiling.on = true;
+        st.more.spaces.opening = Some(Progress { space_id: 1, name: "QA".into(), total: 2, done: 0, failed: vec![], active: true });
+        let heard = |st: &State| -> Vec<String> {
+            let out = easel.draw(st, ctx, (600.0, 4000.0), |ui| body(ui, Page::Apps));
+            out.spots.into_iter().filter(|s| s.role == Role::Text).map(|s| s.label).collect()
+        };
+        assert_eq!(heard(&st), ["Tiling is paused while this space opens"]);
+        // Searching the page hides an ordinary note. This one stays, the pause is still on.
+        st.drafts.insert(Field::Find, bar_core::edit::TextBox::new("GitHub"));
+        assert_eq!(heard(&st), ["Tiling is paused while this space opens"]);
+    }
+    #[test]
     fn a_screen_reader_finds_what_is_wrong_in_the_mail_form() {
         use crate::features::Input;
         use crate::mail::AddError;

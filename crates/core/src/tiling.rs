@@ -2136,6 +2136,26 @@ mod tests {
     }
 
     #[test]
+    fn a_drag_onto_another_window_left_of_zero_swaps_them() {
+        let s = scr("left", 1920, 1080, -1920, 0, 1.0);
+        let cfg = TilingCfg { gap: 0, edge_gap: 0, ..cfg_on(Layout::Columns) };
+        let mut board = Board::new();
+        let mut ws = [win(1, "left", "d1"), win(2, "left", "d1")];
+        board.sync(&ws, |_| false, 1, std::slice::from_ref(&s), &cfg);
+        let places = board.places(std::slice::from_ref(&s), &cfg);
+        for w in &mut ws {
+            w.at = places.iter().find(|p| p.0 == w.id).unwrap().1;
+            w.put_by = PutBy::Us;
+        }
+        board.sync(&ws, |_| false, 1, std::slice::from_ref(&s), &cfg);
+        let onto = ws[1].at;
+        let (x, y) = (onto.x + onto.w / 2, onto.y + onto.h / 2);
+        assert!(x < 0, "the drop is on the screen that starts left of zero: {onto:?}");
+        board.dropped(ws[0].id, x, y, false, std::slice::from_ref(&s), &cfg);
+        assert_eq!(board.places(std::slice::from_ref(&s), &cfg).iter().map(|p| p.0).collect::<Vec<_>>(), vec![2, 1]);
+    }
+
+    #[test]
     fn two_desktops_are_independent() {
         let s = scr("m", 1000, 600, 0, 0, 1.0);
         let cfg = cfg_on(Layout::Spiral);

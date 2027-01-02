@@ -607,6 +607,9 @@ pub struct Bar {
     pub order: Vec<Island>,
     pub left: Vec<Island>,
     pub right: Vec<Island>,
+    /// Islands the user has put somewhere along the bar by hand, the last one at the end. They still belong to their row,
+    /// and go back into it when they get another place in the settings.
+    pub free: Vec<Free>,
     /// Neither islands nor apps can be dragged to another place.
     pub locked: bool,
     pub all_screens: bool,
@@ -712,6 +715,14 @@ pub struct Bar {
     pub gone: Vec<Island>,
 }
 
+/// An island that stays where it was let go.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Free {
+    pub island: Island,
+    /// 0 is the beginning of the bar, 1 its end, so that it means the same on every screen.
+    pub at: f32,
+}
+
 /// Where a screen differs from the others. What is not said here follows the settings for all of them.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -798,6 +809,7 @@ impl Bar {
     /// Show an island in that row, or take it off the bar. A new one joins on the side of the middle, so that
     /// whatever is in the corner stays there. Only the button for the desktop belongs into the corner itself.
     pub fn put(&mut self, i: Island, to: Option<Zone>) {
+        self.free.retain(|f| f.island != i);
         if self.zone(i) == to {
             return;
         }
@@ -811,8 +823,18 @@ impl Bar {
         let row = self.row_mut(z);
         row.insert(if z == Zone::Right && i != Island::ShowDesktop { 0 } else { row.len() }, i);
     }
+    /// Where an island was put by hand, if it was.
+    pub fn freed(&self, i: Island) -> Option<f32> {
+        self.free.iter().find(|f| f.island == i).map(|f| f.at)
+    }
+    /// Let an island stay at that place along the bar, before all those that were put somewhere earlier.
+    pub fn set_free(&mut self, island: Island, at: f32) {
+        self.free.retain(|f| f.island != island);
+        self.free.push(Free { island, at: at.clamp(0.0, 1.0) });
+    }
     /// Move an island into a row, behind another one there, or to its beginning.
     pub fn move_to(&mut self, i: Island, to: Zone, after: Option<Island>) {
+        self.free.retain(|f| f.island != i);
         for z in Self::ZONES {
             self.row_mut(z).retain(|x| *x != i);
         }
@@ -822,6 +844,9 @@ impl Bar {
     }
     /// Which of the ready-made layouts this is, in whatever order the islands are.
     pub fn layout(&self) -> Option<Layout> {
+        if !self.free.is_empty() {
+            return None;
+        }
         if self.left.is_empty() && self.right.iter().all(|i| matches!(i, Island::ShowDesktop | Island::Shelf | Island::Batteries)) {
             return Some(Layout::Middle);
         }
@@ -830,6 +855,10 @@ impl Bar {
     }
     /// Put the islands that are there into the places of a ready-made layout. Nothing changes if it is this one already.
     pub fn arrange(&mut self, to: Layout) {
+        if self.layout() == Some(to) {
+            return;
+        }
+        self.free.clear();
         if self.layout() == Some(to) {
             return;
         }
@@ -851,6 +880,7 @@ impl Bar {
     pub fn reset_layout(&mut self) {
         let new = Bar::default();
         (self.left, self.order, self.right) = (new.left, new.order, new.right);
+        self.free.clear();
         self.gone.clear();
         self.place_tray();
         self.place_shelf();
@@ -970,6 +1000,12 @@ impl Bar {
                 self.order.insert(at.min(self.order.len()), must);
             }
         }
+        // Only what is on the bar, and nothing twice: the last place counts.
+        let mut seen = std::collections::HashSet::new();
+        let mut free: Vec<_> = std::mem::take(&mut self.free).into_iter().rev().filter(|f| f.at.is_finite() && self.zone(f.island).is_some() && seen.insert(f.island)).collect();
+        free.reverse();
+        free.iter_mut().for_each(|f| f.at = f.at.clamp(0.0, 1.0));
+        self.free = free;
         for s in self.screens.values_mut() {
             // The pill is what comes out when the rest of the bar is hidden.
             s.without.retain(|i| *i != Island::Pill);
@@ -1316,6 +1352,10 @@ pub struct Ai {
     pub without: Vec<String>,
     /// On the bar only the agents that work or wait.
     pub busy: bool,
+    /// Agents pinned by the user to appear first on the island and in the panel.
+    pub pinned: Vec<String>,
+    /// On the bar only the pinned agents are shown.
+    pub only_pinned: bool,
     /// By account. For the others see `usage::seats`.
     pub accounts: BTreeMap<String, Showing>,
 }
@@ -1378,6 +1418,7 @@ impl Default for Bar {
             order: vec![System, Status, Pill, Apps],
             left: vec![],
             right: vec![],
+            free: vec![],
             locked: false,
             all_screens: true,
             screens: BTreeMap::new(),
@@ -1616,6 +1657,8 @@ impl Default for Ai {
             warn: true,
             without: vec![],
             busy: false,
+            pinned: vec![],
+            only_pinned: false,
             accounts: BTreeMap::new(),
         }
     }
@@ -1624,6 +1667,18 @@ impl Ai {
     /// Whether the agents of this program are among those of the island.
     pub fn with(&self, by: Maker) -> bool {
         !self.without.iter().any(|n| n == by.name())
+    }
+    /// Whether this agent was pinned by the user.
+    pub fn is_pinned(&self, id: &str) -> bool {
+        self.pinned.iter().any(|x| x == id)
+    }
+    /// Pin or unpin an agent.
+    pub fn toggle_pin(&mut self, id: &str) {
+        if self.is_pinned(id) {
+            self.pinned.retain(|x| x != id);
+        } else if !id.is_empty() {
+            self.pinned.push(id.to_string());
+        }
     }
     pub fn toggle(&mut self, by: Maker) {
         if self.with(by) {
@@ -2173,6 +2228,35 @@ mod tests {
         let mut b = again.bar;
         b.put(Island::Pill, Some(Zone::Middle));
         assert_eq!((b.zone(Island::Pill), b.gone.contains(&Island::Pill)), (Some(Zone::Middle), false));
+    }
+    #[test]
+    fn an_island_stays_where_it_was_let_go() {
+        let mut c = Config::default();
+        c.bar.set_free(Island::Pill, 0.25);
+        c.bar.set_free(Island::Status, 1.5);
+        c.bar.set_free(Island::Pill, 0.3);
+        c.repair();
+        let mut c = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(c.bar.free, [Free { island: Island::Status, at: 1.0 }, Free { island: Island::Pill, at: 0.3 }]);
+        assert_eq!((c.bar.layout(), c.bar.zone(Island::Pill)), (None, Some(Zone::Middle)), "it still has a row");
+        // A place from the settings is one in a row again, the same one too.
+        c.bar.put(Island::Pill, Some(Zone::Middle));
+        assert_eq!((c.bar.freed(Island::Pill), c.bar.freed(Island::Status)), (None, Some(1.0)));
+        c.bar.move_to(Island::Status, Zone::Right, None);
+        assert!(c.bar.free.is_empty());
+        for back in [|b: &mut Bar| b.arrange(Layout::Middle), |b: &mut Bar| b.arrange(Layout::Windows), Bar::reset_layout] {
+            c.bar.set_free(Island::Pill, 0.1);
+            back(&mut c.bar);
+            assert!(c.bar.free.is_empty() && c.bar.layout().is_some());
+        }
+        c.bar.set_free(Island::Status, 0.8);
+        c.bar.take_off(Island::Status);
+        assert!(c.bar.free.is_empty());
+        c.bar.set_free(Island::Pill, 0.2);
+        assert!(c.reset(&["bar.free"]).bar.free.is_empty());
+        // What somebody wrote by hand.
+        let c = Config::parse("[[bar.free]]\nisland = \"pill\"\nat = nan\n[[bar.free]]\nisland = \"gpu\"\nat = 0.5\n[[bar.free]]\nisland = \"apps\"\nat = -3.0\n");
+        assert_eq!(c.bar.free, [Free { island: Island::Apps, at: 0.0 }]);
     }
     #[test]
     fn the_tray_starts_next_to_the_clock() {

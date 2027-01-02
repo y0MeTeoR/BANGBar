@@ -6,13 +6,22 @@ fn main() {
     }
     let mut files: Vec<_> = std::fs::read_dir("native/drivers").expect("native/drivers").flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|x| x == "cpp")).collect();
     files.sort();
-    cc::Build::new()
+    // Only the compiler of Visual Studio knows these.
+    let msvc = std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+    let mut build = cc::Build::new();
+    // Built elsewhere, the C++ library goes into the program too: Windows does not have it.
+    println!("cargo:rerun-if-env-changed=BAR_LIBCXX");
+    if let (false, Ok(dir)) = (msvc, std::env::var("BAR_LIBCXX")) {
+        println!("cargo:rustc-link-search=native={dir}");
+        build.cpp_link_stdlib("static=c++");
+    }
+    build
         .cpp(true)
         .std("c++17")
         .files(files)
         .file("native/hid.cpp")
         .file("native/bridge.cpp")
-        .flags(["/permissive-", "/EHsc", "/utf-8", "/Gy", "/Gw"])
+        .flags(if msvc { &["/permissive-", "/EHsc", "/utf-8", "/Gy", "/Gw"][..] } else { &[] })
         .define("NOMINMAX", None)
         .define("_CRT_SECURE_NO_WARNINGS", None)
         .define("_UNICODE", None)

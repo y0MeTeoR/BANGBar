@@ -614,7 +614,15 @@ impl Overlay {
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
-        let card = self.card(st).map(|c| Panel { what: What::Note, monitor: self.m.id, from: layout::corner(st, self.ctx, c, views::size(st, &sh, self.ctx, &What::Note)) });
+        let viewing_pending = matches!(panel.as_ref().map(|p| &p.what), Some(What::Widget(Island::Agents)))
+            && !st.office.roster
+            && st.mate().is_some_and(|m| st.office.pending_card().is_some_and(|r| r.agent == m.id))
+            && st.toast.as_ref().is_none_or(|t| t.until <= std::time::Instant::now());
+        let card = if viewing_pending {
+            None
+        } else {
+            self.card(st).map(|c| Panel { what: What::Note, monitor: self.m.id, from: layout::corner(st, self.ctx, c, views::size(st, &sh, self.ctx, &What::Note)) })
+        };
         // On a screen where its island is left out, a panel floats.
         let owner = |w: &What| grows_from(st, w).filter(|o| st.islands_on(self.m.id).any(|i| i == *o));
         let grown = panel.as_ref().and_then(|p| Some((owner(&p.what)?, views::size(st, &sh, self.ctx, &p.what))));

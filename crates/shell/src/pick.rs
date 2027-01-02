@@ -39,6 +39,11 @@ pub fn settings(save: bool) -> Option<String> {
     let (kind, suggest) = if save { (&FileSaveDialog, w!("Bar.toml")) } else { (&FileOpenDialog, PCWSTR::null()) };
     ask(kind, tr("Settings"), w!("*.toml"), suggest)
 }
+/// A safe shareable profile file (no personal data, IP, tokens or local paths).
+pub fn profile(save: bool) -> Option<String> {
+    let (kind, suggest) = if save { (&FileSaveDialog, w!("Bar-Profile.toml")) } else { (&FileOpenDialog, PCWSTR::null()) };
+    ask(kind, tr("Shareable profile"), w!("*.toml"), suggest)
+}
 
 /// Where the pointer is while a colour is being picked: x above, y below.
 static AT: AtomicI64 = AtomicI64::new(0);

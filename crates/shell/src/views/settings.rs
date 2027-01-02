@@ -456,6 +456,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.order",
             "bar.left",
             "bar.right",
+            "bar.free",
             "bar.desktops",
             "status.seconds",
             "status.date",
@@ -569,7 +570,24 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.downloads",
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
-        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn", "ai.without", "ai.busy"],
+        Page::Ai => &[
+            "ai.t3",
+            "ai.claude",
+            "ai.codex",
+            "ai.ask_claude",
+            "ai.ask_codex",
+            "ai.orca",
+            "ai.number",
+            "ai.both",
+            "ai.count",
+            "ai.detail",
+            "ai.grouped",
+            "ai.warn",
+            "ai.without",
+            "ai.busy",
+            "ai.pinned",
+            "ai.only_pinned",
+        ],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &[
             "feeds.clipboard",
@@ -764,9 +782,46 @@ fn cursor(l: &mut List) {
     l.select(tr("Cursor style"), tr("Restores the Windows cursor automatically when Bar closes"), cursor_style_name(cfg.cursor.style), widest, Menu::CursorStyle);
     if cfg.cursor.style != CursorStyle::Default && cfg.cursor.style != CursorStyle::Custom {
         l.pick(tr("Cursor size"), "", picks!(cfg.cursor.size, cursor.size; "24 px" => 24, "32 px" => 32, "40 px" => 40, "48 px" => 48));
+        cursor_color(l);
+        l.field(tr("Custom hex color"), tr("Any #rrggbb color, or empty for accent"), Field::CursorColor, "#rrggbb");
     }
     if cfg.cursor.style != CursorStyle::Default {
         l.button(tr("Reset cursor"), tr("Immediately restore the default Windows cursor"), tr("Reset"), Act::Set(Rc::new(|c: &mut Config| c.cursor.style = CursorStyle::Default)));
+    }
+}
+
+fn cursor_color(l: &mut List) {
+    let st = l.ui.st;
+    let cur = st.cfg.cursor.color.clone();
+    let Some(q) = l.row(tr("Cursor color"), tr("Empty follows the bar accent"), 321.0) else { return };
+    let c = l.ui.c;
+    let choices = ["", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf", "#ffffff", "#111116"];
+    let mut x = q.right();
+    for hex in choices.iter().rev() {
+        let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
+        x -= 29.0;
+        let col = bar_core::color::Color::parse(hex).unwrap_or(st.pal.accent);
+        l.ui.p.circle(r.cx(), r.cy(), 10.0, col);
+        if *hex == "#ffffff" || *hex == "#111116" {
+            // Keep white on light glass and black on dark glass visible.
+            l.ui.p.ring(r.cx(), r.cy(), 9.6, 1.0, 1.0, c.faint, c.faint);
+        }
+        if hex.is_empty() {
+            let fg = if col.luminance() > 0.45 { bar_core::color::rgb(0x101014) } else { bar_core::color::Color::WHITE };
+            l.ui.center("A", r, 11.0, 600, fg);
+        }
+        let selected = cur.trim().eq_ignore_ascii_case(hex);
+        if selected {
+            l.ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);
+        }
+        let v = hex.to_string();
+        let name = match *hex {
+            "" => tr("Automatic"),
+            "#ffffff" => tr("White"),
+            "#111116" => tr("Black"),
+            _ => hex,
+        };
+        l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.cursor.color = v.clone()))).role = Role::Radio(selected);
     }
 }
 
@@ -1769,6 +1824,21 @@ fn agents(l: &mut List) {
     l.switch(tr("Show the agents on the bar"), sub, on, Act::Set(Rc::new(move |c| c.bar.put(Island::Agents, (!on).then_some(Zone::Middle)))));
     if on {
         l.toggle(tr("Only those at work"), tr("And those that wait for you"), cfg.ai.busy, |c| c.ai.busy ^= true);
+        let pinned_n = cfg.ai.pinned.len();
+        let pin_sub = if pinned_n == 0 { tr("Use the pin button in the Agents panel").to_string() } else { plural(pinned_n as u64, "pinned agent", "pinned agents") };
+        l.toggle(tr("Only pinned agents"), &pin_sub, cfg.ai.only_pinned, |c| c.ai.only_pinned ^= true);
+    }
+    if !cfg.ai.pinned.is_empty() {
+        let sub = plural(cfg.ai.pinned.len() as u64, "pinned agent", "pinned agents");
+        l.button(
+            tr("Pinned agents"),
+            &sub,
+            tr("Clear"),
+            Act::Set(Rc::new(|c| {
+                c.ai.pinned.clear();
+                c.ai.only_pinned = false;
+            })),
+        );
     }
     if st.found.openbot {
         l.toggle(tr("Show the agents in Home"), tr("Write to those of OpenBot, and answer them"), cfg.home.agents, |c| c.home.agents ^= true);
@@ -1937,6 +2007,8 @@ fn privacy(l: &mut List) {
     l.button(tr("Your data"), "", tr("Open folder"), Act::Url(bar_platform::util::data_dir().to_string_lossy().into_owned()));
     l.button(tr("Settings in a file"), tr("For another PC or to be safe. The addresses of your calendars are in it too"), tr("Save…"), Act::KeepSettings);
     l.button(tr("Settings from a file"), tr("Takes the place of what is set now"), tr("Load…"), Act::LoadSettings);
+    l.button(tr("Export shareable profile"), tr("Layout and style only — excludes name, notes, IP, tokens and local paths"), tr("Export…"), Act::ExportProfile);
+    l.button(tr("Import shareable profile"), tr("Applies layout and style; keeps your personal data and backs up config.toml"), tr("Import…"), Act::ImportProfile);
 }
 
 fn about(l: &mut List) {
@@ -1960,6 +2032,7 @@ fn about(l: &mut List) {
     l.note(tr("Contributors: y0MeTeoR, lishein and xoxxooo."));
     l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
     l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
+    l.button(tr("Uninstall Bar"), tr("Removes Bar and restores the Windows taskbar. You can keep config.toml"), tr("Uninstall"), Act::UninstallBar);
 }
 
 /// Limits from anywhere, in the format of `usage::own`.

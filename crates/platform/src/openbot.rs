@@ -2,13 +2,26 @@
 use crate::image::{self, Pixels};
 use crate::sqlite::Db;
 use bar_core::agents::{Agent, Maker, Phase};
-use bar_core::office::{self, Line, Mate, Reply, Request, Talk, Thread};
+use bar_core::office::{self, Channel, Far, Line, Mate, Meta, Reply, Request, Section, Talk, Thread};
 use std::ffi::CString;
 use std::path::{Path, PathBuf};
 
 /// Its folder, if OpenBot has been used on this computer.
 pub fn root() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("APPDATA")?).join("OpenBot")).filter(|d| database(d).is_file())
+}
+/// Whose agents are shown.
+pub enum Home {
+    Here(PathBuf),
+    /// On another computer. It has no database for this PC, and says only what it lets programs know.
+    Far(Far),
+}
+pub fn home() -> Option<Home> {
+    crate::far::wanted().map(Home::Far).or_else(|| root().map(Home::Here))
+}
+/// What its addresses call it.
+pub fn server() -> String {
+    crate::far::wanted().map_or(office::LOCAL.into(), |f| f.server)
 }
 pub fn database(root: &Path) -> PathBuf {
     root.join("openbot.db")
@@ -110,6 +123,47 @@ fn talk_in(db: &Db, tables: &str, agent: &str, thread: &str) -> Option<Talk> {
     Some(talk)
 }
 
+/// Read folders, agent assignments, and channels locally (read-only).
+pub fn meta(root: &Path) -> Option<Meta> {
+    let mut out = Meta::default();
+    if let Some(raw) = crate::util::read(root.join("openbot-sidebar-layout-v1.json")) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(secs) = v["sections"].as_array() {
+                out.sections = secs
+                    .iter()
+                    .filter_map(|s| {
+                        let id = s["id"].as_str()?.trim().to_string();
+                        let name = s["name"].as_str()?.trim().to_string();
+                        (!id.is_empty() && !name.is_empty()).then_some(Section { id, name })
+                    })
+                    .collect();
+            }
+            if let Some(ord) = v["order"].as_array() {
+                out.order = ord.iter().filter_map(|x| x.as_str().filter(|s| !s.is_empty()).map(String::from)).collect();
+            }
+            if let Some(aa) = v["agentAssignments"].as_object() {
+                out.assignments = aa.iter().filter_map(|(k, val)| val.as_str().filter(|s| !s.is_empty()).map(|s| (k.clone(), s.to_string()))).collect();
+            }
+        }
+    }
+    if let Some(db) = Db::open(&database(root)) {
+        if let Ok(q) = CString::new(
+            "SELECT channel_id, json_extract(channel_json, '$.name'), json_extract(channel_json, '$.title') FROM projection_channels WHERE json_extract(channel_json, '$.archivedAt') IS NULL LIMIT 50",
+        ) {
+            if let Some(rows) = db.rows(&q, 0) {
+                out.channels = rows
+                    .into_iter()
+                    .filter_map(|v| {
+                        let [id, name, title] = <[String; 3]>::try_from(v).ok()?;
+                        (!id.is_empty() && !name.trim().is_empty()).then_some(Channel { id, name: name.trim().into(), title: title.trim().into() })
+                    })
+                    .collect();
+            }
+        }
+    }
+    (!out.sections.is_empty() || !out.channels.is_empty()).then_some(out)
+}
+
 /// The local access of OpenBot, which a person has to open for each agent (`Local scripts` in its settings). Its key is made anew
 /// each time OpenBot starts, so this is read before each use and never kept.
 pub struct Door {
@@ -129,6 +183,13 @@ impl Door {
         let read = |name: &str| crate::util::read(root.join("automation").join(name));
         Some(Door { port: office::port(&read("url")?)?, key: read("token")?.trim().to_string() })
     }
+    /// The one of whoever is shown.
+    pub fn of(home: &Home) -> Option<Door> {
+        match home {
+            Home::Here(root) => Door::open(root),
+            Home::Far(far) => crate::far::door(far).map(|(port, key)| Door { port, key }),
+        }
+    }
     fn ask(&self, path: &str, body: Option<&str>) -> Result<String, String> {
         let (code, answer) = crate::web::ask_local(self.port, path, &self.key, body, 8 << 20).map_err(|e| e.message())?;
         let answer = String::from_utf8_lossy(&answer).into_owned();
@@ -143,6 +204,19 @@ impl Door {
     /// What an agent waits for. It has to be open all the way.
     pub fn requests(&self, agent: &str) -> Option<Vec<Request>> {
         Some(office::requests(agent, &self.ask(&format!("/v1/agents/{}/pending", office::segment(agent)), None).ok()?))
+    }
+    /// The threads and last messages of an agent, when the relay exposes them in read-only mode.
+    pub fn talk(&self, agent: &str, thread: &str) -> Option<Talk> {
+        let valid = |s: &str| s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
+        if agent.is_empty() || !valid(agent) || !valid(thread) {
+            return None;
+        }
+        let path = if thread.is_empty() { format!("/v1/agents/{agent}/talk") } else { format!("/v1/agents/{agent}/talk?thread={thread}") };
+        office::talk(&self.ask(&path, None).ok()?)
+    }
+    /// Sidebar folders, assignments, and channels (read-only metadata).
+    pub fn meta(&self) -> Option<Meta> {
+        office::meta(&self.ask("/v1/agents/meta", None).ok()?)
     }
     /// `state`: as OpenBot calls it.
     pub fn faces(&self, agent: &str, state: &str) -> Option<Faces> {
@@ -280,6 +354,10 @@ projection_thread_messages(thread_id, message_id, ordinal, author, item_type, cr
             ("200 OK", r#"{"ok":true}"#),
             ("429 Too Many Requests", r#"{"error":"Try later."}"#),
             ("302 Found\r\nLocation: http://127.0.0.1:1/", ""),
+            (
+                "200 OK",
+                r#"{"agent":"a","thread":"t2","threads":[{"id":"","title":"","at":1,"works":false},{"id":"t2","title":"Side","at":2,"works":true}],"lines":[{"id":"1","mine":true,"text":"Hi","at":1}],"now":"Thinking"}"#,
+            ),
         ]);
         assert_eq!(door.mates().unwrap()[0].name, "Ada");
         assert_eq!(door.say("a", "hé", "1").as_deref(), Ok("d 1"));
@@ -287,6 +365,9 @@ projection_thread_messages(thread_id, message_id, ordinal, author, item_type, cr
         assert_eq!(door.answer("r", "a", &[("q".into(), vec!["One".into()])]), Ok(()));
         assert_eq!(door.decide("r", "a", true), Err("Try later.".into()));
         assert_eq!(door.reply("a", "d"), Err("HTTP 302".into()), "the key goes nowhere else");
+        let t = door.talk("a", "t2").unwrap();
+        assert_eq!((t.thread.as_str(), t.lines.len(), t.now.as_str()), ("t2", 1, "Thinking"));
+        assert!(door.talk("a/../x", "").is_none() && door.talk("a", "t&x=1").is_none());
         let asked = serves.join().unwrap();
         let first: Vec<_> = asked.iter().map(|a| a.lines().next().unwrap()).collect();
         assert_eq!(
@@ -299,6 +380,7 @@ projection_thread_messages(thread_id, message_id, ordinal, author, item_type, cr
                 "POST /v1/agents/a/approvals/r/respond HTTP/1.1"
             ]
         );
+        assert_eq!(first[6], "GET /v1/agents/a/talk?thread=t2 HTTP/1.1");
         // OpenBot refuses whatever comes from a web page or for another host.
         for a in &asked {
             assert!(a.contains("Authorization: Bearer secret\r\n") && a.contains(&format!("Host: 127.0.0.1:{}\r\n", door.port)) && !a.contains("Origin:"), "{a}");

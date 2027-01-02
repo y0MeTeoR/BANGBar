@@ -3,6 +3,20 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Bar: what they will notice, in plain words.
 
+## À venir
+
+Rien de ceci n'est publié. La 0.10.0 reste la version en ligne.
+
+### Nouveau
+
+- **Couleur du curseur** (page Apparence) : blanc, noir, ou un code `#rrggbb`. Vide, il suit la couleur de la barre.
+- **Agents épinglés** : une épingle dans le panneau, et un réglage pour ne montrer que ceux-là sur la barre.
+- **Dossiers et canaux** des agents, et le `+` qui ouvre toute la liste.
+- Une demande d'un agent reste affichée dans un coin jusqu'à une réponse ou « Ignorer ».
+- **Profil à partager** (page Confidentialité) : la disposition et le style, sans le nom, les notes, les adresses, les jetons ni les chemins. L'import garde vos données et copie `config.toml` à côté.
+- **Désinstaller** demande si les notes et les caches partent, et si le fichier de réglages reste.
+- Les réglages se font glisser d'un écran à l'autre, et chaque page se rouvre là où elle était.
+
 ## 0.10.0
 
 ### Nouveau

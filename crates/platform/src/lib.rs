@@ -15,6 +15,7 @@ pub mod cursor;
 pub mod desks;
 pub mod downloads;
 pub mod drives;
+pub mod far;
 pub mod files;
 mod gpu;
 mod headset;

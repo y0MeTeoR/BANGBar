@@ -15,6 +15,7 @@ use bar_core::stash::{is_shot, read_text, Picture, StashKind};
 use bar_core::usage::{self, Plan};
 use bar_platform as os;
 use bar_platform::image::Pixels;
+use bar_platform::openbot::{Door, Home};
 use bar_platform::util::{data_dir, hwnd, thread, to_local};
 use bar_platform::Post;
 use std::path::{Path, PathBuf};
@@ -127,6 +128,10 @@ pub enum Msg {
     Agents(Maker, Option<Vec<Agent>>, Vec<PathBuf>, Desk),
     /// The pictures of an agent of OpenBot; none if there are none.
     Face(String, Look, Vec<Pixels>),
+    /// Fast read-only conversation fetch for the selected agent/thread.
+    Talk(Talk),
+    /// Read-only folders, assignments, and channels metadata from OpenBot.
+    Meta(office::Meta),
     /// What the user is saying, by the number of the time they began to.
     /// What has become of the message with that id.
     Heard(u64, os::speech::Heard),
@@ -150,6 +155,10 @@ pub enum Msg {
     Kept(Result<(), String>),
     /// Settings from such a file; `None` if there are none in it.
     Loaded(Option<Box<Config>>),
+    /// Safe shareable profile exported, or error message.
+    ProfileExported(Result<(), String>),
+    /// Safe shareable profile imported (already merged onto `base`), or error message.
+    ProfileImported(Result<Box<Config>, String>),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
 }
@@ -600,9 +609,13 @@ pub fn agents(link: &Link, by: Maker, all: bool, with: Option<(String, String)>)
             Maker::OpenCode => (os::opencode::database().and_then(|f| os::opencode::read(&f)).map(|r| bar_core::agents::agents(&r, by)), vec![]),
             Maker::Copilot => os::copilot::root().map(|r| os::copilot::read(&r)).map_or((None, vec![]), |(all, files)| (Some(all), files)),
             Maker::OpenBot => (
-                os::openbot::root().and_then(|r| {
-                    desk.talk = with.and_then(|(id, thread)| os::openbot::talk(&r, &id, &thread));
-                    openbot(&r, all, &mut desk)
+                os::openbot::home().and_then(|h| match h {
+                    Home::Here(r) => {
+                        os::far::end();
+                        desk.talk = with.and_then(|(id, thread)| os::openbot::talk(&r, &id, &thread));
+                        openbot(&r, all, &mut desk)
+                    }
+                    Home::Far(_) => far(&h, all, with, &mut desk),
                 }),
                 vec![],
             ),
@@ -613,16 +626,77 @@ pub fn agents(link: &Link, by: Maker, all: bool, with: Option<(String, String)>)
 fn openbot(root: &Path, all: bool, desk: &mut Desk) -> Option<Vec<Agent>> {
     let kept = os::openbot::read(root);
     desk.open = os::openbot::runs(root);
-    let Some(door) = os::openbot::Door::open(root).filter(|_| desk.open) else { return kept };
+    let Some(door) = Door::open(root).filter(|_| desk.open) else { return kept };
     let Some(mates) = door.mates() else { return kept };
-    for m in mates.iter().filter(|m| m.full && (all || m.phase == Phase::Question)) {
+    ask_all(&door, mates, all, desk);
+    Some(office::join(kept.unwrap_or_default(), &desk.mates))
+}
+fn ask_all(door: &Door, mates: Vec<Mate>, all: bool, desk: &mut Desk) {
+    static LAST_SWEEP: Mutex<Option<Instant>> = Mutex::new(None);
+    let sweep = all && {
+        let mut last = LAST_SWEEP.lock().unwrap_or_else(|e| e.into_inner());
+        let due = last.is_none_or(|t| t.elapsed() >= Duration::from_secs(16));
+        if due {
+            *last = Some(Instant::now());
+        }
+        due
+    };
+    for m in mates.iter().filter(|m| m.full && (sweep || m.phase.waits())) {
         desk.asks.extend(door.requests(&m.id).unwrap_or_default());
     }
     desk.mates = mates;
-    Some(office::join(kept.unwrap_or_default(), &desk.mates))
 }
-fn door() -> Option<os::openbot::Door> {
-    os::openbot::Door::open(&os::openbot::root()?)
+/// Fast dedicated conversation fetch (single HTTP/SSH roundtrip, never waits on /pending sweep).
+pub fn talk(link: &Link, agent: String, tid: String) {
+    let link = link.clone();
+    thread("talk", move || {
+        let got = os::openbot::home().and_then(|h| match h {
+            Home::Here(r) => os::openbot::talk(&r, &agent, &tid),
+            Home::Far(_) => Door::of(&h)?.talk(&agent, &tid),
+        });
+        if let Some(t) = got {
+            link.send(Msg::Talk(t));
+        }
+    });
+}
+/// Fast read-only metadata fetch (folders/sections, agent assignments, channels).
+pub fn meta(link: &Link) {
+    let link = link.clone();
+    thread("meta", move || {
+        let got = os::openbot::home().and_then(|h| match h {
+            Home::Here(r) => os::openbot::meta(&r),
+            Home::Far(_) => Door::of(&h)?.meta(),
+        });
+        if let Some(m) = got {
+            link.send(Msg::Meta(m));
+        }
+    });
+}
+/// Those on another computer.
+fn far(home: &Home, all: bool, with: Option<(String, String)>, desk: &mut Desk) -> Option<Vec<Agent>> {
+    /// Who was there at the last look. A network that is gone for a moment is no reason to forget them.
+    static LAST: Mutex<Vec<Mate>> = Mutex::new(vec![]);
+    let fetched = Door::of(home).and_then(|d| d.mates().map(|m| (d, m)));
+    let Some((door, mates)) = fetched else {
+        // It is made anew at one of the next looks.
+        os::far::end();
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        // Nobody knows what they do now. Whoever still waits afterwards is news again.
+        last.iter_mut().for_each(|m| (m.phase, m.since) = (Phase::Idle, 0));
+        desk.mates.clone_from(&last);
+        return (!last.is_empty()).then(|| office::crew(&last));
+    };
+    {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        last.clone_from(&mates);
+    }
+    desk.open = true;
+    ask_all(&door, mates, all, desk);
+    desk.talk = with.and_then(|(id, thread)| door.talk(&id, &thread));
+    Some(office::crew(&desk.mates))
+}
+fn door() -> Option<Door> {
+    Door::of(&os::openbot::home()?)
 }
 /// Gets the pictures of an agent of OpenBot in one state.
 pub fn face(link: &Link, id: String, look: Look) {
@@ -741,7 +815,7 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
         own: vec![],
         copilot: os::copilot::root().is_some(),
         opencode: os::opencode::database().is_some(),
-        openbot: os::openbot::root().is_some(),
+        openbot: os::openbot::home().is_some(),
         asked: [Who::Claude, Who::Codex].map(|w| ask::known(w).1),
     };
     all.extend(t3);
@@ -946,6 +1020,43 @@ pub fn load_settings(link: &Link) {
     thread("settings", move || {
         if let Some(p) = crate::pick::settings(false) {
             link.send(Msg::Loaded(std::fs::read_to_string(p).ok().and_then(|t| Config::given(&t)).map(Box::new)));
+        }
+    });
+}
+/// Export only safe visual/layout settings into a shareable profile file.
+pub fn export_profile(link: &Link, cfg: Config) {
+    let link = link.clone();
+    thread("profile", move || {
+        if let Some(p) = crate::pick::profile(true) {
+            let res = bar_core::share::export(&cfg).and_then(|toml_text| bar_core::store::write_atomic(Path::new(&p), toml_text.as_bytes()).map_err(|e| e.to_string()));
+            link.send(Msg::ProfileExported(res));
+        }
+    });
+}
+/// Import a shareable profile file without overwriting any personal/local fields.
+/// Backs up the existing `config.toml` to `config.before-import.toml` first.
+pub fn import_profile(link: &Link, current: Config) {
+    const MAX_PROFILE_BYTES: u64 = 256 * 1024;
+    let link = link.clone();
+    thread("profile", move || {
+        if let Some(p) = crate::pick::profile(false) {
+            let res = std::fs::File::open(&p)
+                .map_err(|e| e.to_string())
+                .and_then(|f| {
+                    use std::io::Read;
+                    let mut raw = String::new();
+                    f.take(MAX_PROFILE_BYTES + 1).read_to_string(&mut raw).map_err(|e| e.to_string())?;
+                    if raw.len() as u64 > MAX_PROFILE_BYTES {
+                        return Err("Profile file is too large (max 256 KB)".into());
+                    }
+                    Ok(raw)
+                })
+                .and_then(|raw| bar_core::share::import(&raw, &current))
+                .and_then(|merged| {
+                    bar_core::share::backup_config(&os::util::data_dir().join("config.toml")).map_err(|e| format!("Could not back up config.toml: {e}"))?;
+                    Ok(Box::new(merged))
+                });
+            link.send(Msg::ProfileImported(res));
         }
     });
 }

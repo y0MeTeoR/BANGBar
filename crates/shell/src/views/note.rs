@@ -3,8 +3,10 @@ use crate::state::*;
 use crate::ui::*;
 use bar_compose::painter::Shared;
 use bar_compose::{Align, TextStyle};
+use bar_core::agents::Agent;
 use bar_core::color::Color;
 use bar_core::i18n::{pair, tr};
+use bar_core::office::{self, Ask, Request};
 use bar_core::{rect, Rect};
 
 const W: f32 = 360.0;
@@ -57,7 +59,110 @@ pub fn face(ui: &mut Ui, t: &Toast, r: Rect) {
     }
 }
 
+/// The persistent request card to keep on screen until the user answers or ignores it.
+pub fn pending_req(st: &State) -> Option<(&Request, Option<&Agent>, String, usize)> {
+    let r = st.office.pending_card()?;
+    let agent = st.crew().into_iter().find(|a| a.id == r.agent);
+    let name = agent.map(|a| a.title.clone()).or_else(|| st.office.mate(&r.agent).map(|m| m.name.clone())).unwrap_or_else(|| tr("Agents").into());
+    Some((r, agent, name, st.office.pending_count()))
+}
+
+fn req_lines(st: &State, r: &Request, name: &str, left: usize) -> (String, String, String, Vec<(String, Kind, Act)>) {
+    let o = &st.office;
+    let mine = o.about == r.id;
+    let more = |s: String| if left > 1 { format!("{s} · +{}", left - 1) } else { s };
+    let mut keys = vec![];
+    let (head, body, detail) = match &r.ask {
+        Ask::Approval(w) => {
+            let what = match w.kind {
+                office::Kind::Command => tr("To run a command"),
+                office::Kind::Files => tr("To change files"),
+                office::Kind::Other => tr("To do something it may not do by itself"),
+            };
+            let body = if !w.command.is_empty() {
+                w.command.clone()
+            } else if !w.reason.is_empty() {
+                w.reason.clone()
+            } else {
+                what.into()
+            };
+            let detail = if !w.command.is_empty() && !w.reason.is_empty() {
+                format!("{what} · {}", w.reason)
+            } else if !w.folder.is_empty() {
+                w.folder.clone()
+            } else {
+                String::new()
+            };
+            if !(mine && o.answering) {
+                keys.push((tr("Yes").into(), Kind::Primary, Act::Crew(Deed::Allow { request: r.id.clone(), accept: true })));
+                keys.push((tr("Refuse").into(), Kind::Normal, Act::Crew(Deed::Allow { request: r.id.clone(), accept: false })));
+            }
+            (more(tr("{} asks for your permission").replace("{}", name)), body, detail)
+        }
+        Ask::Questions(all) => {
+            let given = if mine { o.given.len() } else { 0 };
+            let q = all.get(given);
+            let step = if all.len() > 1 { format!(" {}/{}", given + 1, all.len()) } else { String::new() };
+            let (body, detail) = match q {
+                Some(q) => {
+                    if !(mine && o.answering) {
+                        for opt in &q.options {
+                            let ticked = mine && o.ticks.contains(&opt.label);
+                            keys.push((opt.label.clone(), if ticked { Kind::Primary } else { Kind::Normal }, Act::Crew(Deed::Take { request: r.id.clone(), label: opt.label.clone() })));
+                        }
+                        if q.many && mine && !o.ticks.is_empty() {
+                            keys.push((tr("Send").into(), Kind::Primary, Act::Crew(Deed::Enough(r.id.clone()))));
+                        }
+                    }
+                    (office::plain(&q.text), office::plain(&q.detail))
+                }
+                None => (String::new(), String::new()),
+            };
+            (more(tr("{} asks you").replace("{}", name) + &step), body, detail)
+        }
+        Ask::Elsewhere => {
+            keys.push((tr("Open OpenBot").into(), Kind::Primary, Act::Agent(r.agent.clone())));
+            (more(tr("{} needs you").replace("{}", name)), tr("This can only be done in OpenBot itself").into(), String::new())
+        }
+    };
+    if !(mine && o.answering) {
+        keys.push((tr("Open").into(), Kind::Quiet, Act::Crew(Deed::Visit(r.agent.clone()))));
+        keys.push((tr("Ignore").into(), Kind::Quiet, Act::Crew(Deed::Ignore(r.id.clone()))));
+    }
+    let detail = if mine && o.answering {
+        tr("Sending…").into()
+    } else if mine && !o.trouble.is_empty() {
+        o.trouble.clone()
+    } else {
+        detail
+    };
+    (head, body, detail, keys)
+}
+
+fn layout_keys(sh: &Shared, keys: &[(String, Kind, Act)], w: f32) -> (Vec<(Rect, String, Kind, Act)>, f32) {
+    const H: f32 = 28.0;
+    let (mut x, mut y, mut out) = (0.0, 0.0, vec![]);
+    for (label, kind, act) in keys {
+        let bw = (sh.measure(label, 12.5, 600, None).0.ceil() + 22.0).clamp(52.0, w);
+        if x > 0.0 && x + bw > w {
+            x = 0.0;
+            y += H + 6.0;
+        }
+        out.push((rect(x, y, bw, H), label.clone(), *kind, act.clone()));
+        x += bw + 6.0;
+    }
+    let total_h = out.iter().map(|k| k.0.bottom()).fold(0.0, f32::max);
+    (out, total_h)
+}
+
 pub fn size(st: &State, sh: &Shared) -> (f32, f32) {
+    if let Some((r, _, name, left)) = pending_req(st) {
+        let (_, body, detail, keys) = req_lines(st, r, &name, left);
+        let bh = if body.is_empty() { 0.0 } else { sh.measure(&body, 13.0, 600, Some(WORDS)).1.min(84.0).ceil() + 4.0 };
+        let dh = if detail.is_empty() { 0.0 } else { sh.measure(&detail, 12.0, 400, Some(WORDS)).1.min(48.0).ceil() + 4.0 };
+        let (_, kh) = layout_keys(sh, &keys, W - 28.0);
+        return (W, 38.0 + bh + dh + 10.0 + kh + 14.0);
+    }
     let body = st.toast.as_ref().map_or("", |t| &t.note.body);
     let h = if body.is_empty() { 0.0 } else { sh.measure(body, 12.5, 400, Some(WORDS)).1.min(MOST).ceil() + 1.0 };
     // The words and the button do not fit next to each other in every language.
@@ -66,6 +171,37 @@ pub fn size(st: &State, sh: &Shared) -> (f32, f32) {
 }
 pub fn draw(ui: &mut Ui) {
     let (st, c, a) = (ui.st, ui.c, ui.p.area());
+    if let Some((r, agent, name, left)) = pending_req(st) {
+        let (head, body, detail, keys) = req_lines(st, r, &name, left);
+        ui.plate(a, super::radius(st, &What::Note, (a.w, a.h)), c.warn.alpha(0.14));
+        if let Some(ag) = agent {
+            super::crew::face(ui, ag, rect(16.0, 14.0, 34.0, 34.0), false);
+        } else {
+            ui.p.icon(g::ROBOT, rect(16.0, 14.0, 34.0, 34.0), 20.0, c.warn);
+        }
+        let head_r = rect(X, 12.0, WORDS - 34.0, 20.0);
+        ui.text(&head, head_r, 12.0, 600, c.warn);
+        ui.spot(head_r, &head, 6.0, Act::Crew(Deed::Visit(r.agent.clone())));
+        ui.icon_button(rect(a.w - 36.0, 8.0, 26.0, 26.0), g::CLOSE, tr("Ignore"), Act::Crew(Deed::Ignore(r.id.clone())));
+        let mut y = 34.0;
+        if !body.is_empty() {
+            let bh = ui.p.shared().measure(&body, 13.0, 600, Some(WORDS)).1.min(84.0).ceil();
+            ui.p.text(&body, rect(X, y, WORDS, bh), TextStyle { size: 13.0, weight: 600, align: Align::Left, color: c.text, wrap: true });
+            y += bh + 4.0;
+        }
+        if !detail.is_empty() {
+            let dh = ui.p.shared().measure(&detail, 12.0, 400, Some(WORDS)).1.min(48.0).ceil();
+            let dcol = if st.office.about == r.id && !st.office.trouble.is_empty() { c.bad } else { c.dim };
+            ui.p.text(&detail, rect(X, y, WORDS, dh), TextStyle { size: 12.0, weight: 400, align: Align::Left, color: dcol, wrap: true });
+            y += dh + 4.0;
+        }
+        let (laid, _) = layout_keys(ui.p.shared(), &keys, a.w - 28.0);
+        let ky = y + 6.0;
+        for (kr, label, kind, act) in laid {
+            ui.button(kr.offset(14.0, ky), None, &label, kind, act);
+        }
+        return;
+    }
     let Some(t) = &st.toast else { return };
     let n = &t.note;
     let (label, act) = whole(t);

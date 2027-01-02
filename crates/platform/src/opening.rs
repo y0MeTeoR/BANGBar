@@ -406,7 +406,12 @@ pub enum Cmd {
 pub enum Said {
     Done(u32, isize),
     Failed(u32, Fail),
-    Over { start_desk: bool },
+    /// Whether it is about to move windows. Not while it only waits for a program that is late.
+    Moving(bool),
+    /// The last one, always.
+    Over {
+        start_desk: bool,
+    },
 }
 #[derive(Clone, Copy, Debug)]
 pub struct How {
@@ -444,22 +449,25 @@ struct Entry {
     expected: Option<Area>,
 }
 
-/// Start opening a space on a dedicated thread that exits when done or stopped.
+/// For so long it waits with everything else for the programs it has started. What comes later is put in its place alone.
+const ACTIVE: Duration = Duration::from_secs(30);
+
+/// Start opening a space on a dedicated thread that exits when done or stopped. From now on it may move windows.
 pub fn start(items: Vec<Item>, open: Vec<Seen>, how: How, post: Post<Said>) -> Handle {
     let (tx, rx) = channel();
     let handle = Handle(tx);
-    std::thread::Builder::new()
-        .name("opening".into())
-        .stack_size(512 * 1024)
-        .spawn(move || unsafe {
-            let _ = CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
-            run_opening(items, open, how, rx, post);
-        })
-        .ok();
+    let failed = post.clone();
+    let started = std::thread::Builder::new().name("opening".into()).stack_size(512 * 1024).spawn(move || unsafe {
+        let _ = CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        run_opening(items, open, how, rx, post, ACTIVE);
+    });
+    if started.is_err() {
+        failed(Said::Over { start_desk: false });
+    }
     handle
 }
 
-fn run_opening(mut items: Vec<Item>, open: Vec<Seen>, how: How, rx: std::sync::mpsc::Receiver<Cmd>, post: Post<Said>) {
+fn run_opening(mut items: Vec<Item>, open: Vec<Seen>, how: How, rx: std::sync::mpsc::Receiver<Cmd>, post: Post<Said>, active_limit: Duration) {
     // Launch elevated apps last so any UAC prompt doesn't interrupt ordinary windows.
     items.sort_by_key(|it| it.elevated);
     let mut start_desk = true;
@@ -477,13 +485,17 @@ fn run_opening(mut items: Vec<Item>, open: Vec<Seen>, how: How, rx: std::sync::m
     let mut in_flight = 0usize;
     let mut last_launch: Option<Instant> = None;
     let started = Instant::now();
-    let active_limit = Duration::from_secs(30);
+    let mut moving = true;
     let late_limit = Duration::from_secs(180);
 
     // Match items that are already open.
     let core_items: Vec<Item> = entries.iter().map(|e| e.item.clone()).collect();
     let wants: Vec<Want> = entries.iter().enumerate().map(|(i, e)| Want { item: i, app: e.item.target.app_id().to_string(), pids: vec![], launched: false }).collect();
     let pre = claim(&core_items, &wants, &seen_now, &taken);
+    if how.move_open && !pre.is_empty() {
+        // The tiling was told just now to leave the windows alone.
+        std::thread::sleep(Duration::from_millis(50));
+    }
     for (idx, h) in pre {
         taken.push(h);
         entries[idx].hwnd = Some(h);
@@ -624,6 +636,11 @@ fn run_opening(mut items: Vec<Item>, open: Vec<Seen>, how: How, rx: std::sync::m
         if entries.iter().all(|e| e.stage == Stage::Done) && in_flight == 0 {
             break;
         }
+        let moves = started.elapsed() < active_limit || entries.iter().any(|e| matches!(e.stage, Stage::Settling(_) | Stage::Check(..)));
+        if moves != moving {
+            moving = moves;
+            post(Said::Moving(moving));
+        }
         let wait = next_wait(&entries, last_launch, in_flight, started, active_limit, late_limit);
         match rx.recv_timeout(wait) {
             Ok(Cmd::Seen(list)) => {
@@ -635,6 +652,10 @@ fn run_opening(mut items: Vec<Item>, open: Vec<Seen>, how: How, rx: std::sync::m
                     if e.stage != Stage::Done {
                         post(Said::Failed(e.item.id, Fail::Stopped));
                     }
+                }
+                if entries.iter().any(|e| matches!(e.stage, Stage::Check(..))) {
+                    // Windows that were told to move a moment ago are still on their way.
+                    std::thread::sleep(Duration::from_millis(300));
                 }
                 break;
             }
@@ -725,6 +746,25 @@ mod tests {
             }
         }
         assert!(over);
+    }
+    /// The tiling waits for whoever moves windows, and no longer than that: not for a program that never shows a window.
+    #[test]
+    fn a_program_that_never_comes_does_not_keep_the_tiling_waiting() {
+        let (tx, rx) = channel();
+        let said = std::sync::Mutex::new(tx);
+        let post: Post<Said> = Arc::new(move |s| _ = said.lock().unwrap().send(s));
+        // Found at once, so nothing is started, but its window is gone and it waits for another one.
+        let app = r"C:\__bar_definitely_missing__\late.exe";
+        let spot = Spot { screen: String::new(), label: String::new(), room: [1000, 1000], scale: 1.0, at: Area::new(10, 10, 300, 200), show: Show::Normal, desk: DeskRef::default() };
+        let item = Item { id: 7, target: Target::App { id: app.into(), args: String::new() }, name: "Late".into(), spot: Some(spot), mark: String::new(), elevated: false };
+        let gone = Seen { hwnd: 1, app: app.into(), ..Default::default() };
+        let (cmd, cmds) = channel();
+        cmd.send(Cmd::Seen(vec![])).unwrap();
+        let t = std::thread::spawn(move || run_opening(vec![item], vec![gone], How { desk: OnDesk::Here, move_open: true }, cmds, post, Duration::from_millis(900)));
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(Said::Moving(false)));
+        cmd.send(Cmd::Stop).unwrap();
+        t.join().unwrap();
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Said::Failed(7, Fail::Stopped), Said::Over { start_desk: true }]);
     }
     /// A real Notepad we started, then closed. Skipped when Notepad is already on screen, so a window we did not open stays open.
     #[test]

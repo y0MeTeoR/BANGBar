@@ -91,10 +91,50 @@ pub struct Model {
     pub renaming: Option<u32>,
 }
 
+/// A thread that opens things and puts their windows in their places, for a space or for the last session.
+/// It is there until it says that it is over, also after it was told to stop: only then does it move nothing any more.
+#[derive(Default)]
+pub struct Opens {
+    handle: Option<opening::Handle>,
+    runs: bool,
+    moving: bool,
+}
+impl Opens {
+    pub fn busy(&self) -> bool {
+        self.runs
+    }
+    /// Whether the tiling has to leave the windows alone.
+    pub fn moving(&self) -> bool {
+        self.moving
+    }
+    /// Before the thread is there, so that the tiling knows first.
+    pub fn begin(&mut self) {
+        (self.runs, self.moving) = (true, true);
+    }
+    pub fn runs_as(&mut self, h: opening::Handle) {
+        self.handle = Some(h);
+    }
+    pub fn send(&self, c: opening::Cmd) {
+        if let Some(h) = &self.handle {
+            h.send(c);
+        }
+    }
+    pub fn stop(&self) {
+        self.send(opening::Cmd::Stop);
+    }
+    pub fn heard(&mut self, said: &opening::Said) {
+        match said {
+            opening::Said::Moving(on) => self.moving = *on,
+            opening::Said::Over { .. } => *self = Opens::default(),
+            _ => {}
+        }
+    }
+}
+
 /// What runs, and is only there while it is switched on.
 #[derive(Default)]
 pub struct Service {
-    pub handle: Option<opening::Handle>,
+    pub opens: Opens,
     pub loaded: bool,
     /// Windows seen before the last opening started, to classify `new` windows.
     baseline: Vec<isize>,
@@ -114,9 +154,7 @@ impl App {
         match (was.spaces.on, self.st.cfg.spaces.on) {
             (false, true) => self.spaces_load(),
             (true, false) => {
-                if let Some(h) = self.to.more.spaces.handle.take() {
-                    h.stop();
-                }
+                self.to.more.spaces.opens.stop();
                 self.st.more.spaces.opening = None;
                 self.st.more.spaces.draft = None;
             }
@@ -124,11 +162,9 @@ impl App {
         }
     }
     pub fn spaces_moment(&mut self, m: Moment) {
-        if m == Moment::Windows && self.to.more.spaces.handle.is_some() {
+        if m == Moment::Windows && self.to.more.spaces.opens.busy() {
             let seen = self.spaces_seen_now();
-            if let Some(h) = &self.to.more.spaces.handle {
-                h.send(opening::Cmd::Seen(seen));
-            }
+            self.to.more.spaces.opens.send(opening::Cmd::Seen(seen));
         }
     }
     pub fn spaces_tick(&mut self, _n: u8) {}
@@ -146,11 +182,7 @@ impl App {
         }
         match d {
             Do::Open(id) => self.spaces_open_space(id),
-            Do::Stop => {
-                if let Some(h) = self.to.more.spaces.handle.take() {
-                    h.stop();
-                }
-            }
+            Do::Stop => self.to.more.spaces.opens.stop(),
             Do::NewFromWindows => {
                 let link = self.link.clone();
                 util::thread("spaces-folders", move || {
@@ -350,9 +382,7 @@ impl App {
     }
     /// The program ends.
     pub fn spaces_leave(&mut self) {
-        if let Some(h) = self.to.more.spaces.handle.take() {
-            h.stop();
-        }
+        self.to.more.spaces.opens.stop();
     }
 
     fn spaces_save_draft(&mut self) {
@@ -394,7 +424,7 @@ impl App {
     }
 
     fn spaces_open_space(&mut self, id: u32) {
-        if self.to.more.spaces.handle.is_some() {
+        if self.to.more.spaces.opens.busy() {
             return;
         }
         if !self.st.more.spaces.spaces.list.iter().any(|s| s.id == id) {
@@ -408,6 +438,10 @@ impl App {
     }
 
     fn spaces_begin_open(&mut self, id: u32, folders: Vec<(isize, String, String)>) {
+        // Clicked twice before the folders were read.
+        if self.to.more.spaces.opens.busy() {
+            return;
+        }
         let Some(space) = self.st.more.spaces.spaces.get(id).cloned() else { return };
         self.to.more.spaces.folders_cache = folders.into_iter().map(|(h, p, _)| (h, p)).collect();
         let seen = self.spaces_seen_now();
@@ -420,10 +454,14 @@ impl App {
         let post: os::Post<opening::Said> = Arc::new(move |s| {
             link.send(Msg::Feature(FNews::Spaces(News::Opening(s))));
         });
-        self.to.more.spaces.handle = Some(opening::start(space.items, seen, how, post));
+        self.to.more.spaces.opens.begin();
+        self.tile_sync_hold();
+        self.to.more.spaces.opens.runs_as(opening::start(space.items, seen, how, post));
     }
 
     fn spaces_said(&mut self, said: opening::Said) {
+        self.to.more.spaces.opens.heard(&said);
+        self.tile_sync_hold();
         let Some(prog) = &mut self.st.more.spaces.opening else { return };
         match said {
             opening::Said::Done(_, _) => {
@@ -433,9 +471,9 @@ impl App {
                 let name = self.st.more.spaces.spaces.get(prog.space_id).and_then(|s| s.items.iter().find(|i| i.id == item_id)).map(|i| i.name.clone()).unwrap_or_default();
                 prog.failed.push((item_id, name, fail));
             }
+            opening::Said::Moving(_) => return,
             opening::Said::Over { .. } => {
                 prog.active = false;
-                self.to.more.spaces.handle = None;
                 let title = tr("Spaces");
                 let body = tr("{}: {} of {}").replacen("{}", &prog.name, 1).replacen("{}", &prog.done.to_string(), 1).replacen("{}", &prog.total.to_string(), 1);
                 let sid = prog.space_id;

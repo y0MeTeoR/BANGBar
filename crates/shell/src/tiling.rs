@@ -1,7 +1,7 @@
 //! What the program does for `tiling`. Where it is called from: `features.rs`.
 use crate::acts::At;
 use crate::app::App;
-use crate::features::Moment;
+use crate::features::{Moment, Services};
 use crate::jobs::Msg;
 use crate::state::*;
 use bar_core::config::Config;
@@ -246,10 +246,9 @@ impl App {
         let post = self.link.post(|n| Msg::Feature(crate::features::News::Tiling(News::Update(n))));
         let handle = os::tiling::start(self.st.cfg.tiling.clone(), move |n| post(n));
         if let Some(ref h) = handle {
+            // First, so that it does not touch what must be left alone now.
+            h.send(os::tiling::Cmd::Hold(should_hold(self.game, &self.to.more)));
             h.send(os::tiling::Cmd::Look(self.tile_pairs()));
-            if self.tile_should_hold() {
-                h.send(os::tiling::Cmd::Hold(true));
-            }
         }
         self.to.more.tiling.handle = handle;
     }
@@ -262,14 +261,10 @@ impl App {
         self.dirty |= crate::views::topic::VIEW;
     }
 
-    fn tile_should_hold(&self) -> bool {
-        let s = &self.to.more.tiling;
-        self.game || s.hold_vis || s.hold_disp || s.hold_end
-    }
-
-    fn tile_sync_hold(&self) {
+    /// Also when a space or the last session begins or ends to move windows.
+    pub fn tile_sync_hold(&self) {
         if let Some(h) = &self.to.more.tiling.handle {
-            h.send(os::tiling::Cmd::Hold(self.tile_should_hold()));
+            h.send(os::tiling::Cmd::Hold(should_hold(self.game, &self.to.more)));
         }
     }
 
@@ -297,5 +292,49 @@ impl App {
             self.st.more.tiling.screens = list;
             self.dirty |= crate::views::topic::VIEW;
         }
+    }
+}
+
+/// Each reason to leave the windows alone counts by itself: the end of one does not end another.
+fn should_hold(game: bool, all: &Services) -> bool {
+    let s = &all.tiling;
+    game || s.hold_vis || s.hold_disp || s.hold_end || all.spaces.opens.moving() || all.session.opens.moving()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bar_platform::opening::Said;
+    #[test]
+    fn it_leaves_windows_alone_while_a_space_or_the_last_session_opens() {
+        let mut all = Services::default();
+        assert!(!should_hold(false, &all));
+        all.spaces.opens.begin();
+        assert!(should_hold(false, &all));
+        // A program is late: it is tiled meanwhile.
+        all.spaces.opens.heard(&Said::Moving(false));
+        assert!(!should_hold(false, &all));
+        all.spaces.opens.heard(&Said::Moving(true));
+        assert!(should_hold(false, &all));
+        // The other one still moves windows, or the screen is off.
+        all.session.opens.begin();
+        all.spaces.opens.heard(&Said::Over { start_desk: true });
+        assert!(should_hold(false, &all));
+        all.tiling.hold_vis = true;
+        all.session.opens.heard(&Said::Over { start_desk: true });
+        assert!(should_hold(false, &all));
+        all.tiling.hold_vis = false;
+        assert!(!should_hold(false, &all) && should_hold(true, &all));
+    }
+    #[test]
+    fn stopping_ends_only_when_the_last_window_stands() {
+        let mut all = Services::default();
+        all.spaces.opens.begin();
+        all.spaces.opens.stop();
+        assert!(should_hold(false, &all) && all.spaces.opens.busy());
+        all.spaces.opens.heard(&Said::Failed(1, bar_core::opening::Fail::Stopped));
+        assert!(should_hold(false, &all));
+        all.spaces.opens.heard(&Said::Over { start_desk: true });
+        assert!(!should_hold(false, &all) && !all.spaces.opens.busy());
     }
 }

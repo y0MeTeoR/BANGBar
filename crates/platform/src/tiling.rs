@@ -8,7 +8,7 @@ use bar_core::opening::{Area, Screen};
 use bar_core::store;
 use bar_core::tiling::{BeforeFile, Board, Do, Facts, Layout, SavedLayout, SavedWindow, TilingCfg, Why};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
@@ -375,6 +375,10 @@ struct Engine {
     before: BTreeMap<isize, SavedWindow>,
     asked: HashMap<isize, Area>,
     external_moves: HashMap<isize, VecDeque<Instant>>,
+    /// Asked to go to a cell when the hold began, and not seen there yet.
+    under_way: HashSet<isize>,
+    /// Where somebody else has put a window during the hold. Found there, it has not answered to its cell yet.
+    moved_to: HashMap<isize, Area>,
     registered: BTreeMap<u32, Do>,
     taken: Vec<Do>,
     held: bool,
@@ -411,6 +415,8 @@ impl Engine {
             before: BTreeMap::new(),
             asked: HashMap::new(),
             external_moves: HashMap::new(),
+            under_way: HashSet::new(),
+            moved_to: HashMap::new(),
             registered: BTreeMap::new(),
             taken: vec![],
             held: false,
@@ -530,7 +536,10 @@ impl Engine {
                     if self.scope.is_none() {
                         self.register_hotkeys();
                     }
-                    if !hold {
+                    if hold {
+                        self.stop_measuring();
+                    } else {
+                        self.find_moved();
                         self.refresh();
                     }
                     self.emit();
@@ -541,6 +550,32 @@ impl Engine {
                 self.refresh();
             }
         }
+    }
+
+    /// While it holds, others move the windows: a space that opens, Windows when a screen goes. That is no refusal.
+    fn stop_measuring(&mut self) {
+        self.disarm_measure();
+        self.measure_tries = 0;
+        self.under_way = self.asked.drain().map(|(h, _)| h).collect();
+        self.external_moves.clear();
+    }
+    /// The hold is over. Which windows are somewhere else than in the cell they had?
+    fn find_moved(&mut self) {
+        self.moved_to.retain(|h, _| self.before.contains_key(h));
+        for (&h, entry) in &self.before {
+            let (Some(last), Some(now)) = (entry.last_put, seen(h)) else { continue };
+            // On its way when the hold began, and then too large for the cell: that is its minimum.
+            let minimum = self.under_way.contains(&h) && grew_in_place(last, now);
+            if !minimum && !area_close(now, last, 8) {
+                self.moved_to.insert(h, now);
+            }
+        }
+        self.under_way.clear();
+    }
+    /// Still where it was before it was asked to go to `to`. Its size there says nothing about its minimum.
+    fn still_old(&self, h: isize, now: Area, to: Area) -> bool {
+        let old = [self.before.get(&h).map(|b| b.seen), self.moved_to.get(&h).copied()];
+        old.into_iter().flatten().any(|old| area_close(now, old, 8) && !area_close(old, to, 8))
     }
 
     fn handle_do(&mut self, d: Do) {
@@ -690,10 +725,9 @@ impl Engine {
             let mut backup_dirty = false;
             for &(h, to) in &targets {
                 if let Some(cur) = seen(h) {
-                    let saved = self.before.get(&h).map(|b| b.seen);
                     let previous = self.before.get(&h).and_then(|b| b.last_put);
                     // Still the rect from before this placement: the move has not landed.
-                    let still_old = saved.is_some_and(|old| area_close(cur, old, 8) && !area_close(old, to, 8));
+                    let still_old = self.still_old(h, cur, to);
                     // Still on the cell we asked for last time. A smaller new cell is a relayout, not a new minimum.
                     let on_last = previous.is_some_and(|prev| area_close(cur, prev, 8));
                     // A minimum can also slide the window off the corner. Do not ask for the too-small cell again.
@@ -783,11 +817,11 @@ impl Engine {
             let Some(got) = seen(h) else { continue };
             // Still on the rect from before this placement: the move has not landed. Learning that
             // size would store the old window as if it were the minimum.
-            let old = self.before.get(&h).map(|b| b.seen);
-            if old.is_some_and(|old| area_close(got, old, 8) && !area_close(old, asked, 8)) {
+            if self.still_old(h, got, asked) {
                 retry.push((h, asked));
                 continue;
             }
+            self.moved_to.remove(&h);
             if outgrew(asked, got) {
                 let mon = wins::monitor_of(h);
                 let scale = self.scr_list.iter().find(|s| s.id == mon).map_or(1.0, |s| s.scale);
@@ -801,13 +835,13 @@ impl Engine {
         }
         // A program can sit on the cell and only later snap to its minimum. Keep looking
         // at every window we placed, not only the ones still in `asked`.
-        let placed: Vec<(isize, Area, Area)> = self.before.iter().filter_map(|(&h, e)| e.last_put.map(|last| (h, e.seen, last))).collect();
-        for (h, old, last) in placed {
+        let placed: Vec<(isize, Area)> = self.before.iter().filter_map(|(&h, e)| e.last_put.map(|last| (h, last))).collect();
+        for (h, last) in placed {
             if retry.iter().any(|(id, _)| *id == h) || self.asked.contains_key(&h) {
                 continue;
             }
             let Some(got) = seen(h) else { continue };
-            if area_close(got, old, 8) && !area_close(old, last, 8) {
+            if self.still_old(h, got, last) {
                 continue;
             }
             if outgrew(last, got) {
@@ -899,8 +933,7 @@ impl Engine {
                     let expected = self.before.get(&id).and_then(|b| b.last_put);
                     if let Some(expected) = expected {
                         if let Some(cur) = seen(id) {
-                            let old = self.before.get(&id).map(|b| b.seen);
-                            let still_old = old.is_some_and(|old| area_close(cur, old, 8) && !area_close(old, expected, 8));
+                            let still_old = self.still_old(id, cur, expected);
                             // A minimum clamp can slide off the corner. That is not the user moving the window.
                             if !still_old && outgrew(expected, cur) && !self.held && !self.board.paused {
                                 let mon = wins::monitor_of(id);
@@ -1651,6 +1684,127 @@ mod tests {
             assert!(area_close(*a, *b, 2), "window {i} is not back: {a:?} instead of {b:?}");
         }
     }
+    /// Three windows that a space puts at its own places while tiling is on, the way `opening` does it. `tiled`: they were there
+    /// before, and had their cells. Their places in the space are large, and they cover each other. Nobody sees them.
+    fn opened_by_a_space(tiled: bool) -> (Vec<Area>, Vec<Why>) {
+        unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            unsafe { DefWindowProcW(h, m, w, l) }
+        }
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let room = screens().into_iter().find(|s| s.primary).unwrap().room;
+        let wins: Vec<HWND> = (0..3)
+            .map(|_| unsafe {
+                let wc = WNDCLASSW { lpfnWndProc: Some(proc), lpszClassName: w!("BarTilingSpace"), ..Default::default() };
+                RegisterClassW(&wc);
+                let ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
+                let win = CreateWindowExW(ex, w!("BarTilingSpace"), w!("Bar tiling space"), WS_OVERLAPPEDWINDOW, room.x + 120, room.y + 120, 700, 480, None, None, None, None).unwrap();
+                let _ = SetLayeredWindowAttributes(win, COLORREF(0), 0, LWA_ALPHA);
+                let _ = ShowWindow(win, SW_SHOWNOACTIVATE);
+                win
+            })
+            .collect();
+        let ids: Vec<isize> = wins.iter().copied().map(wid).collect();
+        let spots: Vec<Area> = (0..3).map(|i| Area::new(room.x + 60 + i * 50, room.y + 40 + i * 40, room.w * 7 / 10, room.h * 7 / 10)).collect();
+        let (tx, rx) = mpsc::channel();
+        let (tid_tx, tid_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let (now_tx, now_rx) = mpsc::channel();
+        let file = |what: &str| std::env::temp_dir().join(format!("bar-tiling-space-{what}-{tiled}-{}.json", std::process::id()));
+        let (before_path, layouts_path) = (file("before"), file("layouts"));
+        let (b, l, scope) = (before_path.clone(), layouts_path.clone(), ids.clone());
+        std::thread::spawn(move || {
+            unsafe {
+                SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+                let _ = PeekMessageW(&mut MSG::default(), None, 0, 0, PM_NOREMOVE);
+            }
+            let _ = tid_tx.send(unsafe { GetCurrentThreadId() });
+            let cfg = TilingCfg { on: true, gap: 8, edge_gap: 8, ..Default::default() };
+            let mut eng = Engine::new(
+                cfg,
+                move |now| {
+                    let _ = now_tx.send(now);
+                },
+                Some(scope),
+            );
+            eng.before_path = b;
+            eng.layouts_path = l;
+            eng.run(rx);
+            let _ = done_tx.send(());
+        });
+        let pump = |ms: u64| {
+            let end = Instant::now() + Duration::from_millis(ms);
+            let mut m = MSG::default();
+            while Instant::now() < end {
+                unsafe {
+                    while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                        let _ = TranslateMessage(&m);
+                        DispatchMessageW(&m);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let tid = tid_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let tell = |c: Cmd| {
+            let _ = tx.send(c);
+            unsafe {
+                let _ = PostThreadMessageW(tid, WAKE_MSG, WPARAM(0), LPARAM(0));
+            }
+        };
+        let look = || Cmd::Look(ids.iter().map(|h| (*h, "space.exe".into())).collect());
+        if tiled {
+            tell(look());
+            pump(700);
+        }
+        tell(Cmd::Hold(true));
+        tell(look());
+        pump(500);
+        let arrange = || {
+            for (h, at) in ids.iter().zip(&spots) {
+                if seen(*h).is_some_and(|now| !area_close(now, *at, 4)) {
+                    crate::opening::place(*h, *at, bar_core::opening::Show::Normal);
+                }
+            }
+        };
+        arrange();
+        pump(300);
+        arrange();
+        // Longer than a window may take to get to its cell.
+        pump(MEASURE_MS as u64 * (MEASURE_TRIES as u64 + 2));
+        tell(Cmd::Hold(false));
+        pump(MEASURE_MS as u64 * (MEASURE_TRIES as u64 + 4));
+        let at = ids.iter().map(|h| seen(*h).unwrap()).collect();
+        let free = now_rx.try_iter().last().map(|now| now.free.into_iter().map(|(_, why)| why).collect()).unwrap_or_default();
+        unsafe {
+            let _ = PostThreadMessageW(tid, STOP_MSG, WPARAM(0), LPARAM(0));
+        }
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end && done_rx.try_recv().is_err() {
+            pump(15);
+        }
+        for w in wins {
+            unsafe {
+                let _ = DestroyWindow(w);
+            }
+        }
+        let _ = std::fs::remove_file(&before_path);
+        let _ = std::fs::remove_file(&layouts_path);
+        (at, free)
+    }
+    fn a_space_ends_in_cells(tiled: bool) {
+        let (at, free) = opened_by_a_space(tiled);
+        assert!(free.is_empty(), "left free: {free:?}, at {at:?}");
+        assert!((0..3).all(|i| (i + 1..3).all(|j| !at[i].overlaps(at[j]))), "on top of each other: {at:?}");
+    }
+    #[test]
+    fn what_a_space_has_opened_is_tiled_afterwards() {
+        a_space_ends_in_cells(false);
+    }
+    #[test]
+    fn windows_a_space_has_moved_go_back_to_their_cells() {
+        a_space_ends_in_cells(true);
+    }
+
     #[test]
     fn a_window_reaching_onto_the_next_screen_stays_on_its_own() {
         let scr = |key: &str, x, primary| Screen { id: x as isize, key: key.into(), label: key.into(), room: Area::new(x, 0, 2560, 1392), scale: 1.25, primary };

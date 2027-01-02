@@ -3,6 +3,7 @@ use crate::acts::At;
 use crate::app::{file, App, Tick};
 use crate::features::{Deed, Feature, Goto, Input, Moment, News as FNews, Panel};
 use crate::jobs::Msg;
+use crate::spaces::Opens;
 use crate::state::*;
 use crate::views::topic;
 use bar_core::config::Config;
@@ -72,7 +73,7 @@ pub struct Service {
     last_win_change: Option<Instant>,
     proposed: bool,
     visible: bool,
-    handle: Option<opening::Handle>,
+    pub opens: Opens,
     baseline: Vec<isize>,
     folders_cache: HashMap<isize, String>,
     saving_now: bool,
@@ -91,11 +92,10 @@ impl App {
         match (was.session.on, self.st.cfg.session.on) {
             (false, true) => self.session_begin(),
             (true, false) => {
-                if let Some(h) = self.to.more.session.handle.take() {
-                    h.stop();
-                }
                 self.features_cancel(Feature::Session);
-                self.to.more.session = Service::default();
+                let opens = std::mem::take(&mut self.to.more.session.opens);
+                opens.stop();
+                self.to.more.session = Service { opens, ..Default::default() };
                 self.st.more.session = Model::default();
                 let _ = std::fs::remove_file(file(SESSION_FILE));
                 let _ = std::fs::remove_file(file(SESSION_LAST_FILE));
@@ -110,11 +110,9 @@ impl App {
         match m {
             Moment::Windows => {
                 self.to.more.session.last_win_change = Some(Instant::now());
-                if self.to.more.session.handle.is_some() {
+                if self.to.more.session.opens.busy() {
                     let seen = self.session_seen_now();
-                    if let Some(h) = &self.to.more.session.handle {
-                        h.send(opening::Cmd::Seen(seen));
-                    }
+                    self.to.more.session.opens.send(opening::Cmd::Seen(seen));
                 }
                 let svc = &mut self.to.more.session;
                 let now = Instant::now();
@@ -194,11 +192,7 @@ impl App {
                 }
             }
             Do::ReopenSelected => self.session_reopen_selected(),
-            Do::Stop => {
-                if let Some(h) = self.to.more.session.handle.take() {
-                    h.stop();
-                }
-            }
+            Do::Stop => self.to.more.session.opens.stop(),
             Do::Dismiss => self.close(true),
         }
     }
@@ -221,9 +215,7 @@ impl App {
     }
     /// The program ends.
     pub fn session_leave(&mut self) {
-        if let Some(h) = self.to.more.session.handle.take() {
-            h.stop();
-        }
+        self.to.more.session.opens.stop();
     }
 
     fn session_begin(&mut self) {
@@ -350,7 +342,7 @@ impl App {
     }
 
     fn session_reopen_selected(&mut self) {
-        if self.to.more.session.handle.is_some() {
+        if self.to.more.session.opens.busy() {
             return;
         }
         let items: Vec<Item> = self.st.more.session.rows.iter().filter(|(_, on)| *on).map(|(it, _)| it.clone()).collect();
@@ -366,10 +358,14 @@ impl App {
         let post: os::Post<opening::Said> = Arc::new(move |s| {
             link.send(Msg::Feature(FNews::Session(News::Opening(s))));
         });
-        self.to.more.session.handle = Some(opening::start(items, seen, how, post));
+        self.to.more.session.opens.begin();
+        self.tile_sync_hold();
+        self.to.more.session.opens.runs_as(opening::start(items, seen, how, post));
     }
 
     fn session_said(&mut self, said: opening::Said) {
+        self.to.more.session.opens.heard(&said);
+        self.tile_sync_hold();
         let Some(prog) = &mut self.st.more.session.progress else { return };
         match said {
             opening::Said::Done(_, _) => {
@@ -379,9 +375,9 @@ impl App {
                 let name = self.st.more.session.rows.iter().find(|(it, _)| it.id == id).map(|(it, _)| it.name.clone()).unwrap_or_default();
                 prog.failed.push((id, name, fail));
             }
+            opening::Said::Moving(_) => return,
             opening::Said::Over { .. } => {
                 prog.active = false;
-                self.to.more.session.handle = None;
                 let title = tr("Open again");
                 let body = tr("Reopened {} of {}").replacen("{}", &prog.done.to_string(), 1).replacen("{}", &prog.total.to_string(), 1);
                 self.say(title, &body);

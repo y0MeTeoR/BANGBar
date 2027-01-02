@@ -279,6 +279,8 @@ impl App {
     }
 
     fn clear_mail_password(&mut self) {
+        let raw = self.st.draft(Field::Feature(Input::MailPassword)).to_string();
+        self.scrub_stash_password(&raw);
         self.st.drafts.remove(&Field::Feature(Input::MailPassword));
     }
 
@@ -292,21 +294,8 @@ impl App {
         self.clear_mail_password();
     }
 
-    fn scrub_stash_password(&mut self, raw: &str, cleaned: &str) {
-        let mut removed = Vec::new();
-        for item in &self.st.stash.items {
-            if let StashKind::Text(t) = &item.kind {
-                let trim = t.trim();
-                if (!raw.is_empty() && trim == raw.trim()) || (!cleaned.is_empty() && trim == cleaned) {
-                    removed.push(item.id);
-                }
-            }
-        }
-        if !removed.is_empty() {
-            for id in removed {
-                let gone = self.st.stash.remove(id);
-                self.forget_pictures(gone);
-            }
+    pub(crate) fn scrub_stash_password(&mut self, password: &str) {
+        if self.st.stash.drop_password(password) {
             self.unsaved.stash = true;
         }
     }
@@ -407,7 +396,6 @@ impl App {
         }
 
         // Remove any pasted copy of this password from Bar's own clipboard stash.
-        self.scrub_stash_password(&raw_pw, &pw);
         self.clear_mail_password();
 
         let turn = self.to.more.mail.pending_turn.wrapping_add(1);

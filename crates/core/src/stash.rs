@@ -294,6 +294,12 @@ impl Stash {
     pub fn get(&self, id: u64) -> Option<&StashItem> {
         self.items.iter().find(|i| i.id == id)
     }
+    /// Drops clipboard texts that are this IMAP password, with the spaces or without them.
+    pub fn drop_password(&mut self, password: &str) -> bool {
+        let n = self.items.len();
+        self.items.retain(|i| !matches!(&i.kind, StashKind::Text(t) if crate::mail::holds_password(t, password)));
+        self.items.len() < n
+    }
     pub fn remove(&mut self, id: u64) -> Vec<String> {
         let (gone, keep) = std::mem::take(&mut self.items).into_iter().partition(|i| i.id == id);
         self.items = keep;

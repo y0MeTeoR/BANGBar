@@ -1467,8 +1467,20 @@ pub fn safe_sender(name: &str, address: &str) -> (String, String) {
     (clean_name, clean_addr)
 }
 
+/// Fullwidth and small-form `@` / `.`, plus the ideographic full stop, folded so a lookalike address is still an address.
+fn fold_email_marks(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '\u{FF20}' | '\u{FE6B}' => '@',
+            '\u{FF0E}' | '\u{FE52}' | '\u{3002}' => '.',
+            c => c,
+        })
+        .collect()
+}
+
 fn contains_other_email(text: &str, real: &str) -> bool {
-    let real_lower = real.to_ascii_lowercase();
+    let real_lower = fold_email_marks(real).to_ascii_lowercase();
+    let text = fold_email_marks(text);
     for tok in text.split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '(' | ')' | '[' | ']' | '"' | '\'' | ',' | ';')) {
         if let Some((local, domain)) = tok.split_once('@') {
             if !local.is_empty() && !domain.is_empty() && domain.contains('.') && tok.to_ascii_lowercase() != real_lower {
@@ -1477,6 +1489,59 @@ fn contains_other_email(text: &str, real: &str) -> bool {
         }
     }
     false
+}
+
+/// One From line. The real address is kept whole; only the display name is shortened to `max_w`.
+pub fn sender_line(name: &str, address: &str, max_w: f32, measure: impl Fn(&str) -> f32) -> String {
+    if name.is_empty() || name == address {
+        return address.to_string();
+    }
+    let suffix = format!(" <{address}>");
+    let whole = format!("{name}{suffix}");
+    if max_w.is_nan() || max_w <= 0.0 || measure(&whole) <= max_w + 0.05 {
+        return whole;
+    }
+    let chars: Vec<char> = name.chars().collect();
+    let mut lo = 0usize;
+    let mut hi = chars.len();
+    while lo < hi {
+        let mid = lo + (hi - lo).div_ceil(2);
+        let prefix: String = chars.iter().take(mid).collect();
+        let candidate = format!("{prefix}…{suffix}");
+        if measure(&candidate) <= max_w + 0.05 {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    if lo > 0 {
+        let prefix: String = chars.iter().take(lo).collect();
+        return format!("{prefix}…{suffix}");
+    }
+    let ell = format!("…{suffix}");
+    if measure(&ell) <= max_w + 0.05 {
+        ell
+    } else {
+        address.to_string()
+    }
+}
+
+/// The typed IMAP password, a copy of it, or the same letters with the spaces removed.
+/// Shorter than 8 non-space characters, only the text itself (spaces ignored) matches, so ordinary words stay.
+pub fn holds_password(text: &str, password: &str) -> bool {
+    let pw = password.trim();
+    if pw.is_empty() {
+        return false;
+    }
+    if text.trim() == pw {
+        return true;
+    }
+    let needle: String = pw.chars().filter(|c| !c.is_whitespace()).collect();
+    if needle.is_empty() {
+        return false;
+    }
+    let hay: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    hay == needle || (needle.len() >= 8 && hay.contains(&needle))
 }
 
 /// Extracts plain preview text from a single MIME part or multipart body. Never follows URLs or loads images.
@@ -2089,6 +2154,54 @@ mod tests {
         let (ok_name, ok_addr) = safe_sender("Alice Martin", "alice@example.org");
         assert_eq!(ok_name, "Alice Martin");
         assert_eq!(ok_addr, "alice@example.org");
+    }
+
+    #[test]
+    fn fullwidth_and_small_at_and_dot_count_as_another_address() {
+        let real = "evil@spam.test";
+        for name in ["security\u{FF20}bank\u{FF0E}com", "security\u{FE6B}bank\u{FE52}com", "security\u{FF20}bank\u{3002}com", "PayPal \u{FF20} security\u{FE6B}accounts\u{FF0E}example"] {
+            let (shown, addr) = safe_sender(name, real);
+            assert_eq!(shown, real, "{name}");
+            assert_eq!(addr, real);
+        }
+        let (kept, addr) = safe_sender("Alice Martin", real);
+        assert_eq!(kept, "Alice Martin");
+        assert_eq!(addr, real);
+    }
+
+    #[test]
+    fn the_address_stays_and_only_the_name_is_cut() {
+        let addr = "alice@example.org";
+        let name = "Alice Martin with a very long display name";
+        let width = |s: &str| s.chars().count() as f32;
+        let full = sender_line(name, addr, 10_000.0, width);
+        assert_eq!(full, format!("{name} <{addr}>"));
+        let cut = sender_line(name, addr, 28.0, width);
+        assert!(cut.ends_with(&format!("<{addr}>")), "{cut}");
+        assert!(cut.contains('…'), "{cut}");
+        assert!(!cut.contains("very long"), "{cut}");
+        assert!(width(&cut) <= 28.05, "{cut}");
+        assert_eq!(sender_line(addr, addr, 4.0, width), addr);
+    }
+
+    #[test]
+    fn a_broken_script_tag_is_only_preview_text() {
+        let preview = html_text("<<script>alert(1)</script>", 200);
+        assert_eq!(preview, "alert(1)");
+        assert!(!preview.contains("http") && !preview.contains("src="));
+    }
+
+    #[test]
+    fn spaced_and_tight_copies_are_the_entered_password() {
+        let spaced = "abcd efgh ijkl mnop";
+        let tight = "abcdefghijklmnop";
+        assert!(holds_password(spaced, tight));
+        assert!(holds_password(tight, spaced));
+        assert!(holds_password(&format!("note {tight} end"), spaced));
+        assert!(!holds_password("a normal note", spaced));
+        assert!(holds_password("secret1", "secret1"));
+        assert!(!holds_password("xxsecret1yy", "secret1"));
+        assert!(holds_password("se cret1", "secret1"));
     }
 
     #[test]

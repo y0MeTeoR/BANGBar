@@ -265,7 +265,7 @@ pub fn body(ui: &mut Ui) {
                 }
                 ui.icon_button(top.cut_right(22.0).center(20.0, 20.0), g::CHECK, tr("Mark as read"), act(Do::MarkSeen { id: acc.id.clone(), uid: m.uid }));
                 ui.icon_button(top.cut_right(22.0).center(20.0, 20.0), g::WINDOW, tr("Open"), act(Do::OpenMsg { id: acc.id.clone(), uid: m.uid }));
-                let from_line = if m.name.is_empty() || m.name == m.address { m.address.clone() } else { format!("{} <{}>", m.name, m.address) };
+                let from_line = core_mail::sender_line(&m.name, &m.address, top.w, |s| ui.p.measure(s, 12.0, 600));
                 ui.text(&from_line, top, 12.0, 600, c.text);
 
                 let subj = if m.subject.is_empty() { tr("(No subject)") } else { &m.subject };

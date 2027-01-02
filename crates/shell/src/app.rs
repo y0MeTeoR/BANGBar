@@ -4206,6 +4206,10 @@ impl App {
     }
 
     pub fn save(&mut self) {
+        let raw = self.st.draft(Field::Feature(Input::MailPassword)).to_string();
+        if !raw.is_empty() {
+            self.scrub_stash_password(&raw);
+        }
         let u = std::mem::take(&mut self.unsaved);
         let (st, to) = (&self.st, &self.writer);
         let mut ok = true;

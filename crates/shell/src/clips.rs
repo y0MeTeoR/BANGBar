@@ -84,7 +84,11 @@ impl App {
     /// Is this text to be on the list?
     fn remembers(&self, t: &str) -> bool {
         let f = &self.st.cfg.feeds;
-        f.clipboard && !(f.skip_secrets && looks_secret(t))
+        if !f.clipboard || (f.skip_secrets && looks_secret(t)) {
+            return false;
+        }
+        let pw = self.st.draft(Field::Feature(Input::MailPassword));
+        !bar_core::mail::holds_password(t, pw)
     }
     /// Something was copied somewhere.
     pub fn copied(&mut self, c: Copied) {

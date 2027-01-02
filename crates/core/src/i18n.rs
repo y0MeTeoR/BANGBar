@@ -606,6 +606,9 @@ mod tests {
         let _g = alone();
         set_language("fr");
         assert_eq!((tr("Clear"), tr("Clear pins")), ("Dégagé", "Effacer les épingles"));
+        for l in LOCALES.iter().skip(1) {
+            assert_ne!(l.texts().one["Clear pins"], "Clear pins", "{}: not translated", l.code);
+        }
         set_language("en");
     }
     #[test]

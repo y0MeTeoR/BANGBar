@@ -889,33 +889,45 @@ impl Board {
         ((w as f32 * s).round().max(1.0) as i32, (h as f32 * s).round().max(1.0) as i32)
     }
 
+    /// Active windows, in order, and how they fit on one screen and desktop.
+    fn group_fit(&self, screen: &Screen, desk: &str, cfg: &TilingCfg) -> Option<(Vec<isize>, Solved)> {
+        if self.paused || !cfg.on || cfg.on_screen(&screen.key).is_none() {
+            return None;
+        }
+        let g = self.groups.get(&(screen.key.clone(), desk.to_string()))?;
+        let layout = self.layout_of(&screen.key, desk, cfg)?;
+        let active: Vec<isize> = g.order.iter().copied().filter(|id| !self.minimized.contains(id) && self.where_at.get(id).is_some_and(|w| w.0 == screen.key && w.1 == desk)).collect();
+        if active.is_empty() {
+            return None;
+        }
+        let least: Vec<(i32, i32)> = active.iter().map(|id| self.scaled_min(*id, screen.scale)).collect();
+        Some((active, solve_fitting(layout, &g.shares, screen.room, cfg, screen.scale, &least)))
+    }
+
+    fn push_placed(&self, active: &[isize], solved: Solved, out: &mut Vec<(isize, Area)>) {
+        for (i, area) in solved.places.into_iter().enumerate() {
+            let id = active[i];
+            if !self.held_big.contains(&id) && !self.hung.contains(&id) {
+                out.push((id, area));
+            }
+        }
+    }
+
+    fn desks_on(&self, screen: &str, only: Option<&str>) -> Vec<String> {
+        match only {
+            Some(d) => vec![d.to_string()],
+            None => self.groups.keys().filter(|(sk, _)| sk == screen).map(|(_, d)| d.clone()).collect(),
+        }
+    }
+
     /// Computes desired visible places for all active windows on the given screens.
     /// Maximized, full-screen, minimized, and hung windows keep their slot empty and are omitted from the output.
     pub fn places(&self, screens: &[Screen], cfg: &TilingCfg) -> Vec<(isize, Area)> {
-        if self.paused || !cfg.on {
-            return vec![];
-        }
         let mut out = vec![];
         for s in screens {
-            if cfg.on_screen(&s.key).is_none() {
-                continue;
-            }
-            for ((sk, dk), g) in &self.groups {
-                if sk != &s.key {
-                    continue;
-                }
-                let Some(layout) = self.layout_of(sk, dk, cfg) else { continue };
-                let active: Vec<isize> = g.order.iter().copied().filter(|id| !self.minimized.contains(id) && self.where_at.get(id).is_some_and(|w| w.0 == *sk && w.1 == *dk)).collect();
-                if active.is_empty() {
-                    continue;
-                }
-                let least: Vec<(i32, i32)> = active.iter().map(|id| self.scaled_min(*id, s.scale)).collect();
-                let solved = solve_fitting(layout, &g.shares, s.room, cfg, s.scale, &least);
-                for (i, area) in solved.places.into_iter().enumerate() {
-                    let id = active[i];
-                    if !self.held_big.contains(&id) && !self.hung.contains(&id) {
-                        out.push((id, area));
-                    }
+            for d in self.desks_on(&s.key, None) {
+                if let Some((active, solved)) = self.group_fit(s, &d, cfg) {
+                    self.push_placed(&active, solved, &mut out);
                 }
             }
         }
@@ -924,28 +936,24 @@ impl Board {
 
     /// Computes desired places restricted to windows on a specific desktop.
     pub fn places_on_desk(&self, screens: &[Screen], desk: &str, cfg: &TilingCfg) -> Vec<(isize, Area)> {
-        if self.paused || !cfg.on {
-            return vec![];
-        }
         let mut out = vec![];
         for s in screens {
-            if cfg.on_screen(&s.key).is_none() {
-                continue;
+            if let Some((active, solved)) = self.group_fit(s, desk, cfg) {
+                self.push_placed(&active, solved, &mut out);
             }
-            let key = (s.key.clone(), desk.to_string());
-            let Some(g) = self.groups.get(&key) else { continue };
-            let Some(layout) = self.layout_of(&s.key, desk, cfg) else { continue };
-            let active: Vec<isize> = g.order.iter().copied().filter(|id| !self.minimized.contains(id) && self.where_at.get(id).is_some_and(|w| w.0 == s.key && w.1 == desk)).collect();
-            if active.is_empty() {
-                continue;
-            }
-            let least: Vec<(i32, i32)> = active.iter().map(|id| self.scaled_min(*id, s.scale)).collect();
-            let solved = solve_fitting(layout, &g.shares, s.room, cfg, s.scale, &least);
-            for (i, area) in solved.places.into_iter().enumerate() {
-                let id = active[i];
-                if !self.held_big.contains(&id) && !self.hung.contains(&id) {
-                    out.push((id, area));
-                }
+        }
+        out
+    }
+
+    /// Windows left out because their minimum does not fit. Maximized and hung windows are not listed:
+    /// they keep an empty slot. Floating windows are not listed either.
+    pub fn crowded_out(&self, screens: &[Screen], desk: Option<&str>, cfg: &TilingCfg) -> Vec<isize> {
+        let mut out = vec![];
+        for s in screens {
+            for d in self.desks_on(&s.key, desk) {
+                let Some((active, solved)) = self.group_fit(s, &d, cfg) else { continue };
+                let n = solved.places.len();
+                out.extend(active.into_iter().skip(n).filter(|id| !self.held_big.contains(id) && !self.hung.contains(id) && !self.floating.contains(id) && !self.refuses.contains(id)));
             }
         }
         out
@@ -1373,6 +1381,61 @@ mod tests {
     }
 
     #[test]
+    fn a_known_terminal_minimum_is_not_given_a_narrower_cell() {
+        let room = Area::new(0, 0, 2560, 1367);
+        let cfg = TilingCfg { gap: 8, edge_gap: 8, ..Default::default() };
+        let defaults = solve_fitting(Layout::Spiral, &[], room, &cfg, 1.25, &[(150, 100); 6]);
+        assert!(defaults.places.iter().any(|a| a.w < 598), "the default spiral still has a narrow tail: {:?}", defaults.places);
+        let solved = solve_fitting(Layout::Spiral, &[], room, &cfg, 1.25, &[(598, 108); 6]);
+        for a in &solved.places {
+            assert!(a.w >= 598 && a.h >= 108, "{a:?}");
+        }
+        for i in 0..solved.places.len() {
+            for j in (i + 1)..solved.places.len() {
+                assert!(!solved.places[i].overlaps(solved.places[j]), "{:?}", solved.places);
+            }
+        }
+    }
+
+    #[test]
+    fn six_wide_minimums_do_not_overlap() {
+        let room = Area::new(0, 0, 2560, 1367);
+        let cfg = TilingCfg { gap: 8, edge_gap: 8, ..Default::default() };
+        let least = vec![(1000i32, 350i32); 6];
+        let solved = solve_fitting(Layout::Spiral, &[], room, &cfg, 1.25, &least);
+        assert!(solved.places.len() < 6, "six windows this wide should not all fit: {:?}", solved.places);
+        for i in 0..solved.places.len() {
+            for j in (i + 1)..solved.places.len() {
+                assert!(!solved.places[i].overlaps(solved.places[j]), "{:?}", solved.places);
+            }
+            assert!(solved.places[i].w >= 1000 && solved.places[i].h >= 350, "{:?}", solved.places[i]);
+        }
+    }
+
+    #[test]
+    fn spiral_drops_incompatible_mixed_minimums_without_overlap() {
+        let room = Area::new(0, 0, 2560, 1367);
+        let cfg = TilingCfg { gap: 8, edge_gap: 8, ..Default::default() };
+        let least = [(781, 1355), (1781, 353), (599, 1000), (1365, 108), (1088, 108), (772, 108)];
+        let all = cuts(Layout::Spiral, least.len(), room);
+        let gaps = Gaps::scaled(&cfg, 1.25, least.len());
+        assert!(solve(&all, &default_shares(Layout::Spiral, &all), room, gaps, &least).is_none(), "all six incompatible minima must not be forced into the spiral");
+        let solved = solve_fitting(Layout::Spiral, &[], room, &cfg, 1.25, &least);
+        assert!(solved.left_out > 0, "incompatible minima should leave some windows untiled: {solved:?}");
+        assert_eq!(solved.places.len(), 1, "only the first minimum fits without changing order: {solved:?}");
+        assert_eq!(solved.places.len() + solved.left_out, least.len());
+        let gaps = Gaps::scaled(&cfg, 1.25, solved.places.len());
+        let inner = Area::new(room.x + gaps.edge, room.y + gaps.edge, room.w - gaps.edge * 2, room.h - gaps.edge * 2);
+        for (i, area) in solved.places.iter().enumerate() {
+            assert!(area.w >= least[i].0 && area.h >= least[i].1, "window {i}: {area:?} < {:?}", least[i]);
+            assert!(area.x >= inner.x && area.y >= inner.y && area.right() <= inner.right() && area.bottom() <= inner.bottom(), "outside room: {area:?}; {solved:?}");
+            for other in solved.places.iter().skip(i + 1) {
+                assert!(!area.overlaps(*other), "overlap: {area:?} and {other:?}");
+            }
+        }
+    }
+
+    #[test]
     fn all_layouts_tile_without_overlap_or_overflow() {
         let screens = [scr("land", 1920, 1080, 0, 0, 1.0), scr("port", 1080, 1920, 0, 0, 1.0), scr("wide", 3440, 1440, 0, 0, 1.0), scr("neg", 1920, 1080, -1920, -200, 1.25)];
         for layout in Layout::ALL {
@@ -1422,6 +1485,7 @@ mod tests {
         let pl = board.places(std::slice::from_ref(&s), &cfg);
         assert_eq!(pl.len(), 2);
         assert!(board.freed().contains(&(3, Why::NoRoom)));
+        assert_eq!(board.crowded_out(std::slice::from_ref(&s), Some("d1"), &cfg), vec![3]);
         // Larger screen brings window 3 back.
         let big = scr("m", 1600, 600, 0, 0, 1.0);
         board.sync(&ws, |_| false, 1, std::slice::from_ref(&big), &cfg);

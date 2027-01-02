@@ -19,6 +19,7 @@ use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitiali
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Threading::{CreateMutexW, GetCurrentThreadId};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, VK_CONTROL};
 use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -30,6 +31,8 @@ const WAKE_MSG: u32 = WM_APP + 1;
 const STOP_MSG: u32 = WM_APP + 2;
 const MEASURE_TIMER: usize = 1;
 const MEASURE_MS: u32 = 150;
+/// How often to look again. The first look often runs before Windows has applied the real minimum.
+const MEASURE_TRIES: u8 = 12;
 const DRAG_THROTTLE: Duration = Duration::from_millis(33);
 const REFUSE_WINDOW: Duration = Duration::from_secs(2);
 const REFUSE_LIMIT: usize = 3;
@@ -97,6 +100,8 @@ pub fn start(cfg: TilingCfg, post: impl Fn(Now) + Send + 'static) -> Option<Hand
             let _ = tid_tx.send(tid);
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                // Same context as the program. A thread that does not have it reports made-up places on a screen whose scale differs.
+                SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             }
             let mut engine = Engine::new(cfg, post, None);
             engine.run(rx);
@@ -231,6 +236,19 @@ fn area_close(a: Area, b: Area, tol: i32) -> bool {
     (a.x - b.x).abs() <= tol && (a.y - b.y).abs() <= tol && (a.w - b.w).abs() <= tol && (a.h - b.h).abs() <= tol
 }
 
+/// The window is past the cell by more than the invisible border. That is the program's real minimum.
+fn outgrew(asked: Area, got: Area) -> bool {
+    const SLACK: i32 = 16;
+    got.w > asked.w + SLACK || got.h > asked.h + SLACK
+}
+
+/// The window stayed on the corner we asked for and only grew, past the invisible border.
+/// Windows does that when the cell is below the program's real minimum. The user did not move it.
+fn grew_in_place(asked: Area, got: Area) -> bool {
+    const ANCHOR: i32 = 8;
+    (got.x - asked.x).abs() <= ANCHOR && (got.y - asked.y).abs() <= ANCHOR && outgrew(asked, got)
+}
+
 fn facts_of(h: isize, app: String, d: Option<&IVirtualDesktopManager>, scr_list: &[Screen], self_elevated: bool) -> Option<Facts> {
     let w = hwnd(h);
     unsafe {
@@ -357,6 +375,8 @@ struct Engine {
     other: bool,
     no_backup: bool,
     measure_armed: bool,
+    measure_id: usize,
+    measure_tries: u8,
     drag: Option<DragState>,
     before_path: PathBuf,
     layouts_path: PathBuf,
@@ -391,6 +411,8 @@ impl Engine {
             other,
             no_backup: false,
             measure_armed: false,
+            measure_id: 0,
+            measure_tries: 0,
             drag: None,
             before_path: before_path(),
             layouts_path,
@@ -438,7 +460,7 @@ impl Engine {
                         self.handle_do(d);
                     }
                 }
-                WM_TIMER if msg.wParam.0 == MEASURE_TIMER => {
+                WM_TIMER if self.measure_armed && msg.wParam.0 == self.measure_id => {
                     self.disarm_measure();
                     self.on_measure();
                 }
@@ -649,36 +671,60 @@ impl Engine {
             Some(ref d) => self.board.places_on_desk(&self.scr_list, d, &self.cfg),
             None => self.board.places(&self.scr_list, &self.cfg),
         };
-        if targets.is_empty() {
-            return;
-        }
-        if !self.ensure_backup(&targets) {
-            return;
-        }
         let mut moved_any = false;
-        let mut backup_dirty = false;
-        for &(h, to) in &targets {
-            if let Some(cur) = seen(h) {
-                if area_close(cur, to, 1) {
-                    continue;
+        let mut learned = false;
+        if !targets.is_empty() {
+            if !self.ensure_backup(&targets) {
+                return;
+            }
+            let mut backup_dirty = false;
+            for &(h, to) in &targets {
+                if let Some(cur) = seen(h) {
+                    let saved = self.before.get(&h).map(|b| b.seen);
+                    let previous = self.before.get(&h).and_then(|b| b.last_put);
+                    // Still the rect from before this placement: the move has not landed.
+                    let still_old = saved.is_some_and(|old| area_close(cur, old, 8) && !area_close(old, to, 8));
+                    // Still on the cell we asked for last time. A smaller new cell is a relayout, not a new minimum.
+                    let on_last = previous.is_some_and(|prev| area_close(cur, prev, 8));
+                    // A minimum can also slide the window off the corner. Do not ask for the too-small cell again.
+                    if !still_old && !on_last && outgrew(to, cur) {
+                        let mon = wins::monitor_of(h);
+                        let scale = self.scr_list.iter().find(|s| s.id == mon).map_or(1.0, |s| s.scale);
+                        learned |= self.board.measured(h, to, cur, scale);
+                        continue;
+                    }
+                    if area_close(cur, to, 1) {
+                        continue;
+                    }
+                }
+                if put(h, to) {
+                    self.asked.insert(h, to);
+                    if let Some(b) = self.before.get_mut(&h) {
+                        b.last_put = Some(to);
+                        backup_dirty = true;
+                    }
+                    moved_any = true;
+                } else {
+                    // Refused (e.g. elevated or access denied): float it.
+                    self.board.mark_refuses(h);
                 }
             }
-            if put(h, to) {
-                self.asked.insert(h, to);
-                if let Some(b) = self.before.get_mut(&h) {
-                    b.last_put = Some(to);
-                    backup_dirty = true;
-                }
-                moved_any = true;
-            } else {
-                // Refused (e.g. elevated or access denied): float it.
-                self.board.mark_refuses(h);
+            if backup_dirty {
+                let _ = self.persist_before();
             }
         }
-        if backup_dirty {
-            let _ = self.persist_before();
+        if learned {
+            self.apply(arm_measure);
+            return;
+        }
+        // A window dropped because its real minimum does not fit is put back. The cell it could not
+        // keep was not a move the user made.
+        let crowded = self.board.crowded_out(&self.scr_list, active_desk.as_deref(), &self.cfg);
+        for id in crowded {
+            self.restore_if_still_ours(id);
         }
         if moved_any && arm_measure {
+            self.measure_tries = 0;
             self.arm_measure();
         }
     }
@@ -701,36 +747,101 @@ impl Engine {
 
     fn arm_measure(&mut self) {
         if !self.measure_armed {
-            unsafe {
-                let _ = SetTimer(None, MEASURE_TIMER, MEASURE_MS, None);
-            }
-            self.measure_armed = true;
+            // With no window, Windows picks the timer id. The value passed in is not the one that comes back.
+            let id = unsafe { SetTimer(None, MEASURE_TIMER, MEASURE_MS, None) };
+            self.measure_id = id;
+            self.measure_armed = id != 0;
         }
     }
 
     fn disarm_measure(&mut self) {
         if self.measure_armed {
             unsafe {
-                let _ = KillTimer(None, MEASURE_TIMER);
+                let _ = KillTimer(None, self.measure_id);
             }
             self.measure_armed = false;
+            self.measure_id = 0;
         }
     }
 
     fn on_measure(&mut self) {
+        self.measure_tries = self.measure_tries.saturating_add(1);
+        let pending = std::mem::take(&mut self.asked);
+        let mut retry = Vec::new();
         let mut recalc = false;
-        for (h, asked) in std::mem::take(&mut self.asked) {
+        for (h, asked) in pending {
             let Some(got) = seen(h) else { continue };
-            let mon = wins::monitor_of(h);
-            let scale = self.scr_list.iter().find(|s| s.id == mon).map_or(1.0, |s| s.scale);
-            if self.board.measured(h, asked, got, scale) {
-                recalc = true;
+            // Still on the rect from before this placement: the move has not landed. Learning that
+            // size would store the old window as if it were the minimum.
+            let old = self.before.get(&h).map(|b| b.seen);
+            if old.is_some_and(|old| area_close(got, old, 8) && !area_close(old, asked, 8)) {
+                retry.push((h, asked));
+                continue;
+            }
+            if outgrew(asked, got) {
+                let mon = wins::monitor_of(h);
+                let scale = self.scr_list.iter().find(|s| s.id == mon).map_or(1.0, |s| s.scale);
+                if self.board.measured(h, asked, got, scale) {
+                    recalc = true;
+                }
+                retry.push((h, asked));
+            } else if !area_close(got, asked, 8) {
+                retry.push((h, asked));
+            }
+        }
+        // A program can sit on the cell and only later snap to its minimum. Keep looking
+        // at every window we placed, not only the ones still in `asked`.
+        let placed: Vec<(isize, Area, Area)> = self.before.iter().filter_map(|(&h, e)| e.last_put.map(|last| (h, e.seen, last))).collect();
+        for (h, old, last) in placed {
+            if retry.iter().any(|(id, _)| *id == h) || self.asked.contains_key(&h) {
+                continue;
+            }
+            let Some(got) = seen(h) else { continue };
+            if area_close(got, old, 8) && !area_close(old, last, 8) {
+                continue;
+            }
+            if outgrew(last, got) {
+                let mon = wins::monitor_of(h);
+                let scale = self.scr_list.iter().find(|s| s.id == mon).map_or(1.0, |s| s.scale);
+                if self.board.measured(h, last, got, scale) {
+                    recalc = true;
+                }
+                retry.push((h, last));
+            } else if !area_close(got, last, 8) {
+                retry.push((h, last));
             }
         }
         if recalc {
-            // Re-apply once without re-arming endlessly.
             self.apply(false);
             self.emit();
+        }
+        if self.measure_tries < MEASURE_TRIES {
+            for (h, asked) in retry {
+                if self.before.contains_key(&h) {
+                    self.asked.entry(h).or_insert(asked);
+                }
+            }
+            self.arm_measure();
+        } else {
+            let mut unsettled = std::mem::take(&mut self.asked);
+            for (h, asked) in retry {
+                unsettled.entry(h).or_insert(asked);
+            }
+            let mut refused = false;
+            for (h, asked) in unsettled {
+                if self.drag.as_ref().is_some_and(|d| d.hwnd == h) || !self.before.contains_key(&h) {
+                    continue;
+                }
+                if seen(h).is_some_and(|got| !area_close(got, asked, 8)) {
+                    self.board.mark_refuses(h);
+                    self.restore_one_if_saved(h, false);
+                    refused = true;
+                }
+            }
+            if refused {
+                self.emit();
+            }
+            self.measure_tries = 0;
         }
     }
 
@@ -769,24 +880,41 @@ impl Engine {
                             continue;
                         }
                     }
-                    // Outside a drag: detect apps / FancyZones repeatedly fighting our placement.
-                    if let Some(b) = self.before.get(&id) {
-                        if let Some(expected) = b.last_put {
-                            if let Some(cur) = seen(id) {
-                                if !area_close(cur, expected, 8) && !self.held && !self.board.paused {
-                                    let now = Instant::now();
-                                    let q = self.external_moves.entry(id).or_default();
-                                    while q.front().is_some_and(|t| now.duration_since(*t) > REFUSE_WINDOW) {
-                                        q.pop_front();
-                                    }
-                                    if q.back().is_none_or(|t| now.duration_since(*t) > Duration::from_millis(200)) {
-                                        q.push_back(now);
-                                    }
-                                    if q.len() >= REFUSE_LIMIT {
-                                        self.board.mark_refuses(id);
-                                        q.clear();
-                                        self.emit();
-                                    }
+                    // Outside a drag: a window that only grew on our corner hit its minimum.
+                    // Anything else, repeatedly, is the program fighting the placement.
+                    // While its placement is still being measured, the burst is ours.
+                    if self.asked.contains_key(&id) {
+                        continue;
+                    }
+                    let expected = self.before.get(&id).and_then(|b| b.last_put);
+                    if let Some(expected) = expected {
+                        if let Some(cur) = seen(id) {
+                            let old = self.before.get(&id).map(|b| b.seen);
+                            let still_old = old.is_some_and(|old| area_close(cur, old, 8) && !area_close(old, expected, 8));
+                            // A minimum clamp can slide off the corner. That is not the user moving the window.
+                            if !still_old && outgrew(expected, cur) && !self.held && !self.board.paused {
+                                let mon = wins::monitor_of(id);
+                                let scale = self.scr_list.iter().find(|s| s.id == mon).map_or(1.0, |s| s.scale);
+                                if self.board.measured(id, expected, cur, scale) {
+                                    self.apply(false);
+                                    self.emit();
+                                }
+                                continue;
+                            }
+                            if !area_close(cur, expected, 8) && !self.held && !self.board.paused {
+                                let now = Instant::now();
+                                let q = self.external_moves.entry(id).or_default();
+                                while q.front().is_some_and(|t| now.duration_since(*t) > REFUSE_WINDOW) {
+                                    q.pop_front();
+                                }
+                                if q.back().is_none_or(|t| now.duration_since(*t) > Duration::from_millis(200)) {
+                                    q.push_back(now);
+                                }
+                                if q.len() >= REFUSE_LIMIT {
+                                    self.board.mark_refuses(id);
+                                    q.clear();
+                                    self.restore_one_if_saved(id, false);
+                                    self.emit();
                                 }
                             }
                         }
@@ -844,6 +972,19 @@ impl Engine {
         }
     }
 
+    /// Puts back a window we placed and then dropped, when it is still on that cell or grew there.
+    fn restore_if_still_ours(&mut self, id: isize) {
+        let Some(entry) = self.before.get(&id) else { return };
+        let still = match (entry.last_put, seen(id)) {
+            // A minimum clamp can also slide the window off the corner we asked for.
+            (Some(last), Some(now)) => area_close(now, last, 8) || outgrew(last, now),
+            _ => false,
+        };
+        if still {
+            self.restore_one_if_saved(id, false);
+        }
+    }
+
     fn restore_one_if_saved(&mut self, h: isize, keep_where_user_put: bool) {
         if let Some(entry) = self.before.remove(&h) {
             if !keep_where_user_put && matches_process(&entry) {
@@ -861,7 +1002,8 @@ impl Engine {
                 continue;
             }
             let untouched = match (entry.last_put, seen(entry.hwnd)) {
-                (Some(last), Some(now)) => area_close(now, last, 4),
+                // 4px: still on the cell. Growing in place is the program's minimum, not the user.
+                (Some(last), Some(now)) => area_close(now, last, 4) || grew_in_place(last, now),
                 (None, _) => false,
                 _ => true,
             };
@@ -1069,12 +1211,21 @@ mod tests {
             }
         };
         let tid = tid_rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        let _ = tx.send(Cmd::Look(vec![(h1, "wide1.exe".into()), (h2, "wide2.exe".into())]));
-        unsafe {
-            let _ = PostThreadMessageW(tid, WAKE_MSG, WPARAM(0), LPARAM(0));
-        }
-        // The measure timer is 150 ms, and the minimum is applied on this thread.
-        pump(800);
+        let wake = || {
+            let _ = tx.send(Cmd::Look(vec![(h1, "wide1.exe".into()), (h2, "wide2.exe".into())]));
+            unsafe {
+                let _ = PostThreadMessageW(tid, WAKE_MSG, WPARAM(0), LPARAM(0));
+            }
+        };
+        wake();
+        // Let the first placement land and the minimum clamp on this thread, then look again so the
+        // measure timer sees the real size. One timer armed before the clamp would miss it.
+        pump(300);
+        wake();
+        pump(500);
+        let (mid1, mid2) = (seen(h1), seen(h2));
+        let already_home = (mid1 == Some(orig1)) as u8 + (mid2 == Some(orig2)) as u8;
+        assert!(already_home >= 1, "a window that cannot fit should already be back: {mid1:?} {mid2:?} originals {orig1:?} {orig2:?}");
         unsafe {
             let _ = PostThreadMessageW(tid, STOP_MSG, WPARAM(0), LPARAM(0));
         }
@@ -1098,6 +1249,287 @@ mod tests {
         assert!(done, "tiling thread should stop cleanly");
         assert_eq!(back1, Some(orig1), "window 1 should return to its original place");
         assert_eq!(back2, Some(orig2), "window 2 should return to its original place");
+    }
+
+    /// Six windows, each wider than a spiral slice. The ones that do not fit must already be home
+    /// while tiling is still on, and the ones that stay must not cover each other.
+    #[test]
+    fn windows_that_do_not_fit_return_while_tiling_stays_on() {
+        const MIN_W: i32 = 1200;
+        const MIN_H: i32 = 400;
+        const N: usize = 6;
+        unsafe extern "system" fn min_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            if m == WM_GETMINMAXINFO {
+                let info = unsafe { &mut *(l.0 as *mut MINMAXINFO) };
+                info.ptMinTrackSize.x = MIN_W;
+                info.ptMinTrackSize.y = MIN_H;
+                return LRESULT(0);
+            }
+            unsafe { DefWindowProcW(h, m, w, l) }
+        }
+        let wins: Vec<HWND> = unsafe {
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let wc = WNDCLASSW { lpfnWndProc: Some(min_proc), lpszClassName: w!("BarTilingSix"), ..Default::default() };
+            RegisterClassW(&wc);
+            (0..N)
+                .map(|i| {
+                    let win = CreateWindowExW(
+                        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                        w!("BarTilingSix"),
+                        w!("Bar tiling six"),
+                        WS_OVERLAPPEDWINDOW,
+                        40 + i as i32 * 24,
+                        40 + i as i32 * 24,
+                        700,
+                        420,
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                    .unwrap();
+                    let _ = ShowWindow(win, SW_SHOWNOACTIVATE);
+                    win
+                })
+                .collect()
+        };
+        let ids: Vec<isize> = wins.iter().copied().map(wid).collect();
+        let orig: Vec<Area> = ids.iter().map(|h| seen(*h).unwrap()).collect();
+        let (tx, rx) = mpsc::channel();
+        let (tid_tx, tid_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let cfg = TilingCfg { on: true, gap: 8, edge_gap: 8, ..Default::default() };
+        let before_path = std::env::temp_dir().join(format!("bar-tiling-six-{}.json", std::process::id()));
+        let layouts_path = std::env::temp_dir().join(format!("bar-tiling-six-layouts-{}.json", std::process::id()));
+        let path_for_thread = before_path.clone();
+        let layouts_for_thread = layouts_path.clone();
+        let scope = ids.clone();
+        std::thread::spawn(move || {
+            unsafe {
+                SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+                let _ = PeekMessageW(&mut MSG::default(), None, 0, 0, PM_NOREMOVE);
+            }
+            let _ = tid_tx.send(unsafe { GetCurrentThreadId() });
+            let mut eng = Engine::new(cfg, |_| {}, Some(scope));
+            eng.before_path = path_for_thread;
+            eng.layouts_path = layouts_for_thread;
+            eng.run(rx);
+            let _ = done_tx.send(());
+        });
+        let pump = |ms: u64| {
+            let end = Instant::now() + Duration::from_millis(ms);
+            let mut m = MSG::default();
+            while Instant::now() < end {
+                unsafe {
+                    while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                        let _ = TranslateMessage(&m);
+                        DispatchMessageW(&m);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let tid = tid_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let look: Vec<(isize, String)> = ids.iter().enumerate().map(|(i, h)| (*h, format!("six{i}.exe"))).collect();
+        let _ = tx.send(Cmd::Look(look));
+        unsafe {
+            let _ = PostThreadMessageW(tid, WAKE_MSG, WPARAM(0), LPARAM(0));
+        }
+        // One look. The clamp arrives after the first measure, on this thread.
+        pump(2000);
+        let mid: Vec<Option<Area>> = ids.iter().map(|h| seen(*h)).collect();
+        // Back home: same corner. The minimum may keep the saved size from coming back exactly.
+        let mut placed = Vec::new();
+        let mut at_home = 0usize;
+        for (m, o) in mid.iter().zip(&orig) {
+            let Some(a) = *m else { continue };
+            if (a.x - o.x).abs() <= 16 && (a.y - o.y).abs() <= 16 {
+                at_home += 1;
+            } else {
+                placed.push(a);
+            }
+        }
+        for i in 0..placed.len() {
+            for j in (i + 1)..placed.len() {
+                assert!(!placed[i].overlaps(placed[j]), "tiled windows still overlap: {placed:?} all {mid:?}");
+            }
+        }
+        assert!(at_home >= 1, "a window that cannot fit should already be home: {mid:?} originals {orig:?}");
+        unsafe {
+            let _ = PostThreadMessageW(tid, STOP_MSG, WPARAM(0), LPARAM(0));
+        }
+        let end = Instant::now() + Duration::from_secs(3);
+        let mut done = false;
+        while Instant::now() < end {
+            pump(15);
+            if done_rx.try_recv().is_ok() {
+                done = true;
+                break;
+            }
+        }
+        let back: Vec<Option<Area>> = ids.iter().map(|h| seen(*h)).collect();
+        unsafe {
+            for w in wins {
+                let _ = DestroyWindow(w);
+            }
+        }
+        let _ = std::fs::remove_file(&before_path);
+        let _ = std::fs::remove_file(&layouts_path);
+        assert!(done, "tiling thread should stop cleanly");
+        for (i, (b, o)) in back.iter().zip(&orig).enumerate() {
+            if mid[i] == Some(*o) {
+                assert_eq!(*b, Some(*o), "window {i} should stay home");
+            }
+        }
+    }
+
+    /// The program later rejects its cell and stays smaller than requested. It must be restored
+    /// rather than left as a band after measurement retries are exhausted.
+    #[test]
+    fn a_rejected_cell_is_restored_while_tiling_stays_on() {
+        const N: usize = 6;
+        unsafe extern "system" fn late_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            unsafe { DefWindowProcW(h, m, w, l) }
+        }
+        let wins: Vec<HWND> = unsafe {
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let wc = WNDCLASSW { lpfnWndProc: Some(late_proc), lpszClassName: w!("BarTilingLate"), ..Default::default() };
+            RegisterClassW(&wc);
+            (0..N)
+                .map(|i| {
+                    let win = CreateWindowExW(
+                        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                        w!("BarTilingLate"),
+                        w!("Bar tiling late"),
+                        WS_OVERLAPPEDWINDOW,
+                        40 + i as i32 * 24,
+                        40 + i as i32 * 24,
+                        720,
+                        440,
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                    .unwrap();
+                    let _ = ShowWindow(win, SW_SHOWNOACTIVATE);
+                    win
+                })
+                .collect()
+        };
+        let ids: Vec<isize> = wins.iter().copied().map(wid).collect();
+        let orig: Vec<Area> = ids.iter().map(|h| seen(*h).unwrap()).collect();
+        let (tx, rx) = mpsc::channel();
+        let (tid_tx, tid_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let cfg = TilingCfg { on: true, gap: 8, edge_gap: 8, ..Default::default() };
+        let before_path = std::env::temp_dir().join(format!("bar-tiling-late-{}.json", std::process::id()));
+        let layouts_path = std::env::temp_dir().join(format!("bar-tiling-late-layouts-{}.json", std::process::id()));
+        let path_for_thread = before_path.clone();
+        let layouts_for_thread = layouts_path.clone();
+        let scope = ids.clone();
+        std::thread::spawn(move || {
+            unsafe {
+                SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+                let _ = PeekMessageW(&mut MSG::default(), None, 0, 0, PM_NOREMOVE);
+            }
+            let _ = tid_tx.send(unsafe { GetCurrentThreadId() });
+            let mut eng = Engine::new(cfg, |_| {}, Some(scope));
+            eng.before_path = path_for_thread;
+            eng.layouts_path = layouts_for_thread;
+            eng.run(rx);
+            let _ = done_tx.send(());
+        });
+        let pump = |ms: u64| {
+            let end = Instant::now() + Duration::from_millis(ms);
+            let mut m = MSG::default();
+            while Instant::now() < end {
+                unsafe {
+                    while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                        let _ = TranslateMessage(&m);
+                        DispatchMessageW(&m);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let tid = tid_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let look: Vec<(isize, String)> = ids.iter().enumerate().map(|(i, h)| (*h, format!("late{i}.exe"))).collect();
+        let _ = tx.send(Cmd::Look(look));
+        unsafe {
+            let _ = PostThreadMessageW(tid, WAKE_MSG, WPARAM(0), LPARAM(0));
+        }
+        let wait_placed = Instant::now();
+        while Instant::now() < wait_placed + Duration::from_secs(2) {
+            pump(50);
+            if ids.iter().any(|h| seen(*h).is_some_and(|a| a.w < 580)) {
+                break;
+            }
+        }
+        // Let the first sample match the cell, then have the program replace it with a smaller rect.
+        pump(500);
+        let mut rejected = Vec::new();
+        for (i, w) in wins.iter().enumerate() {
+            let id = wid(*w);
+            if let Some(a) = seen(id) {
+                if a.w < 580 && a.h > 124 {
+                    rejected.push((id, orig[i]));
+                    unsafe {
+                        let _ = SetWindowPos(*w, None, a.x + 30, a.y + 40, a.w - 40, 108, SWP_NOZORDER | SWP_NOACTIVATE);
+                    }
+                }
+            }
+        }
+        assert!(!rejected.is_empty(), "the spiral should produce at least one narrow cell");
+        pump(2000);
+        let mid: Vec<Option<Area>> = ids.iter().map(|h| seen(*h)).collect();
+        let mut placed = Vec::new();
+        for (got, o) in mid.iter().zip(&orig) {
+            let Some(a) = *got else { continue };
+            let home = (a.x - o.x).abs() <= 16 && (a.y - o.y).abs() <= 16;
+            if !home {
+                assert!(a.h >= 200, "still in a short band: {a:?} all {mid:?}");
+                placed.push(a);
+            }
+        }
+        for (id, home) in &rejected {
+            let current = seen(*id).unwrap();
+            assert!(area_close(current, *home, 16), "refused window {id} was not restored while tiling is on: {current:?}");
+        }
+        for i in 0..placed.len() {
+            for j in (i + 1)..placed.len() {
+                assert!(!placed[i].overlaps(placed[j]), "tiled windows still overlap: {placed:?} all {mid:?}");
+            }
+        }
+        unsafe {
+            let _ = PostThreadMessageW(tid, STOP_MSG, WPARAM(0), LPARAM(0));
+        }
+        let end = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < end {
+            pump(15);
+            if done_rx.try_recv().is_ok() {
+                break;
+            }
+        }
+        unsafe {
+            for w in wins {
+                let _ = DestroyWindow(w);
+            }
+        }
+        let _ = std::fs::remove_file(&before_path);
+        let _ = std::fs::remove_file(&layouts_path);
+    }
+
+    #[test]
+    fn a_minimum_size_is_not_an_external_move() {
+        let asked = Area::new(2400, 1147, 150, 100);
+        assert!(grew_in_place(asked, Area::new(2400, 1147, 600, 108)));
+        assert!(grew_in_place(asked, Area::new(2392, 1147, 600, 108)));
+        // A corner that left the cell is a real move, including one reported in another scale.
+        assert!(!grew_in_place(asked, Area::new(2990, 1434, 600, 108)));
+        assert!(!grew_in_place(asked, Area::new(10, 10, 1265, 1347)));
+        // The invisible frame can add 16px. That is not a new minimum.
+        assert!(!grew_in_place(Area::new(10, 10, 1265, 1347), Area::new(2, 10, 1281, 1355)));
     }
 
     #[test]

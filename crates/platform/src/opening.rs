@@ -45,7 +45,16 @@ pub fn seen(h: isize) -> Option<Area> {
 pub fn put(h: isize, at: Area) -> bool {
     let [l, t, r, b] = margins(h);
     let flags = SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
-    unsafe { SetWindowPos(hwnd(h), None, at.x - l, at.y - t, at.w + l + r, at.h + t + b, flags).is_ok() }
+    unsafe {
+        let w = hwnd(h);
+        // On a screen with another scale it changes its size by itself, so it is told twice.
+        for _ in 0..2 {
+            if SetWindowPos(w, None, at.x - l, at.y - t, at.w + l + r, at.h + t + b, flags).is_err() {
+                return false;
+            }
+        }
+        true
+    }
 }
 
 #[cfg(test)]

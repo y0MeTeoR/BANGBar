@@ -151,12 +151,17 @@ pub fn begin() -> Done {
 }
 /// Start `--uninstall` detached so the running bar can close cleanly and be removed.
 pub fn begin_uninstall() -> Done {
-    Command::new(exe())
-        .arg("--uninstall")
-        .creation_flags((CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB).0)
-        .spawn()
-        .map(drop)
-        .map_err(wrong)
+    let spawn = |flags: u32| {
+        Command::new(exe())
+            .arg("--uninstall")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(flags)
+            .spawn()
+    };
+    let base = CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0;
+    spawn(base | CREATE_BREAKAWAY_FROM_JOB.0).or_else(|_| spawn(base)).map(drop).map_err(wrong)
 }
 /// Copy this program to the user's programs, with a shortcut and an entry in Installed apps.
 pub fn install() -> Done {
@@ -215,8 +220,8 @@ pub fn uninstall() -> Done {
     }
     let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     let to = home().join("bar.exe");
-    call(Call::Quit);
-    std::thread::sleep(Duration::from_millis(1500));
+    let _ = stop(&to);
+    std::thread::sleep(Duration::from_millis(500));
     taskbar::restore();
     if claude_undo().is_ok() {
         // Both were only there to give the status line back.

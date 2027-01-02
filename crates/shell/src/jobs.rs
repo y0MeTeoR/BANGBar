@@ -637,16 +637,20 @@ fn ask_all(door: &Door, mates: Vec<Mate>, all: bool, desk: &mut Desk) {
 fn far(home: &Home, all: bool, with: Option<(String, String)>, desk: &mut Desk) -> Option<Vec<Agent>> {
     /// Who was there at the last look. A network that is gone for a moment is no reason to forget them.
     static LAST: Mutex<Vec<Mate>> = Mutex::new(vec![]);
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    let Some((door, mates)) = Door::of(home).and_then(|d| d.mates().map(|m| (d, m))) else {
+    let fetched = Door::of(home).and_then(|d| d.mates().map(|m| (d, m)));
+    let Some((door, mates)) = fetched else {
         // It is made anew at one of the next looks.
         os::far::end();
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
         // Nobody knows what they do now. Whoever still waits afterwards is news again.
         last.iter_mut().for_each(|m| (m.phase, m.since) = (Phase::Idle, 0));
         desk.mates.clone_from(&last);
         return (!last.is_empty()).then(|| office::crew(&last));
     };
-    last.clone_from(&mates);
+    {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        last.clone_from(&mates);
+    }
     desk.open = true;
     desk.talk = with.and_then(|(id, thread)| door.talk(&id, &thread));
     ask_all(&door, mates, all, desk);
@@ -994,15 +998,26 @@ pub fn export_profile(link: &Link, cfg: Config) {
 /// Import a shareable profile file without overwriting any personal/local fields.
 /// Backs up the existing `config.toml` to `config.before-import.toml` first.
 pub fn import_profile(link: &Link, current: Config) {
+    const MAX_PROFILE_BYTES: u64 = 256 * 1024;
     let link = link.clone();
     thread("profile", move || {
         if let Some(p) = crate::pick::profile(false) {
-            let res = std::fs::read_to_string(&p)
+            let res = std::fs::File::open(&p)
                 .map_err(|e| e.to_string())
+                .and_then(|f| {
+                    use std::io::Read;
+                    let mut raw = String::new();
+                    f.take(MAX_PROFILE_BYTES + 1).read_to_string(&mut raw).map_err(|e| e.to_string())?;
+                    if raw.len() as u64 > MAX_PROFILE_BYTES {
+                        return Err("Profile file is too large (max 256 KB)".into());
+                    }
+                    Ok(raw)
+                })
                 .and_then(|raw| bar_core::share::import(&raw, &current))
-                .map(|merged| {
-                    let _ = bar_core::share::backup_config(&os::util::data_dir().join("config.toml"));
-                    Box::new(merged)
+                .and_then(|merged| {
+                    bar_core::share::backup_config(&os::util::data_dir().join("config.toml"))
+                        .map_err(|e| format!("Could not back up config.toml: {e}"))?;
+                    Ok(Box::new(merged))
                 });
             link.send(Msg::ProfileImported(res));
         }

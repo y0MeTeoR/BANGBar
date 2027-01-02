@@ -304,7 +304,7 @@ pub fn keep_only_config(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.file_name().and_then(|n| n.to_str()) == Some("config.toml") {
+        if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("config.toml")) {
             continue;
         }
         let Ok(ft) = entry.file_type() else { continue };

@@ -380,9 +380,6 @@ impl ShareCursor {
         c.style = if self.style == CursorStyle::Custom { CursorStyle::Default } else { self.style };
         c.size = self.size.clamp(24, 64);
         c.color = self.color.clone();
-        if c.style != CursorStyle::Custom {
-            // Leave any personal local path untouched only if keeping Custom; here we apply the shared built-in style.
-        }
     }
 }
 
@@ -474,6 +471,7 @@ impl ShareProfile {
         if let Some(c) = &self.cursor {
             c.apply(&mut out.cursor);
         }
+        out.repair();
         out
     }
 }
@@ -495,7 +493,9 @@ pub fn backup_config(config_path: &Path) -> std::io::Result<Option<std::path::Pa
         return Ok(None);
     }
     let backup = config_path.with_file_name("config.before-import.toml");
-    std::fs::copy(config_path, &backup)?;
+    let tmp = config_path.with_file_name("config.before-import.toml.tmp");
+    std::fs::copy(config_path, &tmp)?;
+    std::fs::rename(&tmp, &backup)?;
     Ok(Some(backup))
 }
 
@@ -610,7 +610,7 @@ mod tests {
         assert_eq!(merged.general.size, 112.0);
         assert_eq!(merged.look.accent, "#7aa2f7");
         assert_eq!(merged.look.corners, 75.0);
-        assert_eq!(merged.bar.icon_size, 42.0);
+        assert_eq!(merged.bar.icon_size, Bar::ICON_SIZE_MAX);
         assert_eq!(merged.bar.free, vec![Free { island: Island::Status, at: 0.85 }]);
         assert!(merged.status.seconds);
         assert!(!merged.pill.music);
@@ -657,6 +657,11 @@ file = "C:\\evil.cur"
 
         assert!(import("version = 99\n", &base).is_err());
         assert!(import("not valid toml {{{", &base).is_err());
+
+        let bad_floats = "version = 1\n[bar]\ndistance = nan\nicon_size = inf\ngrowth = -5.0\n";
+        let repaired = import(bad_floats, &base).unwrap();
+        assert!(repaired.bar.distance.is_finite() && repaired.bar.icon_size.is_finite() && repaired.bar.growth.is_finite());
+        assert_eq!(repaired.bar.growth, Bar::GROWTH_MIN);
     }
 
     #[test]

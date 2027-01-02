@@ -616,9 +616,11 @@ fn run_opening(mut items: Vec<Item>, open: Vec<Seen>, how: How, rx: std::sync::m
                     }
                     if let (Some(exp), Some(cur), Some(s)) = (e.expected, seen(h), &e.item.spot) {
                         let moved = (cur.x - exp.x).abs() > 4 || (cur.y - exp.y).abs() > 4 || (cur.w - exp.w).abs() > 8 || (cur.h - exp.h).abs() > 8;
-                        if s.show == Show::Normal && moved && tries < 2 {
+                        // Also when it is off by the invisible frame, which has another size on a screen with another scale: it was
+                        // measured before the window got there, and the error would be saved with the space and grow each time.
+                        if s.show == Show::Normal && cur != exp && tries < 2 {
                             let _ = place(h, exp, s.show);
-                            e.stage = Stage::Check(now + Duration::from_millis(1500), tries + 1);
+                            e.stage = Stage::Check(now + Duration::from_millis(if moved { 1500 } else { 300 }), tries + 1);
                             continue;
                         }
                     }
@@ -765,6 +767,48 @@ mod tests {
         cmd.send(Cmd::Stop).unwrap();
         t.join().unwrap();
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Said::Failed(7, Fail::Stopped), Said::Over { start_desk: true }]);
+    }
+    /// From one screen to another with another scale and back, saved and opened again each time. Nothing to see where all are alike.
+    #[test]
+    fn a_space_puts_a_window_exactly_where_it_was_on_every_screen() {
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let all = screens();
+        let Some((a, b)) = all.iter().find_map(|a| Some((a, all.iter().find(|b| b.scale != a.scale)?))) else { return };
+        let app = r"C:\__bar_test__\space.exe";
+        let w = unsafe {
+            let ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
+            let w = CreateWindowExW(ex, w!("STATIC"), w!("Bar space test"), WS_OVERLAPPEDWINDOW, a.room.x + 200, a.room.y + 200, 700, 450, None, None, None, None).unwrap();
+            let _ = SetLayeredWindowAttributes(w, windows::Win32::Foundation::COLORREF(0), 0, LWA_ALPHA);
+            let _ = ShowWindow(w, SW_SHOWNOACTIVATE);
+            w
+        };
+        let h = w.0 as isize;
+        let mut got = vec![];
+        for to in [b, a, b, a] {
+            let at = Area::new(147, 140, 686, 443);
+            let spot = Spot { screen: to.key.clone(), label: String::new(), room: [to.room.w, to.room.h], scale: to.scale, at, show: Show::Normal, desk: DeskRef::default() };
+            let item = Item { id: 7, target: Target::App { id: app.into(), args: String::new() }, name: "Space".into(), spot: Some(spot), mark: String::new(), elevated: false };
+            let (_cmd, cmds) = channel();
+            let open = Seen { hwnd: h, app: app.into(), ..Default::default() };
+            let t = std::thread::spawn(move || {
+                unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+                run_opening(vec![item], vec![open], How { desk: OnDesk::Here, move_open: true }, cmds, Arc::new(|_| ()), ACTIVE)
+            });
+            while !t.is_finished() {
+                let mut m = MSG::default();
+                unsafe {
+                    while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                        DispatchMessageW(&m);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            got.push((Area::new(to.room.x + at.x, to.room.y + at.y, at.w, at.h), seen(h)));
+        }
+        unsafe {
+            let _ = DestroyWindow(w);
+        }
+        assert!(got.iter().all(|(want, is)| Some(*want) == *is), "{got:?}");
     }
     /// A real Notepad we started, then closed. Skipped when Notepad is already on screen, so a window we did not open stays open.
     #[test]

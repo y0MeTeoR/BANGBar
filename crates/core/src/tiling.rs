@@ -557,15 +557,21 @@ pub fn solve(cuts: &[Cut], shares: &[Vec<f32>], room: Area, gaps: Gaps, least: &
     }
 }
 
+/// The smallest cell of any use, at 96 DPI. A lower or narrower one is a band.
+pub const USABLE: (i32, i32) = (240, 160);
+
 /// Solves `n` windows for a layout, dropping the last window(s) as `NoRoom` until the remaining ones fit.
+/// With several windows each cell is at least `USABLE`. One alone has all there is, however little.
 fn solve_fitting(l: Layout, shares: &[Vec<f32>], room: Area, cfg: &TilingCfg, scale: f32, least: &[(i32, i32)]) -> Solved {
+    let usable = at_scale(USABLE, scale);
+    let cells: Vec<(i32, i32)> = least.iter().map(|m| (m.0.max(usable.0), m.1.max(usable.1))).collect();
     let mut n = least.len();
     while n > 0 {
         let tree = cuts(l, n, room);
         let gaps = Gaps::scaled(cfg, scale, n);
         let defaults = default_shares(l, &tree);
         let fitted: Vec<Vec<f32>> = tree.iter().enumerate().map(|(i, c)| fit_shares(shares.get(i).map(Vec::as_slice).unwrap_or(&[]), c.parts.len(), &defaults[i])).collect();
-        if let Some(mut s) = solve(&tree, &fitted, room, gaps, &least[..n]) {
+        if let Some(mut s) = solve(&tree, &fitted, room, gaps, if n == 1 { &least[..1] } else { &cells[..n] }) {
             s.left_out = least.len() - n;
             return s;
         }
@@ -574,14 +580,98 @@ fn solve_fitting(l: Layout, shares: &[Vec<f32>], room: Area, cfg: &TilingCfg, sc
     Solved { places: vec![], left_out: least.len() }
 }
 
+fn at_scale((w, h): (i32, i32), scale: f32) -> (i32, i32) {
+    let s = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    ((w as f32 * s).round().max(1.0) as i32, (h as f32 * s).round().max(1.0) as i32)
+}
+
+/// Who has put a window where it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PutBy {
+    /// The user, its program or Windows.
+    #[default]
+    Others,
+    /// Bar, to a cell or back to its place. It can be larger than asked and reach onto another screen.
+    Us,
+    /// Bar has asked it to go somewhere and it has not left yet.
+    Leaving,
+}
+
+/// What a window has made of the place it was asked to go to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// It has not got there yet. Where it is now says nothing about it.
+    OnWay,
+    There,
+    /// It went there and cannot be that small.
+    Grew,
+    /// Somebody has put it elsewhere, or its program does not want the place.
+    Elsewhere,
+}
+
+/// A place a window was asked to go to. Windows carries that out later, and answers nothing. What is seen of the window is
+/// therefore only ever held against the place it was asked for, never against one that was worked out since.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ask {
+    pub to: Area,
+    /// Where it can still be on its way there: where it was, and the places it was asked to go to before and was not seen at.
+    passing: Vec<Area>,
+    pub landed: bool,
+}
+impl Ask {
+    /// `from`: where it is now. `last`: what it was asked before.
+    pub fn new(to: Area, from: Area, last: Option<Ask>) -> Ask {
+        let mut passing = vec![from];
+        if let Some(last) = last.filter(|l| !l.landed) {
+            passing.extend(last.passing);
+            passing.push(last.to);
+        }
+        passing.dedup();
+        Ask { to, passing, landed: near(from, to, 1) }
+    }
+    /// It is still where it was before it was asked.
+    pub fn leaving(&self, got: Area) -> bool {
+        !self.landed && !near(got, self.to, 8) && self.passing.iter().any(|p| near(got, *p, 8))
+    }
+    /// `waited`: it has had the time to get there.
+    pub fn answer(&self, got: Area, waited: bool) -> Answer {
+        // The invisible frame of a window can add 16 to its size.
+        const FRAME: i32 = 16;
+        let to = self.to;
+        if near(got, to, 8) {
+            return Answer::There;
+        }
+        let over = |by: i32| got.w > to.w + by || got.h > to.h + by;
+        let corner = |by: i32| (got.x - to.x).abs() <= by && (got.y - to.y).abs() <= by;
+        let leaving = self.leaving(got);
+        if corner(8) && over(FRAME) && (waited || !leaving) || corner(2) && over(8) && waited {
+            return Answer::Grew;
+        }
+        if leaving || !waited && !self.landed {
+            return Answer::OnWay;
+        }
+        // Too small a place can also make it slide off the corner.
+        if !self.landed && over(FRAME) && got.overlaps(to) {
+            Answer::Grew
+        } else {
+            Answer::Elsewhere
+        }
+    }
+}
+fn near(a: Area, b: Area, by: i32) -> bool {
+    (a.x - b.x).abs() <= by && (a.y - b.y).abs() <= by && (a.w - b.w).abs() <= by && (a.h - b.h).abs() <= by
+}
+
 /// Everything known about a window, gathered by `platform`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Facts {
     pub id: isize,
     pub app: String,
     pub desk: String,
+    /// The one Windows names: where most of the window is right now.
     pub screen: String,
     pub at: Area,
+    pub put_by: PutBy,
     pub owned: bool,
     pub sizable: bool,
     pub topmost: bool,
@@ -746,6 +836,22 @@ impl Board {
         }
     }
 
+    /// The screen a window belongs to. Only somebody else takes it to another one: where Bar has put it, or while it is on its
+    /// way, most of it can be on the next screen without anybody having moved it there.
+    fn screen_of(&self, f: &Facts, screens: &[Screen]) -> String {
+        const SLACK: i32 = 8;
+        let own = self.where_at.get(&f.id).and_then(|(key, _)| screens.iter().find(|s| s.key == *key));
+        let Some(own) = own.filter(|_| f.put_by != PutBy::Others) else { return f.screen.clone() };
+        let (r, a) = (own.room, f.at);
+        let on_own = a.right().min(r.right()) - a.x.max(r.x) > SLACK && a.bottom().min(r.bottom()) - a.y.max(r.y) > SLACK;
+        // All of it on another one is no cell too small: that is Win+Shift+arrow, or the program itself.
+        if f.put_by == PutBy::Leaving || f.minimized || on_own {
+            own.key.clone()
+        } else {
+            f.screen.clone()
+        }
+    }
+
     /// Synchronizes the board with the current list of windows.
     /// `gone(id)` returns `true` only if the window handle no longer exists (so windows on other virtual desktops keep their rank).
     pub fn sync(&mut self, now: &[Facts], gone: impl Fn(isize) -> bool, front: isize, screens: &[Screen], cfg: &TilingCfg) {
@@ -780,6 +886,7 @@ impl Board {
 
         // Update state for every currently visible window.
         for f in now {
+            let f = &Facts { screen: self.screen_of(f, screens), ..f.clone() };
             self.rects.insert(f.id, f.at);
             if f.minimized {
                 self.minimized.insert(f.id);
@@ -887,9 +994,7 @@ impl Board {
     }
 
     fn scaled_min(&self, id: isize, scale: f32) -> (i32, i32) {
-        let (w, h) = self.mins.get(&id).copied().unwrap_or((120, 80));
-        let s = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
-        ((w as f32 * s).round().max(1.0) as i32, (h as f32 * s).round().max(1.0) as i32)
+        at_scale(self.mins.get(&id).copied().unwrap_or_default(), scale)
     }
 
     /// Active windows, in order, and how they fit on one screen and desktop.
@@ -1115,6 +1220,8 @@ impl Board {
     /// Dropped on another tiled screen's empty area: moves to that screen.
     pub fn dropped(&mut self, id: isize, x: i32, y: i32, float: bool, screens: &[Screen], cfg: &TilingCfg) {
         if float {
+            // A manual drop ends any monitor-reconnect move Bar remembered for this window.
+            self.origin.remove(&id);
             self.set_floating(id, true);
             return;
         }
@@ -1220,7 +1327,7 @@ impl Board {
         if !over_w && !over_h {
             return false;
         }
-        let cur = self.mins.get(&id).copied().unwrap_or((120, 80));
+        let cur = self.mins.get(&id).copied().unwrap_or_default();
         let new_w = if over_w { ((got.w as f32 / s).round() as i32).max(cur.0) } else { cur.0 };
         let new_h = if over_h { ((got.h as f32 / s).round() as i32).max(cur.1) } else { cur.1 };
         if (new_w, new_h) != cur {
@@ -1359,6 +1466,7 @@ mod tests {
             desk: desk.into(),
             screen: screen.into(),
             at: Area::new(100, 100, 600, 400),
+            put_by: PutBy::Others,
             owned: false,
             sizable: true,
             topmost: false,
@@ -1484,6 +1592,208 @@ mod tests {
             }
         }
     }
+    /// A window as Windows treats it: it moves some time after it was asked to, has a minimum that goes by the scale of the
+    /// screen most of it is on, and can therefore end up larger than its cell and reach onto the next screen.
+    #[derive(Clone, Debug, PartialEq)]
+    struct Sim {
+        at: Area,
+        home: Area,
+        min: (i32, i32),
+        ask: Option<Ask>,
+        returning: bool,
+        /// What Windows still has to carry out, and when.
+        queue: Vec<(Area, u32)>,
+    }
+    fn most_on(a: Area, screens: &[Screen]) -> &Screen {
+        let on = |s: &&Screen| {
+            let (r, w) = (s.room, |a0: i32, a1: i32, b0: i32, b1: i32| (a1.min(b1) - a0.max(b0)).max(0) as i64);
+            w(a.x, a.right(), r.x, r.right()) * w(a.y, a.bottom(), r.y, r.bottom())
+        };
+        screens.iter().max_by_key(on).unwrap()
+    }
+    impl Sim {
+        fn ask(&mut self, to: Area, turn: u32, late: u32) {
+            self.ask = Some(Ask::new(to, self.at, self.ask.take()));
+            let after = self.queue.last().map_or(0, |q| q.1);
+            self.queue.push((to, (turn + late).max(after)));
+        }
+        fn step(&mut self, turn: u32, screens: &[Screen]) {
+            while self.queue.first().is_some_and(|q| q.1 <= turn) {
+                let (to, _) = self.queue.remove(0);
+                self.at = to;
+                for _ in 0..2 {
+                    let min = at_scale(self.min, most_on(self.at, screens).scale);
+                    self.at = Area::new(to.x, to.y, to.w.max(min.0), to.h.max(min.1));
+                }
+            }
+            if let Some(a) = &mut self.ask {
+                a.landed |= a.answer(self.at, false) == Answer::There;
+            }
+            if self.returning && self.at == self.home && self.queue.is_empty() {
+                (self.returning, self.ask) = (false, None);
+            }
+        }
+        fn put_by(&self) -> PutBy {
+            match &self.ask {
+                None => PutBy::Others,
+                Some(a) if a.leaving(self.at) => PutBy::Leaving,
+                Some(_) => PutBy::Us,
+            }
+        }
+    }
+    /// `n` windows on `all[own]`, looked at again and again while they move. Their places once nothing changes any more.
+    fn settle(all: &[Screen], own: usize, n: usize, min: (i32, i32), cfg: &TilingCfg) -> Vec<Sim> {
+        let what = format!("{:?} n={n} min={min:?} {} of {all:?}", cfg.layout, all[own].key);
+        let s = &all[own];
+        let (w, h) = at_scale((720, 450), s.scale);
+        let mut wins: Vec<Sim> = (0..n as i32)
+            .map(|i| Area::new(s.room.x + 48 + 36 * (i % 6), s.room.y + 56 + 28 * (i % 6), w, h))
+            .map(|home| Sim { at: home, home, min, ask: None, returning: false, queue: vec![] })
+            .collect();
+        let mut board = Board::new();
+        let (mut calm, mut turn) = (0, 0u32);
+        while calm < 4 {
+            turn += 1;
+            assert!(turn < 2000, "never at rest: {what}");
+            let was = wins.clone();
+            for (i, w) in wins.iter_mut().enumerate() {
+                w.step(turn, all);
+                let Some(a) = w.ask.as_ref().filter(|_| !w.returning) else { continue };
+                if a.answer(w.at, w.queue.is_empty()) == Answer::Grew {
+                    board.measured(i as isize + 1, a.to, w.at, most_on(w.at, all).scale);
+                }
+            }
+            let fact = |(i, w): (usize, &Sim)| Facts { at: w.at, put_by: w.put_by(), small: w.at.w < 240 || w.at.h < 160, ..win(i as isize + 1, &most_on(w.at, all).key, "d1") };
+            let facts: Vec<Facts> = wins.iter().enumerate().map(fact).collect();
+            board.sync(&facts, |_| false, 0, all, cfg);
+            for (id, to) in board.places(all, cfg) {
+                assert_eq!(board.where_at[&id].0, s.key, "window {id} has changed its screen: {what}");
+                let w = &mut wins[id as usize - 1];
+                // Its place is taken down here the first time. It is never one it is only passing by.
+                assert!(w.ask.is_some() || w.at == w.home, "window {id} has lost its place: {what}");
+                if w.returning || w.ask.as_ref().is_none_or(|a| a.to != to) {
+                    w.returning = false;
+                    w.ask(to, turn, (id as u32 * 7 + turn) % 4);
+                }
+            }
+            for id in board.crowded_out(all, Some("d1"), cfg) {
+                let w = &mut wins[id as usize - 1];
+                if w.ask.is_some() && !w.returning {
+                    w.returning = true;
+                    w.ask(w.home, turn, (id as u32 * 5 + turn) % 4);
+                }
+            }
+            calm = if wins == was { calm + 1 } else { 0 };
+        }
+        // No window was taken for larger than it is.
+        for (id, m) in &board.mins {
+            assert!(m.0 <= min.0 * 3 / 2 && m.1 <= 240, "window {id} passes for one that needs {m:?}: {what}");
+        }
+        wins
+    }
+    /// Two screens with different scales, next to each other on each side.
+    #[test]
+    fn windows_stay_on_their_screen_in_cells_of_use() {
+        let sides: [fn(Area) -> Area; 3] = [|m| Area::new(m.w, 360, 0, 0), |_| Area::new(0, 360, 0, 0), |m| Area::new(0, m.h + 73, 0, 0)];
+        for (main, other) in [((2560, 1367, 1.25), (1920, 1022, 1.0)), ((1920, 1032, 1.0), (2880, 1700, 1.5))] {
+            for (k, side) in sides.iter().enumerate() {
+                let corner = side(Area::new(0, 0, main.0, main.1));
+                let x = if k == 1 { -other.0 } else { corner.x };
+                let all = [scr("main", main.0, main.1, 0, 0, main.2), scr("other", other.0, other.1, x, corner.y, other.2)];
+                for layout in Layout::ALL {
+                    let cfg = TilingCfg { gap: 8, edge_gap: 8, ..cfg_on(layout) };
+                    for (own, n, min) in (0..2).flat_map(|own| [2usize, 3, 6, 8, 11, 12, 64].into_iter().flat_map(move |n| [(466, 60), (700, 60)].map(|min| (own, n, min)))) {
+                        let what = format!("{layout:?} n={n} {} of {all:?}", all[own].key);
+                        let least = at_scale((240, 160), all[own].scale);
+                        let mut wins = settle(&all, own, n, min, &cfg);
+                        let cells: Vec<Area> = wins.iter().filter(|w| w.ask.is_some()).map(|w| w.at).collect();
+                        assert!(!cells.is_empty() && (n < 64 || cells.len() < n), "{what}: {cells:?}");
+                        for (i, a) in cells.iter().enumerate() {
+                            let r = all[own].room;
+                            assert!(a.w >= least.0 && a.h >= least.1, "a band {a:?}: {what}");
+                            assert!(a.x >= r.x && a.y >= r.y && a.right() <= r.right() && a.bottom() <= r.bottom(), "{a:?} leaves the screen: {what}");
+                            assert!(cells[i + 1..].iter().all(|b| !a.overlaps(*b)), "on top of each other: {what}: {cells:?}");
+                        }
+                        // The others are back already, and these are once it stops.
+                        for w in &mut wins {
+                            if w.ask.is_some() {
+                                w.ask(w.home, 0, 0);
+                                w.step(0, &all);
+                            }
+                            assert_eq!(w.at, w.home, "{what}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_answers_to_the_place_it_was_asked_for() {
+        let (home, cell, next) = (Area::new(86, 66, 1008, 675), Area::new(700, 317, 300, 1040), Area::new(348, 689, 624, 668));
+        let first = Ask::new(cell, home, None);
+        assert_eq!(first.answer(home, true), Answer::OnWay);
+        assert_eq!(first.answer(Area::new(700, 317, 624, 1040), false), Answer::Grew);
+        // Asked again before it was seen there. Neither its old place nor the cell in between is its minimum.
+        let second = Ask::new(next, home, Some(first.clone()));
+        assert_eq!(second.answer(home, true), Answer::OnWay);
+        assert_eq!(second.answer(cell, true), Answer::OnWay);
+        assert_eq!(second.answer(next, false), Answer::There);
+        // The same corner: it only counts once it has had the time to leave.
+        let lower = Ask::new(Area::new(10, 10, 328, 1347), Area::new(10, 10, 680, 1347), None);
+        assert_eq!(lower.answer(Area::new(10, 10, 680, 1347), false), Answer::OnWay);
+        assert_eq!(lower.answer(Area::new(10, 10, 624, 1347), false), Answer::Grew);
+        assert_eq!(lower.answer(Area::new(10, 10, 680, 1347), true), Answer::Grew);
+        // Only a little too large, and the invisible frame, which is no minimum.
+        assert_eq!(Ask::new(Area::new(1940, 947, 610, 200), home, None).answer(Area::new(1940, 947, 624, 200), true), Answer::Grew);
+        assert_ne!(Ask::new(Area::new(10, 10, 1265, 1347), home, None).answer(Area::new(2, 10, 1281, 1355), true), Answer::Grew);
+        // Somebody has moved it since.
+        let there = Ask { landed: true, ..first };
+        assert_eq!(there.answer(Area::new(1500, 20, 900, 200), true), Answer::Elsewhere);
+        assert_eq!(there.answer(home, true), Answer::Elsewhere);
+    }
+
+    #[test]
+    fn only_somebody_else_takes_a_window_to_another_screen() {
+        let all = [scr("left", 2560, 1367, 0, 0, 1.25), scr("right", 1920, 1022, 2560, 360, 1.0)];
+        let cfg = cfg_on(Layout::Spiral);
+        let spill = Area::new(2399, 1257, 466, 101);
+        let on = |put_by, at| {
+            let mut board = Board::new();
+            board.sync(&[win(1, "left", "d1")], |_| false, 1, &all, &cfg);
+            board.sync(&[Facts { at, put_by, ..win(1, "right", "d1") }], |_| false, 1, &all, &cfg);
+            board.where_at[&1].0.clone()
+        };
+        assert_eq!(on(PutBy::Us, spill), "left");
+        assert_eq!(on(PutBy::Others, spill), "right");
+        // Win+Shift+arrow: nothing of it is on its own screen any more.
+        assert_eq!(on(PutBy::Us, Area::new(2700, 500, 900, 560)), "right");
+        // It has been sent back to the left one, and is still on the right one.
+        assert_eq!(on(PutBy::Leaving, Area::new(2700, 500, 900, 560)), "left");
+    }
+
+    #[test]
+    fn a_cell_too_low_to_use_leaves_the_last_window_out_until_there_is_room() {
+        let cfg = TilingCfg { gap: 0, edge_gap: 0, new_at: NewAt::End, ..cfg_on(Layout::Columns) };
+        let ws = [win(1, "m", "d1"), win(2, "m", "d1"), win(3, "m", "d1")];
+        let mut board = Board::new();
+        let s = [scr("m", 800, 600, 0, 0, 1.25)];
+        board.sync(&ws, |_| false, 1, &s, &cfg);
+        assert_eq!(board.places(&s, &cfg).len(), 2);
+        assert_eq!(board.freed(), [(3, Why::NoRoom)]);
+        board.sync(&ws[1..], |id| id == 1, 1, &s, &cfg);
+        assert_eq!(board.places(&s, &cfg).iter().map(|p| p.0).collect::<Vec<_>>(), [2, 3]);
+        assert!(board.freed().is_empty());
+        // Not even one cell of use: the first has the screen to itself.
+        for layout in Layout::ALL {
+            for (w, h) in [(450, 250), (200, 120)] {
+                let (tiny, cfg, mut board) = ([scr("m", w, h, 0, 0, 1.25)], TilingCfg { layout, ..cfg.clone() }, Board::new());
+                board.sync(&ws, |_| false, 1, &tiny, &cfg);
+                assert_eq!(board.places(&tiny, &cfg), [(1, Area::new(0, 0, w, h))], "{layout:?}");
+            }
+        }
+    }
+
     #[test]
     fn all_layouts_tile_without_overlap_or_overflow() {
         let screens = [scr("land", 1920, 1080, 0, 0, 1.0), scr("port", 1080, 1920, 0, 0, 1.0), scr("wide", 3440, 1440, 0, 0, 1.0), scr("neg", 1920, 1080, -1920, -200, 1.25)];
@@ -1614,6 +1924,30 @@ mod tests {
         board.sync(&ws, |_| false, 1, &[s1.clone(), s2.clone()], &cfg);
         assert_eq!(board.places(&[s1], &cfg).iter().map(|p| p.0).collect::<Vec<_>>(), vec![1]);
         assert_eq!(board.places(&[s2], &cfg).iter().map(|p| p.0).collect::<Vec<_>>(), vec![2]);
+    }
+
+    #[test]
+    fn ctrl_drop_stays_floating_and_clears_a_disconnected_screen_origin() {
+        let left = scr("left", 1000, 600, 0, 0, 1.0);
+        let right = scr("right", 1000, 600, 1000, 0, 1.0);
+        let cfg = TilingCfg { gap: 0, edge_gap: 0, ..cfg_on(Layout::Columns) };
+        let mut board = Board::new();
+        board.sync(&[win(1, "right", "d1")], |_| false, 1, &[left.clone(), right], &cfg);
+        // The right display is unplugged and Windows reports its window on the left.
+        board.sync(&[win(1, "left", "d1")], |_| false, 1, std::slice::from_ref(&left), &cfg);
+        assert_eq!(board.origin.get(&1).map(String::as_str), Some("right"));
+
+        board.dropped(1, 200, 200, true, std::slice::from_ref(&left), &cfg);
+        let floating = Facts { at: Area::new(200, 200, 600, 400), ..win(1, "left", "d1") };
+        board.sync(std::slice::from_ref(&floating), |_| false, 1, std::slice::from_ref(&left), &cfg);
+        assert!(board.is_floating(1));
+        assert!(!board.places(std::slice::from_ref(&left), &cfg).iter().any(|(id, _)| *id == 1));
+        assert!(!board.origin.contains_key(&1), "a manual drop must cancel monitor-return memory");
+
+        // Repeated snapshots must not reinsert the window or change its user-selected location.
+        board.sync(&[floating], |_| false, 1, std::slice::from_ref(&left), &cfg);
+        assert!(board.is_floating(1));
+        assert!(!board.places(std::slice::from_ref(&left), &cfg).iter().any(|(id, _)| *id == 1));
     }
 
     #[test]

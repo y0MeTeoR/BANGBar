@@ -6,9 +6,9 @@ use crate::wins;
 use bar_core::hotkey::Hotkey;
 use bar_core::opening::{Area, Screen};
 use bar_core::store;
-use bar_core::tiling::{BeforeFile, Board, Do, Facts, Layout, SavedLayout, SavedWindow, TilingCfg, Why};
+use bar_core::tiling::{Answer, Ask, BeforeFile, Board, Do, Facts, Layout, PutBy, SavedLayout, SavedWindow, TilingCfg, Why};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
@@ -29,10 +29,15 @@ const LAYOUTS_FILE: &str = "tiling.json";
 const MAX_LAYOUTS: usize = 64;
 const WAKE_MSG: u32 = WM_APP + 1;
 const STOP_MSG: u32 = WM_APP + 2;
+const EVENT_MSG: u32 = WM_APP + 3;
 const MEASURE_TIMER: usize = 1;
 const MEASURE_MS: u32 = 150;
-/// How often to look again. The first look often runs before Windows has applied the real minimum.
-const MEASURE_TRIES: u8 = 12;
+/// A window still where it was so long after it was asked to go has answered.
+const LEAVE_WAIT: Duration = Duration::from_millis(600);
+/// How long a window is watched after it was asked to go somewhere. Not there by then, it is left alone.
+const SETTLE_WAIT: Duration = Duration::from_millis(1800);
+/// How long a stop may take to see every window back at its place. The shell waits a second for all of it.
+const HOME_WAIT: Duration = Duration::from_millis(700);
 const DRAG_THROTTLE: Duration = Duration::from_millis(33);
 const REFUSE_WINDOW: Duration = Duration::from_secs(2);
 const REFUSE_LIMIT: usize = 3;
@@ -126,11 +131,7 @@ fn restore_left_in(path: &Path) {
         return;
     }
     let file: BeforeFile = store::load(path);
-    for entry in &file.windows {
-        if matches_process(entry) {
-            restore_window(entry);
-        }
-    }
+    bring_home(file.windows.into_iter().filter(matches_process).collect());
     let _ = std::fs::remove_file(path);
 }
 
@@ -175,6 +176,32 @@ fn restore_window(entry: &SavedWindow) -> bool {
             let _ = ShowWindowAsync(w, SW_MAXIMIZE);
         }
         ok
+    }
+}
+
+fn is_home(entry: &SavedWindow) -> bool {
+    seen(entry.hwnd) == Some(entry.seen) || entry.maximized && unsafe { IsZoomed(hwnd(entry.hwnd)).as_bool() }
+}
+
+/// Puts them back and looks whether they have got there. One that comes from a screen with another scale changes its size and
+/// its invisible frame on the way, so it can need to be told again.
+fn bring_home(entries: Vec<SavedWindow>) {
+    if entries.is_empty() {
+        return;
+    }
+    for entry in &entries {
+        restore_window(entry);
+    }
+    let end = Instant::now() + HOME_WAIT;
+    let mut calm = 0;
+    // Twice in a row: a move from before can still be on its way.
+    while calm < 2 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+        calm += 1;
+        for entry in entries.iter().filter(|e| wins::exists(e.hwnd) && !wins::hung(e.hwnd) && !is_home(e)) {
+            restore_window(entry);
+            calm = 0;
+        }
     }
 }
 
@@ -236,26 +263,6 @@ fn area_close(a: Area, b: Area, tol: i32) -> bool {
     (a.x - b.x).abs() <= tol && (a.y - b.y).abs() <= tol && (a.w - b.w).abs() <= tol && (a.h - b.h).abs() <= tol
 }
 
-/// The window is past the cell by more than the invisible border. That is the program's real minimum.
-fn outgrew(asked: Area, got: Area) -> bool {
-    const SLACK: i32 = 16;
-    got.w > asked.w + SLACK || got.h > asked.h + SLACK
-}
-
-/// The window stayed on the corner we asked for and only grew, past the invisible border.
-/// Windows does that when the cell is below the program's real minimum. The user did not move it.
-fn grew_in_place(asked: Area, got: Area) -> bool {
-    const ANCHOR: i32 = 8;
-    (got.x - asked.x).abs() <= ANCHOR && (got.y - asked.y).abs() <= ANCHOR && outgrew(asked, got)
-}
-
-/// The screen of the cell, for a window that is too wide or too high for it and so reaches onto another screen.
-/// It may be mostly on that one, but nobody moved it there.
-fn spilled_from(asked: Area, got: Area, screens: &[Screen]) -> Option<String> {
-    let (x, y) = (asked.x + asked.w / 2, asked.y + asked.h / 2);
-    screens.iter().find(|s| grew_in_place(asked, got) && s.room.holds(x, y)).map(|s| s.key.clone())
-}
-
 fn facts_of(h: isize, app: String, d: Option<&IVirtualDesktopManager>, scr_list: &[Screen], self_elevated: bool) -> Option<Facts> {
     let w = hwnd(h);
     unsafe {
@@ -291,7 +298,7 @@ fn facts_of(h: isize, app: String, d: Option<&IVirtualDesktopManager>, scr_list:
             },
             None => "default".into(),
         };
-        Some(Facts { id: h, app, desk, screen, at, owned, sizable, topmost, dialog, elevated, small, minimized, maximized, arranged, full, hung })
+        Some(Facts { id: h, app, desk, screen, at, put_by: PutBy::Others, owned, sizable, topmost, dialog, elevated, small, minimized, maximized, arranged, full, hung })
     }
 }
 
@@ -315,8 +322,10 @@ fn mods_of(h: Hotkey) -> HOT_KEY_MODIFIERS {
 // Thread-local event queue pushed by WinEvent hooks running on the tiling thread.
 enum WinEv {
     Foreground(HWND),
-    MoveSizeStart(HWND),
-    MoveSizeEnd(HWND),
+    /// With the place it was at.
+    MoveSizeStart(HWND, Area),
+    /// With the mouse at `(x, y)`, and Ctrl held or not.
+    MoveSizeEnd(HWND, i32, i32, bool),
     Location(HWND),
 }
 thread_local! {
@@ -330,12 +339,37 @@ unsafe extern "system" fn win_event_cb(_: HWINEVENTHOOK, event: u32, h: HWND, ob
     }
     let ev = match event {
         EVENT_SYSTEM_FOREGROUND => WinEv::Foreground(h),
-        EVENT_SYSTEM_MOVESIZESTART => WinEv::MoveSizeStart(h),
-        EVENT_SYSTEM_MOVESIZEEND => WinEv::MoveSizeEnd(h),
+        EVENT_SYSTEM_MOVESIZESTART => match seen(wid(h)) {
+            Some(at) => WinEv::MoveSizeStart(h, at),
+            None => return,
+        },
+        EVENT_SYSTEM_MOVESIZEEND => {
+            let (x, y) = util::cursor();
+            WinEv::MoveSizeEnd(h, x, y, util::pressed(VK_CONTROL))
+        }
         EVENT_OBJECT_LOCATIONCHANGE => WinEv::Location(h),
         _ => return,
     };
-    EVENTS.with(|q| q.borrow_mut().push(ev));
+    tell(ev);
+}
+/// Windows calls back while the thread waits for a message, and that alone does not end the wait. What the user does with a
+/// window must be known before the next look at the windows, or that one puts it back into its cell.
+fn tell(ev: WinEv) {
+    let first = EVENTS.with_borrow_mut(|q| {
+        q.push(ev);
+        q.len() == 1
+    });
+    if first {
+        unsafe {
+            let _ = PostThreadMessageW(GetCurrentThreadId(), EVENT_MSG, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+/// An edge was pulled: the opposite one has stayed. A window that is only moved also gets another size, from a screen with
+/// another scale.
+fn pulled(from: Area, to: Area) -> bool {
+    let sized = (to.w - from.w).abs() >= 2 || (to.h - from.h).abs() >= 2;
+    sized && (to.x == from.x || to.right() == from.right()) && (to.y == from.y || to.bottom() == from.bottom())
 }
 
 fn follow_foreground_thread(h: HWND) {
@@ -363,6 +397,36 @@ struct DragState {
     last_apply: Instant,
 }
 
+/// All that is known of a window Bar has touched. There is one from before its first move until it is back at its place, or
+/// until the user takes it.
+struct Track {
+    /// Its place before Bar touched it. Nothing Bar does ever changes it.
+    home: SavedWindow,
+    /// Where it was last asked to go, and when. Nothing once somebody else has put it where it is.
+    ask: Option<(Ask, Instant)>,
+    /// That is its home. The track ends there.
+    returning: bool,
+}
+impl Track {
+    fn answer(&self, got: Area) -> Option<Answer> {
+        self.ask.as_ref().map(|(a, since)| a.answer(got, since.elapsed() >= LEAVE_WAIT))
+    }
+    fn young(&self) -> bool {
+        self.ask.as_ref().is_some_and(|(_, since)| since.elapsed() < SETTLE_WAIT)
+    }
+    /// Bar has put it where it is, or it is on its way.
+    fn ours(&self, got: Option<Area>) -> bool {
+        let Some(got) = got else { return self.ask.is_some() };
+        self.answer(got).is_some_and(|a| a != Answer::Elsewhere) || self.ask.as_ref().is_some_and(|(a, _)| !a.landed)
+    }
+}
+
+/// An ordinary window that answers. Maximized, arranged and minimized ones have a size Windows gave them.
+fn answers(h: isize) -> bool {
+    let w = hwnd(h);
+    unsafe { !IsIconic(w).as_bool() && !IsZoomed(w).as_bool() && !is_arranged(w) && !wins::hung(h) }
+}
+
 struct Engine {
     cfg: TilingCfg,
     board: Board,
@@ -372,31 +436,21 @@ struct Engine {
     self_elevated: bool,
     scr_list: Vec<Screen>,
     windows: Vec<(isize, String)>,
-    before: BTreeMap<isize, SavedWindow>,
-    asked: HashMap<isize, Area>,
+    tracks: BTreeMap<isize, Track>,
     external_moves: HashMap<isize, VecDeque<Instant>>,
-    /// Asked to go to a cell when the hold began, and not seen there yet.
-    under_way: HashSet<isize>,
-    /// Where somebody else has put a window during the hold. Found there, it has not answered to its cell yet.
-    moved_to: HashMap<isize, Area>,
-    /// Sent back to where they were: from where, and what was known of them. Until it has left, a window is not at a place of its own.
-    going_home: HashMap<isize, (Area, SavedWindow)>,
     registered: BTreeMap<u32, Do>,
     taken: Vec<Do>,
     held: bool,
     fancy: bool,
     other: bool,
     no_backup: bool,
-    measure_armed: bool,
-    measure_id: usize,
-    measure_tries: u8,
+    timer: usize,
     drag: Option<DragState>,
     before_path: PathBuf,
     layouts_path: PathBuf,
     scope: Option<Vec<isize>>,
     last_now: Option<Now>,
 }
-
 impl Engine {
     fn new(cfg: TilingCfg, post: impl Fn(Now) + Send + 'static, scope: Option<Vec<isize>>) -> Engine {
         let mutex = if scope.is_some() { None } else { acquire_mutex() };
@@ -414,21 +468,16 @@ impl Engine {
             self_elevated: wins::elevated(std::process::id()),
             scr_list: screens(),
             windows: vec![],
-            before: BTreeMap::new(),
-            asked: HashMap::new(),
+            tracks: BTreeMap::new(),
             external_moves: HashMap::new(),
-            under_way: HashSet::new(),
-            moved_to: HashMap::new(),
-            going_home: HashMap::new(),
             registered: BTreeMap::new(),
             taken: vec![],
             held: false,
             fancy: fancy_running(),
             other,
             no_backup: false,
-            measure_armed: false,
-            measure_id: 0,
-            measure_tries: 0,
+            timer: 0,
+
             drag: None,
             before_path: before_path(),
             layouts_path,
@@ -462,33 +511,11 @@ impl Engine {
             if ret <= 0 {
                 break;
             }
-            match msg.message {
-                WAKE_MSG => {
-                    while let Ok(cmd) = rx.try_recv() {
-                        self.handle_cmd(cmd);
-                    }
-                }
-                STOP_MSG => {
-                    break;
-                }
-                WM_HOTKEY => {
-                    if let Some(&d) = self.registered.get(&(msg.wParam.0 as u32)) {
-                        self.handle_do(d);
-                    }
-                }
-                WM_TIMER if self.measure_armed && msg.wParam.0 == self.measure_id => {
-                    self.disarm_measure();
-                    self.on_measure();
-                }
-                _ => unsafe {
-                    let _ = TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
-                },
+            if !self.take(&msg, &rx) {
+                break;
             }
-            self.drain_events();
         }
-
-        self.disarm_measure();
+        self.disarm();
         self.unregister_hotkeys();
         unsafe {
             for hk in hooks {
@@ -507,6 +534,33 @@ impl Engine {
                 let _ = CloseHandle(m);
             }
         }
+    }
+
+    /// One message. `false` when it was the last.
+    fn take(&mut self, msg: &MSG, rx: &Receiver<Cmd>) -> bool {
+        // First what has happened before it.
+        self.drain_events();
+        match msg.message {
+            WAKE_MSG => {
+                while let Ok(cmd) = rx.try_recv() {
+                    self.handle_cmd(cmd);
+                }
+            }
+            STOP_MSG => return false,
+            EVENT_MSG => {}
+            WM_HOTKEY => {
+                if let Some(&d) = self.registered.get(&(msg.wParam.0 as u32)) {
+                    self.handle_do(d);
+                }
+            }
+            WM_TIMER if self.timer != 0 && msg.wParam.0 == self.timer => self.on_timer(),
+            _ => unsafe {
+                let _ = TranslateMessage(msg);
+                DispatchMessageW(msg);
+            },
+        }
+        self.drain_events();
+        true
     }
 
     fn handle_cmd(&mut self, cmd: Cmd) {
@@ -529,8 +583,8 @@ impl Engine {
             Cmd::Do(d) => self.handle_do(d),
             Cmd::Float(h) => {
                 self.board.set_floating(h, true);
-                self.restore_one_if_saved(h, false);
-                self.apply(false);
+                self.send_home(h);
+                self.apply();
                 self.emit();
             }
             Cmd::Hold(hold) => {
@@ -540,7 +594,9 @@ impl Engine {
                         self.register_hotkeys();
                     }
                     if hold {
-                        self.stop_measuring();
+                        // Meanwhile others move the windows: a space that opens, Windows when a screen goes. That is no refusal.
+                        self.disarm();
+                        self.external_moves.clear();
                     } else {
                         self.find_moved();
                         self.refresh();
@@ -555,32 +611,29 @@ impl Engine {
         }
     }
 
-    /// While it holds, others move the windows: a space that opens, Windows when a screen goes. That is no refusal.
-    fn stop_measuring(&mut self) {
-        self.disarm_measure();
-        self.measure_tries = 0;
-        self.under_way = self.asked.drain().map(|(h, _)| h).collect();
-        self.external_moves.clear();
-    }
-    /// The hold is over. Which windows are somewhere else than in the cell they had?
+    /// The hold is over. Those that are not where we put them have been moved by somebody else.
     fn find_moved(&mut self) {
-        self.moved_to.retain(|h, _| self.before.contains_key(h));
-        for (&h, entry) in &self.before {
-            let (Some(last), Some(now)) = (entry.last_put, seen(h)) else { continue };
-            // On its way when the hold began, and then too large for the cell: that is its minimum.
-            let minimum = self.under_way.contains(&h) && grew_in_place(last, now);
-            if !minimum && !area_close(now, last, 8) {
-                self.moved_to.insert(h, now);
+        self.tracks.retain(|&h, t| {
+            let Some(now) = seen(h) else { return true };
+            if let Some((a, since)) = &mut t.ask {
+                let arrived = matches!(a.answer(now, false), Answer::There | Answer::Grew);
+                if !arrived && since.elapsed() >= LEAVE_WAIT {
+                    t.ask = None;
+                }
             }
+            // Sent home before it, and then put somewhere else.
+            !t.returning || t.ask.is_some()
+        });
+        self.persist();
+    }
+    /// Who has put it where it is now.
+    fn put_by(&self, h: isize, at: Area) -> PutBy {
+        match self.tracks.get(&h).and_then(|t| t.ask.as_ref()) {
+            None => PutBy::Others,
+            Some((a, _)) if a.leaving(at) => PutBy::Leaving,
+            Some(_) => PutBy::Us,
         }
-        self.under_way.clear();
     }
-    /// Still where it was before it was asked to go to `to`. Its size there says nothing about its minimum.
-    fn still_old(&self, h: isize, now: Area, to: Area) -> bool {
-        let old = [self.before.get(&h).map(|b| b.seen), self.moved_to.get(&h).copied()];
-        old.into_iter().flatten().any(|old| area_close(now, old, 8) && !area_close(old, to, 8))
-    }
-
     fn handle_do(&mut self, d: Do) {
         let front = wins::foreground();
         let changed = self.board.act(d, front, &self.cfg);
@@ -598,16 +651,16 @@ impl Engine {
             }
             Do::Next => {
                 save_layouts(&self.layouts_path, self.board.desk_layouts());
-                self.apply(true);
+                self.apply();
             }
             Do::Float => {
                 if self.board.is_floating(front) {
-                    self.restore_one_if_saved(front, false);
+                    self.send_home(front);
                 }
                 self.refresh();
             }
             _ => {
-                self.apply(true);
+                self.apply();
             }
         }
         self.emit();
@@ -663,16 +716,14 @@ impl Engine {
                 }
             }
             if let Some(mut f) = facts_of(*h, app.clone(), desktop_ref, &self.scr_list, self.self_elevated) {
-                if let Some(key) = self.before.get(h).and_then(|b| spilled_from(b.last_put?, f.at, &self.scr_list)) {
-                    f.screen = key;
-                }
+                f.put_by = self.put_by(*h, f.at);
                 now.push(f);
             }
         }
         // Only apply on the active desktop.
         let front = wins::foreground();
         self.board.sync(&now, |id| !wins::exists(id), front, &self.scr_list, &self.cfg);
-        self.apply(true);
+        self.apply();
         self.emit();
     }
 
@@ -681,25 +732,20 @@ impl Engine {
     fn ensure_backup(&mut self, targets: &[(isize, Area)]) -> bool {
         let mut dirty = false;
         for &(h, _) in targets {
-            if self.before.contains_key(&h) {
-                continue;
-            }
             let w = hwnd(h);
             let Some(rect) = seen(h) else { continue };
             let pid = wins::pid(w);
             let started = started_ms(pid).unwrap_or(0);
-            // There is room for it again before it has left. Its place is still the one it was on its way to.
-            if let Some((_, old)) = self.going_home.remove(&h).filter(|(from, old)| area_close(rect, *from, 8) && (old.pid, old.started) == (pid, started)) {
-                self.before.insert(h, old);
-                dirty = true;
+            // Also on its way home: that is still its place, not where it is passing by.
+            if let Some(t) = self.tracks.get_mut(&h).filter(|t| (t.home.pid, t.home.started) == (pid, started)) {
+                t.returning = false;
                 continue;
             }
-            let maximized = unsafe { IsZoomed(w).as_bool() };
-            let arranged = is_arranged(w);
-            self.before.insert(h, SavedWindow { hwnd: h, pid, started, seen: rect, maximized, arranged, last_put: None });
+            let home = SavedWindow { hwnd: h, pid, started, seen: rect, maximized: unsafe { IsZoomed(w).as_bool() }, arranged: is_arranged(w), last_put: None };
+            self.tracks.insert(h, Track { home, ask: None, returning: false });
             dirty = true;
         }
-        if dirty && !self.persist_before() {
+        if dirty && !self.persist() {
             self.no_backup = true;
             self.emit();
             return false;
@@ -707,81 +753,87 @@ impl Engine {
         true
     }
 
-    fn persist_before(&self) -> bool {
-        if self.before.is_empty() {
+    fn persist(&self) -> bool {
+        if self.tracks.is_empty() {
             let _ = std::fs::remove_file(&self.before_path);
             return true;
         }
-        let file = BeforeFile { windows: self.before.values().cloned().collect() };
+        let file = BeforeFile { windows: self.tracks.values().map(|t| SavedWindow { last_put: t.ask.as_ref().map(|(a, _)| a.to), ..t.home.clone() }).collect() };
         store::save(&self.before_path, &file).is_ok()
     }
 
-    fn apply(&mut self, arm_measure: bool) {
+    /// What the windows we have asked have answered so far. `true` when one of them needs more room than it was given.
+    fn listen(&mut self) -> bool {
+        let mut learned = false;
+        let dragged = self.drag.as_ref().map(|d| d.hwnd);
+        for (&h, t) in &mut self.tracks {
+            if Some(h) == dragged || !answers(h) {
+                continue;
+            }
+            let Some(got) = seen(h) else { continue };
+            let Some(answer) = t.answer(got) else { continue };
+            let Some((ask, _)) = &mut t.ask else { continue };
+            ask.landed |= matches!(answer, Answer::There | Answer::Grew);
+            if answer == Answer::Grew && !t.returning {
+                let mon = wins::monitor_of(h);
+                let scale = self.scr_list.iter().find(|s| s.id == mon).map_or(1.0, |s| s.scale);
+                learned |= self.board.measured(h, ask.to, got, scale);
+            }
+        }
+        learned
+    }
+
+    fn targets(&self) -> Vec<(isize, Area)> {
+        match self.current_desk() {
+            Some(ref d) => self.board.places_on_desk(&self.scr_list, d, &self.cfg),
+            None => self.board.places(&self.scr_list, &self.cfg),
+        }
+    }
+
+    /// Asks a window we have a track of to go to its cell. `false` when Windows does not allow it.
+    fn send(&mut self, h: isize, to: Area) -> bool {
+        let (Some(t), cur) = (self.tracks.get_mut(&h), seen(h)) else { return true };
+        let same = t.ask.as_ref().is_some_and(|(a, _)| a.to == to);
+        if same && cur.is_some_and(|cur| t.answer(cur) != Some(Answer::Elsewhere) && (area_close(cur, to, 1) || t.young())) {
+            return true;
+        }
+        let there = cur.is_some_and(|cur| area_close(cur, to, 1));
+        // Told again what it did not do: its time goes on.
+        if !(same && t.young()) {
+            let last = t.ask.take().map(|(a, _)| a);
+            t.ask = Some((Ask::new(to, cur.unwrap_or(t.home.seen), last), Instant::now()));
+        }
+        self.arm();
+        there || put(h, to)
+    }
+
+    fn apply(&mut self) {
         if self.held || self.board.paused || self.no_backup || self.drag.is_some() {
             return;
         }
-        let active_desk = self.current_desk();
-        let targets = match active_desk {
-            Some(ref d) => self.board.places_on_desk(&self.scr_list, d, &self.cfg),
-            None => self.board.places(&self.scr_list, &self.cfg),
-        };
-        let mut moved_any = false;
-        let mut learned = false;
+        self.listen();
+        let targets = self.targets();
         if !targets.is_empty() {
             if !self.ensure_backup(&targets) {
                 return;
             }
-            let mut backup_dirty = false;
             for &(h, to) in &targets {
-                if let Some(cur) = seen(h) {
-                    let previous = self.before.get(&h).and_then(|b| b.last_put);
-                    // Still the rect from before this placement: the move has not landed.
-                    let still_old = self.still_old(h, cur, to);
-                    // Still on the cell we asked for last time. A smaller new cell is a relayout, not a new minimum.
-                    let on_last = previous.is_some_and(|prev| area_close(cur, prev, 8));
-                    // A minimum can also slide the window off the corner. Do not ask for the too-small cell again.
-                    if !still_old && !on_last && outgrew(to, cur) {
-                        let mon = wins::monitor_of(h);
-                        let scale = self.scr_list.iter().find(|s| s.id == mon).map_or(1.0, |s| s.scale);
-                        learned |= self.board.measured(h, to, cur, scale);
-                        continue;
-                    }
-                    if area_close(cur, to, 1) {
-                        continue;
-                    }
-                }
-                if put(h, to) {
-                    self.asked.insert(h, to);
-                    if let Some(b) = self.before.get_mut(&h) {
-                        b.last_put = Some(to);
-                        backup_dirty = true;
-                    }
-                    moved_any = true;
-                } else {
+                if !self.send(h, to) {
                     // Refused (e.g. elevated or access denied): float it.
                     self.board.mark_refuses(h);
+                    self.tracks.remove(&h);
                 }
             }
-            if backup_dirty {
-                let _ = self.persist_before();
-            }
-        }
-        if learned {
-            self.apply(arm_measure);
-            return;
+            self.persist();
         }
         // A window dropped because its real minimum does not fit is put back. The cell it could not
         // keep was not a move the user made.
-        let crowded = self.board.crowded_out(&self.scr_list, active_desk.as_deref(), &self.cfg);
-        for id in crowded {
-            self.restore_if_still_ours(id);
-        }
-        if moved_any && arm_measure {
-            self.measure_tries = 0;
-            self.arm_measure();
+        for h in self.board.crowded_out(&self.scr_list, self.current_desk().as_deref(), &self.cfg) {
+            if self.tracks.get(&h).is_some_and(|t| !t.returning && t.ours(seen(h))) {
+                self.send_home(h);
+            }
         }
     }
-
     fn current_desk(&self) -> Option<String> {
         if self.scope.is_some() {
             return Some("default".into());
@@ -798,106 +850,71 @@ impl Engine {
         None
     }
 
-    fn arm_measure(&mut self) {
-        if !self.measure_armed {
+    fn arm(&mut self) {
+        if self.timer == 0 {
             // With no window, Windows picks the timer id. The value passed in is not the one that comes back.
-            let id = unsafe { SetTimer(None, MEASURE_TIMER, MEASURE_MS, None) };
-            self.measure_id = id;
-            self.measure_armed = id != 0;
+            self.timer = unsafe { SetTimer(None, MEASURE_TIMER, MEASURE_MS, None) };
         }
     }
 
-    fn disarm_measure(&mut self) {
-        if self.measure_armed {
+    fn disarm(&mut self) {
+        if self.timer != 0 {
             unsafe {
-                let _ = KillTimer(None, self.measure_id);
+                let _ = KillTimer(None, self.timer);
             }
-            self.measure_armed = false;
-            self.measure_id = 0;
+            self.timer = 0;
         }
     }
 
-    fn on_measure(&mut self) {
-        self.measure_tries = self.measure_tries.saturating_add(1);
-        let pending = std::mem::take(&mut self.asked);
-        let mut retry = Vec::new();
-        let mut recalc = false;
-        for (h, asked) in pending {
-            let Some(got) = seen(h) else { continue };
-            // Still on the rect from before this placement: the move has not landed. Learning that
-            // size would store the old window as if it were the minimum.
-            if self.still_old(h, got, asked) {
-                retry.push((h, asked));
-                continue;
-            }
-            self.moved_to.remove(&h);
-            if outgrew(asked, got) {
-                let mon = wins::monitor_of(h);
-                let scale = self.scr_list.iter().find(|s| s.id == mon).map_or(1.0, |s| s.scale);
-                if self.board.measured(h, asked, got, scale) {
-                    recalc = true;
-                }
-                retry.push((h, asked));
-            } else if !area_close(got, asked, 8) {
-                retry.push((h, asked));
-            }
-        }
-        // A program can sit on the cell and only later snap to its minimum. Keep looking
-        // at every window we placed, not only the ones still in `asked`.
-        let placed: Vec<(isize, Area)> = self.before.iter().filter_map(|(&h, e)| e.last_put.map(|last| (h, last))).collect();
-        for (h, last) in placed {
-            if retry.iter().any(|(id, _)| *id == h) || self.asked.contains_key(&h) {
-                continue;
-            }
-            let Some(got) = seen(h) else { continue };
-            if self.still_old(h, got, last) {
-                continue;
-            }
-            if outgrew(last, got) {
-                let mon = wins::monitor_of(h);
-                let scale = self.scr_list.iter().find(|s| s.id == mon).map_or(1.0, |s| s.scale);
-                if self.board.measured(h, last, got, scale) {
-                    recalc = true;
-                }
-                retry.push((h, last));
-            } else if !area_close(got, last, 8) {
-                retry.push((h, last));
-            }
-        }
-        if recalc {
-            self.apply(false);
+    /// Looks at the windows that were asked to go somewhere, until each is there or has had its time.
+    fn on_timer(&mut self) {
+        self.tracks.retain(|&h, _| wins::exists(h));
+        if self.listen() {
+            self.apply();
             self.emit();
         }
-        if self.measure_tries < MEASURE_TRIES {
-            for (h, asked) in retry {
-                if self.before.contains_key(&h) {
-                    self.asked.entry(h).or_insert(asked);
+        let mut late = vec![];
+        let mut back = vec![];
+        let mut wait = false;
+        for (&h, t) in &self.tracks {
+            let Some((ask, since)) = &t.ask else { continue };
+            let hung = wins::hung(h);
+            if t.returning {
+                if is_home(&t.home) || !hung && since.elapsed() >= SETTLE_WAIT || unsafe { IsIconic(hwnd(h)).as_bool() } {
+                    back.push(h);
+                } else {
+                    // A screen with another scale changes its size on the way, so once may not be enough.
+                    if !hung {
+                        restore_window(&t.home);
+                    }
+                    wait = true;
                 }
+            } else if t.young() || hung {
+                wait = true;
+            } else if since.elapsed() < SETTLE_WAIT + Duration::from_millis(MEASURE_MS as u64 * 2) && answers(h) && seen(h).is_some_and(|got| !area_close(got, ask.to, 8)) {
+                late.push(h);
             }
-            self.arm_measure();
-        } else {
-            let mut unsettled = std::mem::take(&mut self.asked);
-            for (h, asked) in retry {
-                unsettled.entry(h).or_insert(asked);
+        }
+        if !back.is_empty() {
+            for h in back {
+                self.tracks.remove(&h);
             }
-            let mut refused = false;
-            for (h, asked) in unsettled {
-                if self.drag.as_ref().is_some_and(|d| d.hwnd == h) || !self.before.contains_key(&h) {
-                    continue;
-                }
-                if seen(h).is_some_and(|got| !area_close(got, asked, 8)) {
-                    self.board.mark_refuses(h);
-                    self.restore_one_if_saved(h, false);
-                    refused = true;
-                }
+            self.persist();
+        }
+        if self.drag.is_none() && !late.is_empty() {
+            for h in late {
+                self.board.mark_refuses(h);
+                self.send_home(h);
             }
-            if refused {
-                self.emit();
-            }
-            self.measure_tries = 0;
+            // The others have its room.
+            self.apply();
+            self.emit();
+            wait = true;
+        }
+        if !wait {
+            self.disarm();
         }
     }
-
     fn drain_events(&mut self) {
         let evs = EVENTS.with(|q| std::mem::take(&mut *q.borrow_mut()));
         for ev in evs {
@@ -905,12 +922,15 @@ impl Engine {
                 WinEv::Foreground(h) => {
                     follow_foreground_thread(h);
                 }
-                WinEv::MoveSizeStart(h) => {
+                WinEv::MoveSizeStart(h, start) => {
                     let id = wid(h);
-                    if self.before.contains_key(&id) && !self.board.is_floating(id) && !self.held && !self.board.paused {
-                        if let Some(start) = seen(id) {
-                            self.drag = Some(DragState { hwnd: id, start, last: start, resizing: false, last_apply: Instant::now() });
-                        }
+                    let Some(t) = self.tracks.get(&id) else { continue };
+                    if t.returning {
+                        // The user has it now.
+                        self.tracks.remove(&id);
+                        self.persist();
+                    } else if !self.held && !self.board.paused {
+                        self.drag = Some(DragState { hwnd: id, start, last: start, resizing: false, last_apply: Instant::now() });
                     }
                 }
                 WinEv::Location(h) => {
@@ -918,7 +938,7 @@ impl Engine {
                     if let Some(ref mut d) = self.drag {
                         if d.hwnd == id {
                             if let Some(cur) = seen(id) {
-                                if (cur.w - d.start.w).abs() >= 2 || (cur.h - d.start.h).abs() >= 2 {
+                                if pulled(d.start, cur) {
                                     d.resizing = true;
                                     if d.last_apply.elapsed() >= DRAG_THROTTLE {
                                         let from = d.last;
@@ -933,144 +953,105 @@ impl Engine {
                             continue;
                         }
                     }
-                    // Outside a drag: a window that only grew on our corner hit its minimum.
+                    // Outside a drag: a window that only grew in its cell hit its minimum.
                     // Anything else, repeatedly, is the program fighting the placement.
                     // While its placement is still being measured, the burst is ours.
-                    if self.asked.contains_key(&id) {
+                    if self.held || self.board.paused || !answers(id) {
                         continue;
                     }
-                    let expected = self.before.get(&id).and_then(|b| b.last_put);
-                    if let Some(expected) = expected {
-                        if let Some(cur) = seen(id) {
-                            let still_old = self.still_old(id, cur, expected);
-                            // A minimum clamp can slide off the corner. That is not the user moving the window.
-                            if !still_old && outgrew(expected, cur) && !self.held && !self.board.paused {
-                                let mon = wins::monitor_of(id);
-                                let scale = self.scr_list.iter().find(|s| s.id == mon).map_or(1.0, |s| s.scale);
-                                if self.board.measured(id, expected, cur, scale) {
-                                    self.apply(false);
-                                    self.emit();
-                                }
-                                continue;
-                            }
-                            if !area_close(cur, expected, 8) && !self.held && !self.board.paused {
-                                let now = Instant::now();
-                                let q = self.external_moves.entry(id).or_default();
-                                while q.front().is_some_and(|t| now.duration_since(*t) > REFUSE_WINDOW) {
-                                    q.pop_front();
-                                }
-                                if q.back().is_none_or(|t| now.duration_since(*t) > Duration::from_millis(200)) {
-                                    q.push_back(now);
-                                }
-                                if q.len() >= REFUSE_LIMIT {
-                                    self.board.mark_refuses(id);
-                                    q.clear();
-                                    self.restore_one_if_saved(id, false);
-                                    self.emit();
-                                }
-                            }
+                    let Some(answer) = self.tracks.get(&id).filter(|t| !t.returning && !t.young()).and_then(|t| t.answer(seen(id)?)) else { continue };
+                    if answer == Answer::Grew {
+                        if self.listen() {
+                            self.apply();
+                            self.emit();
+                        }
+                    } else if answer == Answer::Elsewhere {
+                        let now = Instant::now();
+                        let q = self.external_moves.entry(id).or_default();
+                        while q.front().is_some_and(|t| now.duration_since(*t) > REFUSE_WINDOW) {
+                            q.pop_front();
+                        }
+                        if q.back().is_none_or(|t| now.duration_since(*t) > Duration::from_millis(200)) {
+                            q.push_back(now);
+                        }
+                        if q.len() >= REFUSE_LIMIT {
+                            q.clear();
+                            self.board.mark_refuses(id);
+                            self.send_home(id);
+                            self.emit();
                         }
                     }
                 }
-                WinEv::MoveSizeEnd(h) => {
-                    let id = wid(h);
-                    let Some(d) = self.drag.take() else { continue };
-                    if d.hwnd != id {
-                        continue;
-                    }
-                    if d.resizing {
-                        if let Some(cur) = seen(id) {
-                            self.board.resized(id, d.last, cur, &self.scr_list, &self.cfg);
-                        }
-                        self.apply(true);
-                    } else if self.cfg.drag {
-                        let (cx, cy) = util::cursor();
-                        let ctrl = util::pressed(VK_CONTROL);
-                        let arranged = is_arranged(h);
-                        self.board.dropped(id, cx, cy, ctrl || arranged, &self.scr_list, &self.cfg);
-                        if ctrl || arranged {
-                            self.restore_one_if_saved(id, true);
-                        } else {
-                            self.apply(true);
-                        }
-                    }
-                    self.emit();
-                }
+                WinEv::MoveSizeEnd(h, x, y, ctrl) => self.let_go(wid(h), x, y, ctrl),
             }
         }
     }
 
+    /// The user has let go of a window they moved or sized, with the mouse at `(x, y)`.
+    fn let_go(&mut self, id: isize, x: i32, y: i32, ctrl: bool) {
+        let drag = self.drag.take().filter(|d| d.hwnd == id);
+        let Some(now) = seen(id) else { return };
+        let Some(track) = self.tracks.get_mut(&id) else { return };
+        let cell = track.ask.take();
+        let Some(d) = drag else { return };
+        if d.resizing && pulled(d.start, now) {
+            self.board.resized(id, d.last, now, &self.scr_list, &self.cfg);
+            self.apply();
+        } else if self.cfg.drag {
+            let arranged = is_arranged(hwnd(id));
+            if ctrl && !arranged && cell.as_ref().is_some_and(|(a, _)| area_close(now, a.to, 8)) {
+                // It has not moved, or went back by itself, as with Escape. It is still ours.
+                track.ask = cell;
+            } else {
+                if ctrl || arranged {
+                    // SetWindowPos from earlier layout passes can still be queued on the app's thread.
+                    // Queue the user's final rectangle after them before dropping our tracking.
+                    let _ = put(id, now);
+                }
+                self.board.dropped(id, x, y, ctrl || arranged, &self.scr_list, &self.cfg);
+                if ctrl || arranged {
+                    // It stays where the user has put it, also when tiling stops. That is its place from now on.
+                    self.tracks.remove(&id);
+                    self.persist();
+                }
+            }
+            self.apply();
+        }
+        self.emit();
+    }
     /// Moves only neighbors during a live border drag (never the dragged window itself).
     fn apply_neighbors(&mut self, dragged: isize) {
-        let active_desk = self.current_desk();
-        let targets = match active_desk {
-            Some(ref d) => self.board.places_on_desk(&self.scr_list, d, &self.cfg),
-            None => self.board.places(&self.scr_list, &self.cfg),
-        };
-        for &(h, to) in &targets {
-            if h == dragged {
-                continue;
-            }
-            if let Some(cur) = seen(h) {
-                if area_close(cur, to, 1) {
-                    continue;
-                }
-            }
-            if put(h, to) {
-                if let Some(b) = self.before.get_mut(&h) {
-                    b.last_put = Some(to);
-                }
+        for (h, to) in self.targets() {
+            if h != dragged {
+                self.send(h, to);
             }
         }
     }
 
-    /// Puts back a window we placed and then dropped, when it is still on that cell or grew there.
-    fn restore_if_still_ours(&mut self, id: isize) {
-        let Some(entry) = self.before.get(&id) else { return };
-        let still = match (entry.last_put, seen(id)) {
-            // A minimum clamp can also slide the window off the corner we asked for.
-            (Some(last), Some(now)) => area_close(now, last, 8) || outgrew(last, now),
-            _ => false,
-        };
-        if still {
-            self.restore_one_if_saved(id, false);
+    /// Puts a window back to where it was before Bar touched it. Its track ends when it is seen there.
+    fn send_home(&mut self, h: isize) {
+        let Some(t) = self.tracks.get_mut(&h) else { return };
+        if !matches_process(&t.home) {
+            self.tracks.remove(&h);
+        } else {
+            let last = t.ask.take().map(|(a, _)| a);
+            t.ask = Some((Ask::new(t.home.seen, seen(h).unwrap_or(t.home.seen), last), Instant::now()));
+            t.returning = true;
+            restore_window(&t.home);
+            self.arm();
         }
+        self.persist();
     }
 
-    fn restore_one_if_saved(&mut self, h: isize, keep_where_user_put: bool) {
-        if let Some(entry) = self.before.remove(&h) {
-            if !keep_where_user_put && matches_process(&entry) {
-                self.going_home.retain(|h, _| wins::exists(*h));
-                if let Some(from) = seen(h) {
-                    self.going_home.insert(h, (from, entry.clone()));
-                }
-                restore_window(&entry);
-            }
-            let _ = self.persist_before();
-        }
-    }
-
-    /// Clean stop: restores windows that are still where Bar placed them.
+    /// Clean stop: restores windows that are still where Bar placed them, or on their way.
     /// Windows moved manually by the user remain where the user left them.
     fn restore_clean(&mut self) {
-        for entry in self.before.values() {
-            if !matches_process(entry) {
-                continue;
-            }
-            let untouched = match (entry.last_put, seen(entry.hwnd)) {
-                // 4px: still on the cell. Growing in place is the program's minimum, not the user.
-                (Some(last), Some(now)) => area_close(now, last, 4) || grew_in_place(last, now),
-                (None, _) => false,
-                _ => true,
-            };
-            if untouched {
-                restore_window(entry);
-            }
-        }
-        self.before.clear();
+        // Held, somebody else may have moved those that should have been there by now.
+        let (held, all) = (self.held, std::mem::take(&mut self.tracks));
+        let ours = |t: &Track| t.ours(seen(t.home.hwnd)) && !(held && t.returning && !t.young());
+        bring_home(all.into_values().filter(|t| matches_process(&t.home) && ours(t)).map(|t| t.home).collect());
         let _ = std::fs::remove_file(&self.before_path);
     }
-
     fn emit(&mut self) {
         let now = Now { free: self.board.freed(), taken: self.taken.clone(), held: self.held, paused: self.board.paused, fancy: self.fancy, other: self.other, no_backup: self.no_backup };
         if self.last_now.as_ref() != Some(&now) {
@@ -1083,8 +1064,8 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::Foundation::{COLORREF, LRESULT};
-    use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+    use windows::Win32::Foundation::{COLORREF, LRESULT, RECT};
+    use windows::Win32::UI::HiDpi::{GetDpiForWindow, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 
     fn make_test_window(x: i32, y: i32, w: i32, h: i32) -> HWND {
         unsafe {
@@ -1589,20 +1570,29 @@ mod tests {
 
     /// `n` windows that cannot get narrower than a quarter of the screen but accept any height, like a terminal.
     /// The shell looks at them `looks` times. Nobody sees them: they are fully transparent.
-    fn crowd(n: usize, looks: usize, apart: u64) -> Crowd {
-        static MIN_W: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+    /// Like one, they also take the size Windows proposes on a screen with another scale, and their minimum goes by it.
+    fn crowd(home: &Screen, n: usize, looks: usize, apart: u64) -> Crowd {
         unsafe extern "system" fn min_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-            if m == WM_GETMINMAXINFO {
-                let info = unsafe { &mut *(l.0 as *mut MINMAXINFO) };
-                info.ptMinTrackSize.x = MIN_W.load(std::sync::atomic::Ordering::Relaxed);
-                info.ptMinTrackSize.y = 40;
-                return LRESULT(0);
+            unsafe {
+                match m {
+                    WM_GETMINMAXINFO => {
+                        let info = &mut *(l.0 as *mut MINMAXINFO);
+                        info.ptMinTrackSize.x = GetWindowLongPtrW(h, GWLP_USERDATA) as i32 * GetDpiForWindow(h) as i32 / 96;
+                        info.ptMinTrackSize.y = 40;
+                        LRESULT(0)
+                    }
+                    WM_DPICHANGED => {
+                        let r = &*(l.0 as *const RECT);
+                        let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                        LRESULT(0)
+                    }
+                    _ => DefWindowProcW(h, m, w, l),
+                }
             }
-            unsafe { DefWindowProcW(h, m, w, l) }
         }
         unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-        let room = screens().into_iter().find(|s| s.primary).unwrap().room;
-        MIN_W.store(room.w / 4, std::sync::atomic::Ordering::Relaxed);
+        let room = home.room;
+        let min_w = (room.w as f32 / 4.0 / home.scale) as isize;
         let wins: Vec<HWND> = (0..n as i32)
             .map(|i| unsafe {
                 let wc = WNDCLASSW { lpfnWndProc: Some(min_proc), lpszClassName: w!("BarTilingCrowd"), ..Default::default() };
@@ -1610,6 +1600,7 @@ mod tests {
                 let (x, y) = (room.x + 30 + i % 8 * 24, room.y + 30 + i % 8 * 18);
                 let ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
                 let win = CreateWindowExW(ex, w!("BarTilingCrowd"), w!("Bar tiling crowd"), WS_OVERLAPPEDWINDOW, x, y, room.w * 2 / 5, room.h / 2, None, None, None, None).unwrap();
+                SetWindowLongPtrW(win, GWLP_USERDATA, min_w);
                 let _ = SetLayeredWindowAttributes(win, COLORREF(0), 0, LWA_ALPHA);
                 let _ = ShowWindow(win, SW_SHOWNOACTIVATE);
                 win
@@ -1622,7 +1613,7 @@ mod tests {
         let (tid_tx, tid_rx) = mpsc::channel();
         let (done_tx, done_rx) = mpsc::channel();
         let (now_tx, now_rx) = mpsc::channel();
-        let file = |what: &str| std::env::temp_dir().join(format!("bar-tiling-crowd-{what}-{n}-{looks}-{}.json", std::process::id()));
+        let file = |what: &str| std::env::temp_dir().join(format!("bar-tiling-crowd-{what}-{n}-{looks}-{}-{}.json", home.id, std::process::id()));
         let (before_path, layouts_path) = (file("before"), file("layouts"));
         let (b, l, scope) = (before_path.clone(), layouts_path.clone(), ids.clone());
         std::thread::spawn(move || {
@@ -1666,7 +1657,7 @@ mod tests {
             pump(apart);
         }
         // Longer than all the measuring there is.
-        pump(MEASURE_MS as u64 * (MEASURE_TRIES as u64 + 4));
+        pump(SETTLE_WAIT.as_millis() as u64 + 600);
         let tiled = places();
         let free = now_rx.try_iter().last().map(|now| now.free.into_iter().map(|(_, why)| why).collect()).unwrap_or_default();
         unsafe {
@@ -1690,12 +1681,20 @@ mod tests {
 
     /// Each window is in a cell of its own or back at its place, and all are back once tiling stops.
     fn nobody_is_stuck(n: usize, looks: usize, apart: u64) {
-        let c = crowd(n, looks, apart);
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        nobody_is_stuck_on(&screens().into_iter().find(|s| s.primary).unwrap(), n, looks, apart);
+    }
+    fn nobody_is_stuck_on(home: &Screen, n: usize, looks: usize, apart: u64) {
+        let c = crowd(home, n, looks, apart);
         let placed: Vec<(usize, Area)> = (0..n).filter(|&i| !area_close(c.tiled[i], c.before[i], 2)).map(|i| (i, c.tiled[i])).collect();
         let over = placed.iter().enumerate().flat_map(|(k, a)| placed[k + 1..].iter().filter(move |b| a.1.overlaps(b.1)).map(move |b| (a, b)));
         let over: Vec<_> = over.collect();
         assert!(over.is_empty(), "{n} windows, {looks} looks: left on top of each other: {over:?}, free: {:?}", c.free);
         assert!(!placed.is_empty() && placed.len() < n, "{n} windows, {looks} looks: some fit and some do not: {placed:?}");
+        for (i, at) in &placed {
+            assert!(home.room.holds(at.x, at.y), "window {i} of {n} has gone to another screen: {at:?}, free: {:?}", c.free);
+            assert!(at.w >= (240.0 * home.scale) as i32 && at.h >= (160.0 * home.scale) as i32, "window {i} of {n} is in a band: {at:?}");
+        }
         for (i, (a, b)) in c.after.iter().zip(&c.before).enumerate() {
             assert!(area_close(*a, *b, 2), "window {i} is not back: {a:?} instead of {b:?}");
         }
@@ -1786,9 +1785,9 @@ mod tests {
         pump(300);
         arrange();
         // Longer than a window may take to get to its cell.
-        pump(MEASURE_MS as u64 * (MEASURE_TRIES as u64 + 2));
+        pump(SETTLE_WAIT.as_millis() as u64 + 300);
         tell(Cmd::Hold(false));
-        pump(MEASURE_MS as u64 * (MEASURE_TRIES as u64 + 4));
+        pump(SETTLE_WAIT.as_millis() as u64 + 600);
         let at = ids.iter().map(|h| seen(*h).unwrap()).collect();
         let free = now_rx.try_iter().last().map(|now| now.free.into_iter().map(|(_, why)| why).collect()).unwrap_or_default();
         unsafe {
@@ -1821,17 +1820,144 @@ mod tests {
         a_space_ends_in_cells(true);
     }
 
+    /// A window too wide for its cell reaches onto the screen next to its own, which has another scale. It stays on its own.
+    /// Nothing to see with one screen only.
     #[test]
-    fn a_window_reaching_onto_the_next_screen_stays_on_its_own() {
-        let scr = |key: &str, x, primary| Screen { id: x as isize, key: key.into(), label: key.into(), room: Area::new(x, 0, 2560, 1392), scale: 1.25, primary };
-        let both = [scr("left", 0, true), scr("right", 2560, false)];
-        let cell = Area::new(2399, 1257, 150, 100);
-        // Most of it is on the right one.
-        assert_eq!(spilled_from(cell, Area::new(2399, 1257, 626, 101), &both).as_deref(), Some("left"));
-        // Moved there by somebody, or not past its cell at all: Windows says where it is.
-        assert_eq!(spilled_from(cell, Area::new(2700, 300, 626, 400), &both), None);
-        assert_eq!(spilled_from(cell, cell, &both), None);
+    fn a_crowd_next_to_another_screen_stays_on_its_own() {
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let all = screens();
+        for home in all.iter().filter(|s| all.iter().any(|o| o.id != s.id && (o.room.x >= s.room.right() || o.room.y >= s.room.bottom()))) {
+            for (looks, apart) in [(1, 250), (6, 250), (30, 30)] {
+                nobody_is_stuck_on(home, 12, looks, apart);
+            }
+        }
     }
+    /// Three tiled windows, and the user lets go of the second one somewhere. Nobody sees them, and the mouse is not used: the
+    /// engine is told what Windows would tell it. `to`: where the window is then, `None` if it never left its cell.
+    /// The places before, once it is let go, and after a stop.
+    fn let_go_of_one(to: Option<(i32, i32)>, ctrl: bool) -> [Vec<Area>; 4] {
+        unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            unsafe { DefWindowProcW(h, m, w, l) }
+        }
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let room = screens().into_iter().find(|s| s.primary).unwrap().room;
+        let wins: Vec<HWND> = (0..3)
+            .map(|i| unsafe {
+                let wc = WNDCLASSW { lpfnWndProc: Some(proc), lpszClassName: w!("BarTilingDrop"), ..Default::default() };
+                RegisterClassW(&wc);
+                let ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
+                let win =
+                    CreateWindowExW(ex, w!("BarTilingDrop"), w!("Bar tiling drop"), WS_OVERLAPPEDWINDOW, room.x + 150 + 200 * i, room.y + 150 + 100 * i, 800, 500, None, None, None, None).unwrap();
+                let _ = SetLayeredWindowAttributes(win, COLORREF(0), 0, LWA_ALPHA);
+                let _ = ShowWindow(win, SW_SHOWNOACTIVATE);
+                win
+            })
+            .collect();
+        let ids: Vec<isize> = wins.iter().copied().map(wid).collect();
+        let places = || ids.iter().map(|h| seen(*h).unwrap()).collect::<Vec<_>>();
+        let before = places();
+        let pump = |ms: u64| {
+            let end = Instant::now() + Duration::from_millis(ms);
+            let mut m = MSG::default();
+            while Instant::now() < end {
+                unsafe {
+                    while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                        DispatchMessageW(&m);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let file = |what: &str| std::env::temp_dir().join(format!("bar-tiling-drop-{what}-{ctrl}-{}-{}.json", to.is_some(), std::process::id()));
+        let (b, l, scope) = (file("before"), file("layouts"), ids.clone());
+        let (go_tx, go_rx) = mpsc::channel::<()>();
+        let (done_tx, done_rx) = mpsc::channel();
+        let second = ids[1];
+        std::thread::spawn(move || {
+            unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+            let cfg = TilingCfg { on: true, gap: 8, edge_gap: 8, new_at: bar_core::tiling::NewAt::End, ..Default::default() };
+            let mut eng = Engine::new(cfg, |_| {}, Some(scope.clone()));
+            (eng.before_path, eng.layouts_path) = (b.clone(), l);
+            let look = || Cmd::Look(scope.iter().map(|h| (*h, "drop.exe".into())).collect());
+            eng.handle_cmd(look());
+            let _ = done_tx.send(());
+            go_rx.recv().unwrap();
+            eng.on_timer();
+            // Both are still unheard when the next look at the windows comes.
+            tell(WinEv::MoveSizeStart(hwnd(second), seen(second).unwrap()));
+            let mut msg = MSG::default();
+            assert!(unsafe { PeekMessageW(&mut msg, None, EVENT_MSG, EVENT_MSG, PM_REMOVE).as_bool() }, "the engine wakes up for it");
+            let _ = done_tx.send(());
+            go_rx.recv().unwrap();
+            let (x, y) = to.unwrap_or_default();
+            tell(WinEv::MoveSizeEnd(hwnd(second), x + 150, y + 14, ctrl));
+            let (tx, rx) = mpsc::channel();
+            tx.send(look()).unwrap();
+            assert!(eng.take(&MSG { message: WAKE_MSG, ..Default::default() }, &rx));
+            let _ = done_tx.send(());
+            go_rx.recv().unwrap();
+            eng.on_timer();
+            eng.restore_clean();
+            let _ = std::fs::remove_file(b);
+            let _ = done_tx.send(());
+        });
+        let wait = || {
+            while done_rx.try_recv().is_err() {
+                pump(10);
+            }
+            pump(300);
+        };
+        wait();
+        let tiled = places();
+        let _ = go_tx.send(());
+        wait();
+        if let Some((x, y)) = to {
+            put(second, Area { x, y, ..tiled[1] });
+            pump(100);
+        }
+        let _ = go_tx.send(());
+        wait();
+        let dropped = places();
+        let _ = go_tx.send(());
+        wait();
+        let after = places();
+        for w in wins {
+            unsafe {
+                let _ = DestroyWindow(w);
+            }
+        }
+        [before, tiled, dropped, after]
+    }
+    #[test]
+    fn a_window_that_changes_its_size_on_another_screen_was_only_moved() {
+        let from = Area::new(1285, 689, 1265, 668);
+        assert!(pulled(from, Area::new(1285, 689, 1100, 668)) && pulled(from, Area::new(1200, 600, 1350, 757)));
+        assert!(!pulled(from, Area::new(550, 586, 1265, 668)) && !pulled(from, Area::new(2700, 500, 1012, 534)));
+    }
+    #[test]
+    fn let_go_with_ctrl_it_stays_there_and_the_others_take_its_room() {
+        let [before, tiled, dropped, after] = let_go_of_one(Some((700, 600)), true);
+        assert_eq!(dropped[1], Area { x: 700, y: 600, ..tiled[1] });
+        assert!(!dropped[0].overlaps(dropped[2]) && dropped[2].h > tiled[2].h, "{tiled:?} {dropped:?}");
+        assert_eq!(after, [before[0], dropped[1], before[2]]);
+    }
+    #[test]
+    fn let_go_in_its_cell_it_keeps_its_place_from_before() {
+        // As with Escape while Ctrl is down: it has never left.
+        let [before, tiled, dropped, after] = let_go_of_one(None, true);
+        assert_eq!((dropped, after), (tiled, before));
+    }
+    #[test]
+    fn let_go_without_ctrl_it_goes_to_a_cell_and_home_at_the_end() {
+        let [before, tiled, dropped, after] = let_go_of_one(Some((700, 600)), false);
+        let sorted = |mut a: Vec<Area>| {
+            a.sort_by_key(|a| (a.x, a.y));
+            a
+        };
+        assert_eq!(sorted(dropped), sorted(tiled));
+        assert_eq!(after, before);
+    }
+
     #[test]
     fn a_crowd_of_12_leaves_nobody_stuck() {
         nobody_is_stuck(12, 6, 250);
@@ -1845,18 +1971,6 @@ mod tests {
         nobody_is_stuck(12, 1, 250);
         nobody_is_stuck(48, 1, 250);
     }
-    #[test]
-    fn a_minimum_size_is_not_an_external_move() {
-        let asked = Area::new(2400, 1147, 150, 100);
-        assert!(grew_in_place(asked, Area::new(2400, 1147, 600, 108)));
-        assert!(grew_in_place(asked, Area::new(2392, 1147, 600, 108)));
-        // A corner that left the cell is a real move, including one reported in another scale.
-        assert!(!grew_in_place(asked, Area::new(2990, 1434, 600, 108)));
-        assert!(!grew_in_place(asked, Area::new(10, 10, 1265, 1347)));
-        // The invisible frame can add 16px. That is not a new minimum.
-        assert!(!grew_in_place(Area::new(10, 10, 1265, 1347), Area::new(2, 10, 1281, 1355)));
-    }
-
     #[test]
     fn hotkey_already_taken_is_reported() {
         // Reserve a harmless Ctrl+Alt+Shift+F19 combination on this thread first.

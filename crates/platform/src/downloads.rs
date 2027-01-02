@@ -15,7 +15,7 @@ pub struct Download {
 }
 
 /// Names that changed: what happened, and to which.
-fn changes(b: &[u8]) -> Vec<(FILE_ACTION, String)> {
+pub(crate) fn changes(b: &[u8]) -> Vec<(FILE_ACTION, String)> {
     let word = |at: usize| Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?));
     let (mut at, mut out) = (0, vec![]);
     while let (Some(next), Some(action), Some(len)) = (word(at), word(at + 4), word(at + 8)) {

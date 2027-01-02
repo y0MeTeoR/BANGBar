@@ -3589,6 +3589,7 @@ impl App {
             tray::Event::Progress(all) => {
                 self.st.progress = all;
                 self.dirty |= topic::APPS;
+                self.transfers_icons();
             }
             tray::Event::Balloon { hwnd, title, body, icon } => {
                 // Its icon may be one from before we started, which nobody told us about.

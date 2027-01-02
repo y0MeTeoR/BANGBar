@@ -47,6 +47,7 @@ version = "0.10.0"
 dependencies = [
  "bar-batteries",
  "bar-core",
+ "schannel",
  "serde_json",
  "windows",
  "windows-collections",
@@ -199,6 +200,12 @@ name = "r-efi"
 version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
+
+[[package]]
+name = "schannel"
+version = "0.1.31"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d6a5ee0111f29595ffb95fc780133e0761a4482075b081b45b35a75aa526078"
 
 [[package]]
 name = "serde"

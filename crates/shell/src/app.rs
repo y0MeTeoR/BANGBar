@@ -350,7 +350,7 @@ pub struct App {
     /// What to show if no other song follows.
     next_track: Option<media::Track>,
     pub unsaved: Unsaved,
-    writer: store::Writer,
+    pub(crate) writer: store::Writer,
     lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
@@ -2659,6 +2659,52 @@ impl App {
         });
     }
 
+    /// Match one window to its Bar app id, keeping browser profiles apart.
+    fn owner_of(
+        w: &wins::Win,
+        was: &str,
+        apps: &[(&str, &str)],
+        shared: &[&str],
+        pins: &[String],
+        shortcuts: &[bar_core::tasks::Shortcut],
+        profiles: &mut HashMap<String, bar_core::config::Profile>,
+    ) -> String {
+        let own = bar_core::tasks::own_shortcut(&w.aumid, shortcuts, apps).map(str::to_string);
+        // The profiles of a browser stay apart, as soon as they say what they are.
+        let mut profile = |app: &str| {
+            if bar_core::tasks::is_profile(&w.aumid, app) && !profiles.contains_key(&w.aumid) {
+                profiles.extend(wins::profile(w.hwnd, app).map(|p| (w.aumid.clone(), p)));
+            }
+            profiles.contains_key(&w.aumid)
+        };
+        own.unwrap_or_else(|| {
+            let app = match bar_core::tasks::match_window(&w.aumid, &w.exe, &w.title, was, apps, shared) {
+                Some(i) if profile(apps[i].0) => &w.aumid,
+                Some(i) => apps[i].0,
+                // A pinned program that is not in the app list goes by its path.
+                None if !w.exe.is_empty() => &w.exe,
+                None => &w.aumid,
+            };
+            bar_core::tasks::pinned_as(app, pins, shortcuts).to_string()
+        })
+    }
+
+    /// All visible windows on every virtual desktop, paired with their Bar app id, without altering Alt+Tab or the bar.
+    pub(crate) fn all_windows(&mut self) -> Vec<(wins::Win, String)> {
+        let all = self.lister.list(true);
+        let st = &mut self.st;
+        let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
+        let shared = shared(&st.apps);
+        let pins = st.pins().to_vec();
+        all.into_iter()
+            .filter_map(|(w, aside)| {
+                let was = st.owner.get(&w.hwnd).map_or("", String::as_str);
+                let id = Self::owner_of(&w, was, &apps, &shared, &pins, &st.shortcuts, &mut st.profiles);
+                bar_core::tasks::shown(&id, aside, &st.cfg.bar.always_show).then_some((w, id))
+            })
+            .collect()
+    }
+
     /// Read the list of windows and match them with apps.
     pub fn windows(&mut self) {
         let (on_bar, in_switcher) = wins::all_desktops();
@@ -2670,24 +2716,7 @@ impl App {
         let mut owner = HashMap::new();
         for (w, _) in &all {
             let was = st.owner.get(&w.hwnd).map_or("", |o| o);
-            let own = bar_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps).map(str::to_string);
-            // The profiles of a browser stay apart, as soon as they say what they are.
-            let mut profile = |app: &str| {
-                if bar_core::tasks::is_profile(&w.aumid, app) && !st.profiles.contains_key(&w.aumid) {
-                    st.profiles.extend(wins::profile(w.hwnd, app).map(|p| (w.aumid.clone(), p)));
-                }
-                st.profiles.contains_key(&w.aumid)
-            };
-            let id = own.unwrap_or_else(|| {
-                let app = match bar_core::tasks::match_window(&w.aumid, &w.exe, &w.title, was, &apps, &shared) {
-                    Some(i) if profile(apps[i].0) => &w.aumid,
-                    Some(i) => apps[i].0,
-                    // A pinned program that is not in the app list goes by its path.
-                    None if !w.exe.is_empty() => &w.exe,
-                    None => &w.aumid,
-                };
-                bar_core::tasks::pinned_as(app, &pins, &st.shortcuts).to_string()
-            });
+            let id = Self::owner_of(w, was, &apps, &shared, &pins, &st.shortcuts, &mut st.profiles);
             owner.insert(w.hwnd, id);
         }
         let left_out = bar_core::tasks::left_out(all.iter().map(|(w, aside)| (owner[&w.hwnd].as_str(), *aside)));

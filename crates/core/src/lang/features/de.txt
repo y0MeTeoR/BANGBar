@@ -1,5 +1,5 @@
-Spaces = Spaces
-Open again = Open again
+Spaces = Bereiche
+Open again = Wieder öffnen
 Notebooks = Notebooks
 Call = Call
 Commands = Commands

@@ -1163,6 +1163,7 @@ fn sleep_for(wake: &Wake, rx: &Receiver<Cmd>, stop: &AtomicBool, dur: Duration) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::TestHome;
     use std::io::{BufRead, BufReader};
     use std::net::TcpListener;
 
@@ -1249,17 +1250,12 @@ mod tests {
 
     #[test]
     fn seal_strict_refuses_plaintext_with_bar_home() {
-        let dir = std::env::temp_dir().join(format!("bar-mail-vault-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::env::set_var("BAR_HOME", &dir);
+        let home = TestHome::new("mail-vault");
         assert!(vault::seal_strict(b"secret").is_none());
         let saved = keep("acct-test", &Secret::from_text("CANARY_PW_123"));
         assert!(!saved, "must stay memory-only when BAR_HOME is set");
-        assert!(!dir.join("mail.key").exists(), "must never write plaintext key file");
+        assert!(!home.dir.join("mail.key").exists(), "must never write plaintext key file");
         forget("acct-test");
-        std::env::remove_var("BAR_HOME");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1534,10 +1530,7 @@ mod tests {
 
     #[test]
     fn no_canary_secret_or_subject_is_written_to_bar_home() {
-        let dir = std::env::temp_dir().join(format!("bar-mail-canary-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::env::set_var("BAR_HOME", &dir);
+        let home = TestHome::new("mail-canary");
 
         let _ = keep("acct-c", &Secret::from_text("CANARY_PW_ZZZ"));
         let mut kept = HashMap::new();
@@ -1546,7 +1539,7 @@ mod tests {
 
         // Scan every file written inside BAR_HOME for the canary password or subject.
         let mut scanned = 0usize;
-        if let Ok(entries) = std::fs::read_dir(&dir) {
+        if let Ok(entries) = std::fs::read_dir(&home.dir) {
             for e in entries.flatten() {
                 if let Ok(bytes) = std::fs::read(e.path()) {
                     scanned += 1;
@@ -1557,7 +1550,5 @@ mod tests {
         }
         assert!(scanned >= 1, "mail.json should exist");
         forget("acct-c");
-        std::env::remove_var("BAR_HOME");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

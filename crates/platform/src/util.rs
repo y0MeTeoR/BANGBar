@@ -63,6 +63,41 @@ pub fn data_dir() -> PathBuf {
     base.join(bar_core::APP)
 }
 
+/// `BAR_HOME` is one for the whole process, so the tests that set it, or need it unset, take turns here.
+/// Without this, one test takes the folder away from another, which then writes into the real one.
+#[cfg(test)]
+pub(crate) struct TestHome {
+    pub dir: PathBuf,
+    _turn: std::sync::MutexGuard<'static, ()>,
+}
+#[cfg(test)]
+impl TestHome {
+    fn turn() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// An empty folder as `BAR_HOME`, gone again at the end, also when the test fails.
+    pub fn new(name: &str) -> Self {
+        let _turn = Self::turn();
+        let dir = std::env::temp_dir().join(format!("bar-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("BAR_HOME", &dir);
+        Self { dir, _turn }
+    }
+    /// No `BAR_HOME` while this is held.
+    pub fn unset() -> std::sync::MutexGuard<'static, ()> {
+        Self::turn()
+    }
+}
+#[cfg(test)]
+impl Drop for TestHome {
+    fn drop(&mut self) {
+        std::env::remove_var("BAR_HOME");
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }

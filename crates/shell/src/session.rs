@@ -10,7 +10,7 @@ use bar_core::config::Config;
 use bar_core::hotkey::Hotkey;
 use bar_core::i18n::tr;
 use bar_core::opening::{can_restart, Fail, Item, OnDesk, Seen, Target};
-use bar_core::session::{missing, never_key, next_last, too_old, Keeper, Session};
+use bar_core::session::{at_start, missing, never_key, too_old, Keeper, OfferState, Session};
 use bar_core::store;
 use bar_platform as os;
 use bar_platform::{opening, session as ps, util, vault, wins};
@@ -67,10 +67,13 @@ impl Model {
 #[derive(Default)]
 pub struct Service {
     keeper: Option<Keeper>,
+    /// The logon this is.
+    key: String,
     salt: String,
     dirty_since: Option<Instant>,
     started_at: Option<Instant>,
     last_win_change: Option<Instant>,
+    /// It was offered in this logon already, or there is nothing to offer.
     proposed: bool,
     visible: bool,
     pub opens: Opens,
@@ -193,7 +196,10 @@ impl App {
             }
             Do::ReopenSelected => self.session_reopen_selected(),
             Do::Stop => self.to.more.session.opens.stop(),
-            Do::Dismiss => self.close(true),
+            Do::Dismiss => {
+                self.session_offered(OfferState::Ignored);
+                self.close(true);
+            }
         }
     }
     /// The panel is about to open.
@@ -222,25 +228,36 @@ impl App {
         let now = util::now();
         let key = ps::logon_key().unwrap_or_default();
         let current: Session = store::load_with(&file(SESSION_FILE), vault::unseal);
-        let mut last: Session = store::load_with(&file(SESSION_LAST_FILE), vault::unseal);
+        let last: Session = store::load_with(&file(SESSION_LAST_FILE), vault::unseal);
         let new_logon = !key.is_empty() && !current.key.is_empty() && current.key != key;
         let cur_salt = current.salt.clone();
+        let (last, due) = at_start(last, current, &key);
         if new_logon {
-            last = next_last(last, current);
             self.session_write(SESSION_LAST_FILE, &last);
         }
         let salt = if !new_logon && !cur_salt.is_empty() { cur_salt } else { opening::random_salt() };
         let svc = &mut self.to.more.session;
-        svc.keeper = Some(Keeper::new(key, salt.clone(), now));
+        svc.keeper = Some(Keeper::new(key.clone(), salt.clone(), now));
+        svc.key = key;
         svc.salt = salt;
         svc.started_at = Some(Instant::now());
         svc.last_win_change = Some(Instant::now());
         svc.visible = true;
-        svc.proposed = !new_logon && last.items.is_empty();
+        svc.proposed = !due;
         self.st.more.session.last = (!last.items.is_empty()).then_some(last);
-        if self.st.more.session.can_resume() && new_logon {
+        if due {
             let min_ms = if ps::windows_restarts() { 60_000 } else { 20_000 };
             self.after(Tick::Feature(Feature::Session, TICK_CALM), min_ms);
+        }
+    }
+
+    /// Written down at once: it must not be offered again in this logon, however Bar ends.
+    fn session_offered(&mut self, state: OfferState) {
+        self.to.more.session.proposed = true;
+        let Some(last) = &mut self.st.more.session.last else { return };
+        if last.offered(&self.to.more.session.key, state) {
+            let last = last.clone();
+            self.session_write(SESSION_LAST_FILE, &last);
         }
     }
 
@@ -313,9 +330,9 @@ impl App {
             self.after(Tick::Feature(Feature::Session, TICK_CALM), 5_000);
             return;
         }
-        self.to.more.session.proposed = true;
         let seen = self.session_seen_now();
         let miss = missing(&last, &seen, &self.st.cfg.session.never);
+        self.session_offered(if miss.is_empty() { OfferState::Needless } else { OfferState::Shown });
         if miss.is_empty() {
             return;
         }
@@ -349,6 +366,7 @@ impl App {
         if items.is_empty() {
             return;
         }
+        self.session_offered(OfferState::Accepted);
         let seen = self.session_seen_now();
         self.to.more.session.baseline = seen.iter().map(|s| s.hwnd).collect();
         self.st.more.session.progress = Some(ResumeProgress { total: items.len(), done: 0, failed: vec![], active: true });

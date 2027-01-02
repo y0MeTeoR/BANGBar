@@ -157,7 +157,7 @@ pub fn sample(st: &mut State, name: &str) -> Option<What> {
         (Item { id: 3, target: Target::Profile { app: "chrome.P2".into(), program: "chrome.exe".into(), args: vec![] }, name: "Work".into(), spot: None, mark: String::new(), elevated: false }, true),
         (Item { id: 4, target: Target::App { id: "admin.exe".into(), args: String::new() }, name: "Admin Tool".into(), spot: None, mark: String::new(), elevated: true }, false),
     ];
-    st.more.session.last = Some(Session { key: "k1".into(), salt: String::new(), at: 1000, lived: 3600, items: rows.iter().map(|(i, _)| i.clone()).collect() });
+    st.more.session.last = Some(Session { key: "k1".into(), salt: String::new(), at: 1000, lived: 3600, items: rows.iter().map(|(i, _)| i.clone()).collect(), ..Default::default() });
     st.more.session.rows = rows;
     Some(What::Feature(Panel::Resume))
 }

@@ -40,6 +40,38 @@ pub struct Session {
     pub at: i64,
     pub lived: i64,
     pub items: Vec<Item>,
+    /// Kept with what it is about, so that it is still known after Bar was updated, killed or started again.
+    pub offer: Offer,
+}
+
+/// What became of the offer to open all this again. It is made once in a logon.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Offer {
+    /// The logon it was made in.
+    pub key: String,
+    pub state: OfferState,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OfferState {
+    /// Everything was open already, so nobody was asked.
+    #[default]
+    Needless,
+    Shown,
+    Accepted,
+    Ignored,
+}
+impl Session {
+    /// Whether that is news. Who has accepted once has not ignored it by closing the panel.
+    pub fn offered(&mut self, key: &str, state: OfferState) -> bool {
+        let same = self.offer.key == key;
+        if key.is_empty() || same && (self.offer.state == state || self.offer.state == OfferState::Accepted) {
+            return false;
+        }
+        self.offer = Offer { key: key.into(), state };
+        true
+    }
 }
 
 /// Key used to decide whether two items represent the same app/folder/target.
@@ -121,7 +153,7 @@ impl Keeper {
         self.frozen_at = None;
     }
     fn snapshot(&self, now: i64, items: Vec<Item>) -> Session {
-        Session { key: self.key.clone(), salt: self.salt.clone(), at: now, lived: (now - self.started).max(0), items }
+        Session { key: self.key.clone(), salt: self.salt.clone(), at: now, lived: (now - self.started).max(0), items, offer: Offer::default() }
     }
 }
 
@@ -134,6 +166,15 @@ pub fn next_last(last: Session, ended: Session) -> Session {
         return last;
     }
     ended
+}
+
+/// What Bar knows when it starts: what was open before this logon, and whether to offer it. `current`: what it wrote down last.
+pub fn at_start(last: Session, current: Session, key: &str) -> (Session, bool) {
+    let new_logon = !key.is_empty() && !current.key.is_empty() && current.key != key;
+    // The list of this logon takes a while to be written. Until then the one before is found here a second time.
+    let last = if new_logon && last.key != current.key { next_last(last, current) } else { last };
+    let due = !key.is_empty() && !last.items.is_empty() && last.offer.key != key;
+    (last, due)
 }
 
 /// Items from `last` that are not excluded and do not currently have a matching open window.
@@ -213,6 +254,67 @@ mod tests {
         assert_eq!(next_last(real.clone(), quick).key, "k1");
         let long = Session { key: "k3".into(), at: 5000, lived: 600, items: vec![app_item(3, "c.exe", "m3")], ..Default::default() };
         assert_eq!(next_last(real, long).key, "k3");
+    }
+
+    /// Bar starts: what it reads from the disk, and what is there afterwards. `true`: it will offer something.
+    fn start(disk: &mut [String; 2], key: &str) -> bool {
+        let [last, current] = disk.each_ref().map(|f| serde_json::from_str(f).unwrap_or_default());
+        let (last, due) = at_start(last, current, key);
+        disk[0] = serde_json::to_string(&last).unwrap();
+        due
+    }
+    fn mark(disk: &mut [String; 2], key: &str, state: OfferState) {
+        let mut last: Session = serde_json::from_str(&disk[0]).unwrap();
+        assert!(last.offered(key, state));
+        disk[0] = serde_json::to_string(&last).unwrap();
+    }
+    fn written(key: &str, app: &str) -> String {
+        serde_json::to_string(&Session { key: key.into(), at: 1000, lived: 3600, items: vec![app_item(1, app, "m")], ..Default::default() }).unwrap()
+    }
+    #[test]
+    fn it_is_offered_once_in_a_logon() {
+        for state in [OfferState::Shown, OfferState::Accepted, OfferState::Ignored, OfferState::Needless] {
+            let mut disk = [String::new(), written("monday", "a.exe")];
+            assert!(start(&mut disk, "tuesday"));
+            // Killed before it could ask: it is still due.
+            assert!(start(&mut disk, "tuesday"));
+            mark(&mut disk, "tuesday", state);
+            // Killed right after, when the list of this logon was not written yet.
+            assert!(!start(&mut disk, "tuesday"), "{state:?}, killed at once");
+            disk[1] = written("tuesday", "b.exe");
+            for _ in 0..3 {
+                assert!(!start(&mut disk, "tuesday"), "{state:?}, started again");
+            }
+            // By hand it is there until the end of the logon.
+            let last: Session = serde_json::from_str(&disk[0]).unwrap();
+            assert_eq!((last.key.as_str(), last.items.len()), ("monday", 1));
+            // The next logon offers what was open in this one.
+            assert!(start(&mut disk, "wednesday"), "{state:?}, next logon");
+            let last: Session = serde_json::from_str(&disk[0]).unwrap();
+            assert_eq!(last.key, "tuesday");
+        }
+    }
+    #[test]
+    fn a_short_logon_in_between_does_not_use_up_the_offer() {
+        let mut disk = [String::new(), written("monday", "a.exe")];
+        assert!(start(&mut disk, "tuesday"));
+        mark(&mut disk, "tuesday", OfferState::Shown);
+        disk[1] = serde_json::to_string(&Session { key: "tuesday".into(), at: 1, lived: 40, items: vec![app_item(1, "b.exe", "m")], ..Default::default() }).unwrap();
+        assert!(start(&mut disk, "wednesday"));
+        let last: Session = serde_json::from_str(&disk[0]).unwrap();
+        assert_eq!(last.key, "monday");
+    }
+    #[test]
+    fn nothing_is_offered_without_a_logon_or_a_list() {
+        assert!(!start(&mut [String::new(), String::new()], "tuesday"));
+        assert!(!start(&mut [written("monday", "a.exe"), String::new()], ""));
+    }
+    #[test]
+    fn who_has_accepted_has_not_ignored_it() {
+        let mut s = Session::default();
+        assert!(s.offered("k", OfferState::Shown) && s.offered("k", OfferState::Accepted));
+        assert!(!s.offered("k", OfferState::Ignored) && !s.offered("k", OfferState::Shown));
+        assert!(s.offered("next", OfferState::Shown) && !s.offered("", OfferState::Shown));
     }
 
     #[test]

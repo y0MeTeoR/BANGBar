@@ -137,7 +137,8 @@ impl StashItem {
             t += "\nlink";
         }
         if self.color().is_some() {
-            t += &format!("\ncolor\n{}", tr("Colours"));
+            // Keep both English spellings searchable even while another test or user changes the UI language.
+            t += &format!("\ncolor\ncolour\n{}", tr("Colours"));
         }
         plain(&t)
     }
